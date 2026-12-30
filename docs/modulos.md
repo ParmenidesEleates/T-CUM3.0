@@ -11,7 +11,7 @@ Estos comandos están disponibles en el Gateway desde la versión 0.5.0. Para ca
 
 | Módulo | Qué queda en pausa | Qué se conserva |
 | --- | --- | --- |
-| Moderación | Sanciones, levantamiento de sanciones y limpieza de mensajes a través del bot | Las sanciones previas siguen vigentes según las reglas del servicio |
+| Moderación | Sanciones, limpieza, [antispam y gestión de advertencias](moderacion.md#antispam-y-advertencias) | Las sanciones previas siguen vigentes. Cada miembro puede consultar sus propias advertencias. La pausa no detiene los plazos |
 | Bienvenida y despedida | Mensajes de ingreso y salida, y su configuración | Canales y textos elegidos |
 | Roles automáticos y paneles | Asignación automática, publicación de paneles y botones de paneles existentes | Roles ya entregados, paneles publicados y configuración |
 | Encuestas | Publicación de encuestas nuevas con el bot | Encuestas que ya se publicaron en Discord |
@@ -87,6 +87,6 @@ Antes de mover la instalación, detené el proceso y prepará una [copia verific
 
 Se cuentan los comandos reconocidos del servidor, incluidos los denegados por permisos, los de módulos en pausa y la propia consulta a `/proteccion`. Los botones quedan fuera del recuento. Los ingresos excluyen a los bots y a otras comunidades.
 
-Una ráfaga puede ser normal durante un evento. Usá el informe para decidir si conviene revisar la actividad en Discord. El bot no aplica sanciones ni guarda una lista de las personas que participaron.
+Una ráfaga puede ser normal durante un evento. El informe de `/proteccion` no aplica sanciones ni identifica a las personas que participaron. La [protección de mensajes](moderacion.md#antispam-y-advertencias) se gestiona por separado con `/antispam` en cada canal.
 
 Cuando la instancia no recibe eventos de ingreso, el informe indica que faltan datos. Para recibirlos en modo servidor, consultá la [configuración de eventos de miembros](bienvenida.md#preparar-el-bot). El modo HTTP sin token carece de estos comandos del Gateway.

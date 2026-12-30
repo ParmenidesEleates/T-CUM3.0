@@ -4,11 +4,13 @@
 
 **Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.6.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Versiones publicadas](https://github.com/ParmenidesEleates/T-CUM3.0/releases) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
-La tabla describe el catálogo de la versión 0.6.0, que es el mismo de la 0.5.0. Si actualizás desde una versión anterior a la 0.5.0, abrí `iniciar.cmd` o volvé a ejecutar el instalador de Linux para registrar los comandos nuevos.
+La tabla describe el catálogo de desarrollo de la versión 0.7.0-dev. Las funciones nuevas requieren el Gateway en modo servidor.
+
+El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
 | Comando | Acceso en modo servidor | Resultado |
 | --- | --- | --- |
@@ -17,6 +19,9 @@ La tabla describe el catálogo de la versión 0.6.0, que es el mismo de la 0.5.0
 | `/estado` | Gestión del servidor o administración | Tiempo activo, solicitudes aceptadas y denegadas, sesiones y reanudaciones |
 | `/modulos` | Gestionar servidor | Consulta, activa o pausa funciones de la comunidad sin perder su configuración |
 | `/proteccion` | Gestionar servidor | Muestra ráfagas de comandos e ingresos sin aplicar sanciones |
+| `/antispam` | Gestionar servidor y gestionar mensajes | Observa ráfagas en el canal y permite activar una protección temporal |
+| `/advertencias` | Aislar temporalmente a miembros | Registra, consulta o retira advertencias temporales |
+| `/mis-avisos` | Miembros con acceso a comandos | Muestra tus propias advertencias en privado |
 | `/encuesta` | Gestionar servidor | Publica una encuesta en el canal actual |
 | `/sorteo` | Gestionar servidor | Elige ganadores distintos de una lista y los anuncia en el canal |
 | `/equipos` | Miembros con acceso a comandos | Reparte una lista en equipos equilibrados y te muestra el resultado en privado |
@@ -37,7 +42,7 @@ La tabla describe el catálogo de la versión 0.6.0, que es el mismo de la 0.5.0
 
 Las confirmaciones son privadas. Las encuestas, los ganadores, los recordatorios, los paneles y los saludos se publican en sus canales. La [guía de módulos](docs/modulos.md) explica cómo pausar funciones, [hacer un sorteo](docs/modulos.md#sorteos-y-equipos), [programar avisos](docs/modulos.md#recordatorios-del-canal) y leer los recuentos de actividad.
 
-El bot no lee las conversaciones de los canales, salvo la lista de mensajes recientes que consulta al ejecutar `/limpiar`. La [guía de moderación](docs/moderacion.md) explica los permisos y límites. La [guía de bienvenida y roles](docs/bienvenida.md) indica qué activar en Discord. La [guía de cumpleaños](docs/cumpleanos.md) explica cómo se protegen las fechas. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
+El Gateway en modo servidor recibe eventos de mensajes. El antispam compara tiempos e identificadores en los canales vigilados. El comando `/limpiar` consulta la lista de mensajes recientes. Ninguno analiza el texto. La [guía de moderación](docs/moderacion.md) explica los permisos y límites. La [guía de bienvenida y roles](docs/bienvenida.md) indica qué activar en Discord. La [guía de cumpleaños](docs/cumpleanos.md) explica cómo se protegen las fechas. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
 
 ## Probar sin Discord
 

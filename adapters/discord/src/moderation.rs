@@ -8,8 +8,8 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
 use serenity::all::{
     ChannelId, CommandDataOptionValue, CommandInteraction, CommandOptionType, CreateCommandOption,
-    EditMember, GetMessages, GuildId, Http, HttpError, MessageId, PartialGuild, Role, RoleId,
-    StatusCode, Timestamp, UserId,
+    EditMember, GetMessages, GuildId, Http, HttpError, Member, MessageId, PartialGuild,
+    Permissions, Role, RoleId, StatusCode, Timestamp, UserId,
 };
 use serenity::http::{LightMethod, Request, Route};
 
@@ -210,6 +210,74 @@ fn is_not_found(error: &serenity::Error, code: isize) -> bool {
         if response.status_code == StatusCode::NOT_FOUND && response.error.code == code)
 }
 
+/// Lo que Discord informa ahora sobre quien modera.
+pub struct Actor {
+    /// Puede aislar temporalmente a miembros.
+    pub can_time_out: bool,
+}
+
+/// Relación vigente entre quien modera y otra persona.
+pub enum Standing {
+    /// Es la persona propietaria o quien envió el pedido. No hace falta consultar más.
+    Protected,
+    /// Discord confirmó que no está en el servidor.
+    Absent(Actor),
+    Present {
+        actor: Actor,
+        bot: bool,
+        /// El rol más alto de quien modera está por encima.
+        outranked: bool,
+    },
+}
+
+/// Un rol desconocido no concede nada. Quien está en silencio conserva solo la administración.
+fn can_time_out(guild: &PartialGuild, moderator: UserId, member: &Member) -> bool {
+    if moderator == guild.owner_id {
+        return true;
+    }
+    let everyone = RoleId::new(guild.id.get());
+    let granted = std::iter::once(&everyone)
+        .chain(&member.roles)
+        .filter_map(|id| guild.roles.get(id))
+        .fold(Permissions::empty(), |all, role| all | role.permissions);
+    let silenced = member
+        .communication_disabled_until
+        .is_some_and(|until| until > Timestamp::now());
+    granted.contains(Permissions::ADMINISTRATOR)
+        || (granted.contains(Permissions::MODERATE_MEMBERS) && !silenced)
+}
+
+/// Consulta a Discord porque los roles pueden haber cambiado desde que se envió el comando.
+pub async fn consult(
+    http: &Http,
+    guild: GuildId,
+    moderator: UserId,
+    target: UserId,
+) -> serenity::Result<Standing> {
+    let details = http.get_guild(guild).await?;
+    // No dependen de los roles ni de que Discord encuentre a la persona.
+    if target == details.owner_id || target == moderator {
+        return Ok(Standing::Protected);
+    }
+    let member = http.get_member(guild, moderator).await?;
+    let actor = Actor {
+        can_time_out: can_time_out(&details, moderator, &member),
+    };
+    match http.get_member(guild, target).await {
+        Ok(person) => Ok(Standing::Present {
+            actor,
+            bot: person.user.bot,
+            outranked: outranks(
+                &details,
+                (moderator, &member.roles),
+                (target, &person.roles),
+            ),
+        }),
+        Err(error) if is_not_found(&error, UNKNOWN_MEMBER) => Ok(Standing::Absent(actor)),
+        Err(error) => Err(error),
+    }
+}
+
 /// Devuelve un impedimento para actuar sobre la persona, si existe.
 async fn obstacle(
     http: &Http,
@@ -221,28 +289,13 @@ async fn obstacle(
         return Ok(Some("No puedo aplicarme esa acción."));
     }
     let refusal = "No podés moderar a esa persona. Su rol más alto iguala o supera al tuyo, o no pude comprobarlo.";
-    // Se consulta a Discord porque los roles pueden haber cambiado desde que se envió el comando.
-    let details = http.get_guild(guild).await?;
-    // No dependen de los roles ni de que Discord encuentre a la persona.
-    if target == details.owner_id || target == order.moderator {
-        return Ok(Some(refusal));
-    }
-    let moderator = http.get_member(guild, order.moderator).await?;
-    let roles = match http.get_member(guild, target).await {
-        Ok(member) => member.roles,
-        Err(error) if is_not_found(&error, UNKNOWN_MEMBER) => {
-            // Se puede banear de forma preventiva a quien no está en el servidor.
-            return Ok((!matches!(order.action, Action::Ban { .. }))
-                .then_some("Esa persona no está en el servidor."));
-        }
-        Err(error) => return Err(error),
-    };
-    let allowed = outranks(
-        &details,
-        (order.moderator, &moderator.roles),
-        (target, &roles),
-    );
-    Ok((!allowed).then_some(refusal))
+    Ok(match consult(http, guild, order.moderator, target).await? {
+        Standing::Protected => Some(refusal),
+        // Se puede banear de forma preventiva a quien no está en el servidor.
+        Standing::Absent(_) => (!matches!(order.action, Action::Ban { .. }))
+            .then_some("Esa persona no está en el servidor."),
+        Standing::Present { outranked, .. } => (!outranked).then_some(refusal),
+    })
 }
 
 async fn purge(

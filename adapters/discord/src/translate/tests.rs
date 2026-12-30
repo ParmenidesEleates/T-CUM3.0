@@ -52,8 +52,10 @@ fn translate(value: Value) -> Option<(Operation, Capabilities)> {
 fn catalog_matches_gateway_requests_and_default_permissions() {
     let guild = Some("32");
     let expected = [
+        ("advertencias", Some("1099511627776")),
         ("agenda", guild),
         ("ajustes", guild),
+        ("antispam", Some("8224")),
         ("ayuda", None),
         ("banear", Some("4")),
         ("bienvenida", guild),
@@ -70,6 +72,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("expulsar", Some("2")),
         ("fuente", None),
         ("limpiar", Some("8192")),
+        ("mis-avisos", None),
         ("modulos", guild),
         ("moneda", None),
         ("panel-roles", Some("268435456")),
@@ -107,6 +110,9 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
 fn only_actions_with_data_accept_options() {
     for (name, accepted) in [
         ("proteccion", false),
+        ("antispam", true),
+        ("advertencias", true),
+        ("mis-avisos", false),
         ("ayuda", false),
         ("modulos", true),
         ("encuesta", true),
@@ -302,7 +308,16 @@ fn help_with(permissions: Value, modules: Modules, mode: &Mode, features: &Featu
 fn help_lists_what_each_person_can_run() {
     let mode = Mode::Public("https://example.org/source.zip".parse().unwrap());
     let everyone = [
-        "ayuda", "fuente", "ping", "cumple", "dado", "moneda", "elegir", "equipos", "ticket",
+        "ayuda",
+        "fuente",
+        "ping",
+        "cumple",
+        "dado",
+        "moneda",
+        "elegir",
+        "equipos",
+        "ticket",
+        "mis-avisos",
     ];
     let manager = [
         "estado",
@@ -323,7 +338,10 @@ fn help_lists_what_each_person_can_run() {
         (Value::Null, &[][..]),
         (json!("0"), &[]),
         (json!("8192"), &["limpiar"]),
-        (json!("1099511627776"), &["silenciar", "desilenciar"]),
+        (
+            json!("1099511627776"),
+            &["silenciar", "desilenciar", "advertencias"],
+        ),
         (json!("4"), &["banear", "desbanear"]),
         (json!("268435456"), &["rol-automatico", "panel-roles"]),
         (json!("32"), &manager),
@@ -403,7 +421,14 @@ fn help_without_storage_keeps_only_what_works() {
         ..Features::default()
     };
     let everyone = [
-        "ayuda", "fuente", "ping", "dado", "moneda", "elegir", "equipos",
+        "ayuda",
+        "fuente",
+        "ping",
+        "dado",
+        "moneda",
+        "elegir",
+        "equipos",
+        "mis-avisos",
     ];
     for (permissions, extra, explained) in [
         ("0", &[][..], false),
@@ -530,6 +555,7 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         // El soporte tiene su propia pausa.
         "ticket",
         "soporte",
+        "mis-avisos",
     ];
     let mut modules = Modules::ALL_ENABLED;
     for module in Module::ALL {
@@ -545,9 +571,27 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
     let text = help_with(json!("0"), modules, &mode, &COMPLETE);
     assert_eq!(
         listed(&text),
-        ["ayuda", "fuente", "ping", "cumple", "ticket"]
+        ["mis-avisos", "ayuda", "fuente", "ping", "cumple", "ticket"]
     );
     assert!(!text.contains("en pausa"), "{text}");
+}
+
+#[test]
+fn protection_needs_both_permissions_and_only_appears_in_public_gateway_help() {
+    let public = Mode::Public("https://example.org/source.zip".parse().unwrap());
+    let private = Mode::Private(UserId::new(104));
+    for (permission, allowed) in [("32", false), ("8192", false), ("8224", true), ("8", true)] {
+        let text = help_for(json!(permission), &public, &COMPLETE);
+        assert_eq!(listed(&text).contains(&"antispam"), allowed);
+    }
+    for text in [
+        help_for(json!("8"), &private, &COMPLETE),
+        help_for(json!("8"), &public, &Features::default()),
+    ] {
+        for name in ["antispam", "advertencias", "mis-avisos"] {
+            assert!(!listed(&text).contains(&name));
+        }
+    }
 }
 
 #[test]

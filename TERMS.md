@@ -1,6 +1,6 @@
 # Términos de servicio de T-CUM3.0
 
-Vigentes desde el 30 de diciembre de 2026 · [Política de privacidad](PRIVACY.md) · [Términos de la versión 0.5.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.5.0/TERMS.md)
+Versión en desarrollo · [Política de privacidad](PRIVACY.md) · [Términos de la versión 0.6.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.6.0/TERMS.md)
 
 Estos términos se aplican al uso de T-CUM3.0 en el servidor de Discord que lo ofrece. La administración de cada servidor gestiona el acceso y el funcionamiento de su instalación. El servicio es gratuito e independiente de Discord.
 
@@ -9,6 +9,7 @@ Estos términos se aplican al uso de T-CUM3.0 en el servidor de Discord que lo o
 Para usar el bot tenés que cumplir la edad mínima que exige Discord en tu país, sus [términos de servicio](https://discord.com/terms), sus [normas de la comunidad](https://discord.com/guidelines) y las reglas del servidor.
 
 - Con `/ping` podés comprobar si el bot responde. Con `/fuente` podés consultar cómo acceder al código y a la licencia.
+- La administración puede activar [protección contra ráfagas](docs/moderacion.md#antispam-y-advertencias) en un canal. Podrían borrarse mensajes válidos si enviás más de ocho en diez segundos. Podés consultar tus advertencias con `/mis-avisos` y pedirle una revisión al equipo del servidor.
 - Con `/ayuda` podés ver los comandos disponibles para vos. Los resultados de `/dado`, `/moneda`, `/elegir` y `/equipos` son privados.
 - Con `/ticket` podés contactar al equipo de soporte si está habilitado. Quienes tengan permiso para gestionar el servidor pueden leer y responder los casos con `/soporte`. No envíes secretos. Consultá las respuestas desde el bot. La atención depende de la disponibilidad de la administración.
 - Para publicar ganadores con `/sorteo`, programar avisos con `/recordatorio` o consultar y cancelar pendientes con `/agenda` necesitás permiso para gestionar el servidor. Usá nombres o alias que puedas compartir en el canal. Los sorteos se hacen sobre la lista que proporcionás. La entrega de recordatorios depende de que el bot pueda guardar los cambios y publicar en el canal.

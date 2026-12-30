@@ -1,8 +1,8 @@
 # Política de privacidad de T-CUM3.0
 
-Vigente desde el 30 de diciembre de 2026 · [Términos de servicio](TERMS.md) · [Política de la versión 0.5.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.5.0/PRIVACY.md)
+Versión en desarrollo · [Términos de servicio](TERMS.md) · [Política de la versión 0.6.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.6.0/PRIVACY.md)
 
-La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.6.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.7.0-dev del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
 
 ## Qué datos recibe el bot
 
@@ -14,7 +14,7 @@ Cuando ejecutás un comando o presionás un botón del bot, [Discord envía una 
 | Comando, identificador de la interacción y credencial temporal de respuesta | Procesar el pedido y enviar a Discord una respuesta visible solo para vos. |
 | Persona elegida en un comando de moderación, sus roles y el motivo | Comprobar la jerarquía de roles y pedir la acción a Discord. |
 | Lista de hasta 100 mensajes recientes del canal al usar `/limpiar` | Elegir qué mensajes borrar según su fecha, su autor y si están fijados. El bot no usa el contenido. |
-| Avisos de Discord cuando alguien entra, sale o cambia su perfil en el servidor, con sus datos de perfil y roles | Publicar la bienvenida o la despedida y dar el rol automático, si la administración los activó. Los demás avisos se descartan. |
+| Avisos de Discord cuando alguien entra, sale o cambia su perfil en el servidor, con sus datos de perfil y roles | Publicar la bienvenida o la despedida y dar el rol automático, si la administración los activó. Al recibir una salida se retiran los datos de cumpleaños, soporte, advertencias y seguimiento de ráfagas de esa persona. |
 | Rol elegido en un panel y tus roles actuales | Darte el rol o quitártelo. |
 | Tu día y mes de cumpleaños, si usás `/cumple guardar` | Publicar ese día un saludo que te menciona y que ve todo el canal. El bot no pide el año. |
 | Tiempo de actividad y totales de solicitudes aceptadas y denegadas, sesiones y reanudaciones | Mostrar diagnósticos agregados a quienes pueden gestionar el servidor. |
@@ -25,9 +25,23 @@ Cuando ejecutás un comando o presionás un botón del bot, [Discord envía una 
 | Texto, canal, identificador de la interacción y horario de un recordatorio | Guardar un aviso pendiente, consultarlo, cancelarlo o publicarlo en el canal elegido. |
 | Identificador del titular, números de caso y de mensajes, textos, horarios, estado y si respondió el titular o el equipo de soporte | Atender consultas en privado y evitar respuestas duplicadas. |
 
-Fuera de `/limpiar`, el bot no consulta las conversaciones de los canales. No guarda un historial de comandos por persona. No vende datos ni los utiliza para publicidad o entrenamiento de IA.
+En modo servidor, el Gateway recibe eventos de mensajes incluso cuando el antispam está apagado. El filtro descarta los eventos de canales sin vigilancia. No solicita acceso al contenido de los mensajes. Tampoco analiza textos ni construye un historial de conversaciones. El bot no vende datos ni los utiliza para publicidad o entrenamiento de IA.
 
 ## Conservación y acceso
+
+**Antispam.** En los canales vigilados, el bot compara identificadores de cuenta y de mensaje y horarios de envío y recepción para detectar ráfagas en diez segundos. Guarda esos datos de hasta 16 mensajes por persona en cada canal. Una limpieza que se ejecuta cada minuto olvida tu cuenta cuando pasaron diez segundos desde tu último mensaje medido. También la olvida al recibir el aviso de tu salida.
+
+Para no contar dos veces un mensaje, el bot guarda durante 60 segundos su número y el momento en que lo recibió, sin anotar quién lo escribió. Discord sí podría relacionar ese número con su autor. Los números se retiran en la limpieza siguiente, normalmente antes de que pasen dos minutos, y hay un máximo de 4096 por canal. Salir del servidor no adelanta ese borrado. Después queda un solo número de mensaje como referencia por canal, hasta que el bot deja de vigilarlo o se reinicia.
+
+Mientras vigila un canal, el bot también conserva los recuentos y los identificadores de las órdenes que lo configuraron. Durante la protección puede consultar roles y permisos y pedirle a Discord que borre el mensaje que supera el límite. Los informes del canal muestran cifras agregadas.
+
+Desactivar el filtro elimina el seguimiento de personas, los números de mensajes y los recuentos del canal. Para impedir que una orden repetida reactive el filtro o que se renueven sus límites, el bot conserva el identificador del canal, el de la última orden y los horarios de hasta 40 consultas de permisos y 20 intentos de borrado recientes. El registro vence al minuto y se retira en la siguiente limpieza, normalmente antes de que pasen dos minutos. Puede quedar el número de orden más alto, sin asociarlo al canal, hasta que se reinicie el proceso.
+
+**Advertencias.** El bot relaciona el identificador de la cuenta con un número de advertencia, un motivo predefinido y el momento del registro. Podés consultar las tuyas con `/mis-avisos`. El personal autorizado con jerarquía suficiente puede consultarlas y retirarlas. Vencen a las 24 horas. También se quitan al detectar tu salida o al reiniciar. Si el bot no recibe el aviso de salida, pueden seguir vigentes hasta que compruebe tu ausencia o venzan.
+
+Para evitar repeticiones, el bot recuerda durante una hora cada pedido autorizado de agregar una advertencia, aunque un límite lo haya rechazado. Guarda solo el identificador del pedido y el momento, sin la persona afectada ni quien lo hizo. Ese registro se conserva aunque se retire la advertencia o la persona salga del servidor.
+
+El estado del [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) se mantiene en memoria y no se incluye en las copias locales. Una reconexión del Gateway conserva ese estado.
 
 El bot procesa cada interacción en memoria mientras la atiende. Mantiene los contadores y, en modo privado, el identificador de la cuenta propietaria hasta que se cierra el proceso. Si el servidor pide aceptar reglas, recuerda en memoria el identificador de cada persona nueva hasta que las acepta, sale o se cierra el proceso. La consola muestra el estado de la conexión y errores generales. La aplicación conserva en disco los ajustes, los avisos pendientes, los casos de soporte y los cumpleaños que se detallan a continuación.
 
