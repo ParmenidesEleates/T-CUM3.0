@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Diagnóstico de una instancia. Sin E/S, protocolos ni datos de usuarios.
+//! Reglas compartidas y diagnóstico, sin E/S ni protocolos de plataforma.
+
+pub mod activity;
+pub mod calendar;
+pub mod community;
+pub mod drawing;
+pub mod modules;
+pub mod schedule;
+pub mod support;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
