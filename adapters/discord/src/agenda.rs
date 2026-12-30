@@ -9,6 +9,7 @@ use serenity::all::{ChannelId, InteractionId};
 pub type Agenda = Schedule<InteractionId, ChannelId>;
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Saved {
     id: InteractionId,
     channel: ChannelId,
@@ -78,7 +79,8 @@ mod tests {
                 text: "Torneo".into()
             }]
         );
-        let mut json = serde_json::to_value(reopened).unwrap();
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         let saved = json["reminders"][0].clone();
         json["reminders"][0]["id"] = serde_json::json!("0");
         for bad in [json["reminders"].clone(), serde_json::json!([saved, saved])] {

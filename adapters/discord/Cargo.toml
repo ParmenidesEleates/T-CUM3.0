@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 bot-application.workspace = true
+bot-storage.workspace = true
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }

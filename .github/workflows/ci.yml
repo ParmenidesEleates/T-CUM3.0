@@ -80,10 +80,25 @@ jobs:
         run: |
           cargo build --release --locked --target "$TARGET" -p bot-discord
           mkdir paquete
-          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md docs/http.md docs/bienvenida.md docs/cumpleanos.md docs/modulos.md docs/soporte.md LICENSE paquete/
+          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md docs/http.md docs/bienvenida.md docs/cumpleanos.md docs/modulos.md docs/soporte.md docs/almacenamiento.md LICENSE paquete/
           chmod 755 paquete/bot-discord paquete/instalar.sh
           file paquete/bot-discord
           if readelf -d paquete/bot-discord | grep NEEDED; then exit 1; fi
+
+      - name: Comprobar recuperación y permisos de las copias en Linux
+        run: |
+          base=$(mktemp -d "$RUNNER_TEMP/respaldo.XXXXXXXX")
+          mkdir "$base/origen"
+          printf '%s\n' '{"auto_role":"77"}' > "$base/origen/ajustes-42.json"
+          paquete/bot-discord backup create 42 "$base/origen" "$base/copia"
+          paquete/bot-discord backup verify 42 "$base/copia"
+          paquete/bot-discord backup restore 42 "$base/copia" "$base/recuperado"
+          for dir in "$base/copia" "$base/recuperado"; do
+            test "$(stat -c %a "$dir")" = 700
+            test "$(stat -c %a "$dir/ajustes-42.json")" = 600
+            cmp "$base/origen/ajustes-42.json" "$dir/ajustes-42.json"
+          done
+          test "$(stat -c %a "$base/copia/manifiesto.json")" = 600
 
       - name: Probar el ejecutable en cada distribución
         run: |

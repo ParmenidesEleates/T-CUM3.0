@@ -1,8 +1,8 @@
 # Política de privacidad de T-CUM3.0
 
-Vigente desde el 30 de diciembre de 2026 · [Términos de servicio](TERMS.md) · [Política de la versión 0.4.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.4.0/PRIVACY.md)
+Vigente desde el 30 de diciembre de 2026 · [Términos de servicio](TERMS.md) · [Política de la versión 0.5.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.5.0/PRIVACY.md)
 
-La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.5.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.6.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
 
 ## Qué datos recibe el bot
 
@@ -33,7 +33,7 @@ El bot procesa cada interacción en memoria mientras la atiende. Mantiene los co
 
 La administración controla el equipo y la configuración local. Si opta por recordarlos, el lanzador de Windows guarda el ID del servidor y el token cifrado del bot en un archivo local hasta que la administración lo elimine o reemplace. En Linux, el instalador guarda el ID y el token cifrado con una clave del equipo hasta que se desinstala el bot. La [guía de instalación](docs/discord.md) explica cómo borrarlo. Nunca tenés que enviar tu contraseña ni un token personal para usar el bot.
 
-El bot guarda en un archivo local los canales, roles, textos y módulos en pausa que configura la administración. Los mensajes de bienvenida mencionan a la persona y los de despedida muestran su nombre de usuario. Esos mensajes, las encuestas, los resultados de sorteos y los recordatorios publicados pueden seguir visibles en el canal aunque se pause el módulo.
+El bot guarda en un archivo local los canales, roles, textos y módulos en pausa que configura la administración, junto con el identificador del servidor. Los mensajes de bienvenida mencionan a la persona y los de despedida muestran su nombre de usuario. Esos mensajes, las encuestas, los resultados de sorteos y los recordatorios publicados pueden seguir visibles en el canal aunque se pause el módulo.
 
 La agenda se guarda sin cifrar en el archivo de ajustes. Quienes tienen acceso al archivo pueden leer los avisos. En Discord, quienes pueden gestionar el servidor y usar los comandos en el canal pueden consultar y cancelar los pendientes de ese canal. El bot borra el aviso al cancelar o antes de intentar publicarlo. Si pasó más de una hora desde el horario previsto, lo elimina en la próxima revisión, incluso si el módulo está en pausa. Si el bot está apagado o falla el disco, el borrado puede demorarse hasta que el bot vuelva a funcionar y pueda guardar los cambios. Evitá incluir información sensible.
 
@@ -52,6 +52,8 @@ Al moderar, Discord guarda en el registro de auditoría del servidor la acción,
 En el modo HTTP, el equipo que aloja el bot no recibe el token, pero recibe los mismos datos de cada interacción mientras la atiende. Para rechazar pedidos repetidos, el bot recuerda en memoria el identificador de cada interacción durante unos minutos. El proxy o túnel que descifra la conexión también puede ver esos datos. La administración debe informar qué servicio usa.
 
 Discord procesa los comandos, las respuestas y los mensajes de soporte según su [política de privacidad](https://discord.com/privacy). El bot no transmite tus interacciones a GitHub. Si abrís los enlaces al código o a la documentación, GitHub procesa tu visita según su [política de privacidad](https://docs.github.com/es/site-policy/privacy-policies/github-general-privacy-statement).
+
+La administración puede hacer [copias](docs/almacenamiento.md) de los ajustes, la agenda, los cumpleaños y los casos de soporte. Los cumpleaños y los casos siguen cifrados en la copia. Los ajustes y la agenda se pueden leer sin la clave. El bot no envía las copias a otro lugar ni las borra. Un dato que borraste puede seguir en una copia anterior y volver a usarse si la administración la recupera. Podés pedirle que también lo elimine de ahí.
 
 ## Consultas, corrección y eliminación
 

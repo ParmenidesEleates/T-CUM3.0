@@ -16,9 +16,13 @@ class Architecture(unittest.TestCase):
         packages = {p["name"]: {d["name"] for d in p["dependencies"]}
                     for p in data["packages"]}
         self.assertEqual(packages["bot-core"], set())
+        self.assertEqual(packages["bot-storage"], set())
         self.assertEqual(packages["bot-application"], {"bot-core"})
         self.assertEqual(packages["bot-local"], {"bot-application"})
         for name, deps in packages.items():
-            if name not in {"bot-core", "bot-application"}:
+            if name not in {"bot-core", "bot-application", "bot-storage"}:
                 with self.subTest(adapter=name):
-                    self.assertEqual(deps.intersection(packages), {"bot-application"})
+                    expected = {"bot-application"}
+                    if name == "bot-discord":
+                        expected.add("bot-storage")
+                    self.assertEqual(deps.intersection(packages), expected)

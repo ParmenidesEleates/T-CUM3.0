@@ -14,6 +14,7 @@ mod gateway;
 mod http;
 mod members;
 mod moderation;
+mod recovery;
 mod reminders;
 mod roles;
 mod settings;
@@ -21,7 +22,7 @@ mod tickets;
 mod translate;
 mod vault;
 
-use std::{env, io::Write, process::ExitCode};
+use std::{env, ffi::OsString, io::Write, process::ExitCode};
 
 use serenity::all::{Http, UserId};
 use url::Url;
@@ -100,6 +101,13 @@ fn catalog() -> ExitCode {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // Sin configuración ni transporte. Las rutas pueden no ser Unicode.
+    let raw: Vec<OsString> = env::args_os().skip(1).collect();
+    if let Some((mode, rest)) = raw.split_first()
+        && mode == "backup"
+    {
+        return recovery::run(rest);
+    }
     let mut args = env::args().skip(1);
     let mode = args.next().unwrap_or_default();
     if mode == "--version" && args.len() == 0 {
@@ -113,7 +121,7 @@ async fn main() -> ExitCode {
         ("check", None, 0) => HttpConfig::is_selected(),
         _ => {
             eprintln!(
-                "Uso: bot-discord <--version|catalog|check [gateway|http]|register|run|serve>"
+                "Uso: bot-discord <--version|catalog|check [gateway|http]|register|run|serve|backup>"
             );
             return ExitCode::from(2);
         }

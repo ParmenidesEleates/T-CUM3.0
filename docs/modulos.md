@@ -1,6 +1,6 @@
 # Módulos y actividad del servidor
 
-Esta guía corresponde al Gateway de la versión 0.5.0. Para cambiar la configuración necesitás **Gestionar servidor**. La ayuda de cada miembro depende de las funciones disponibles y sus permisos. Los comandos registrados en Discord pueden seguir apareciendo en el menú aunque estén en pausa.
+Estos comandos están disponibles en el Gateway desde la versión 0.5.0. Para cambiar la configuración necesitás **Gestionar servidor**. La ayuda de cada miembro depende de las funciones disponibles y sus permisos. Los comandos registrados en Discord pueden seguir apareciendo en el menú aunque estén en pausa.
 
 ## Pausar una función
 
@@ -72,7 +72,9 @@ Durante el cierre ordenado, el bot deja de retirar avisos y espera hasta tres se
 
 El archivo local `ajustes-ID.json` contiene los ajustes de esa comunidad. El campo `disabled_modules` contiene los nombres internos de los módulos pausados. El campo `reminders` contiene los avisos pendientes. Sin una carpeta de datos configurada podés consultar el estado de los módulos, pero no guardar cambios ni usar la agenda. Si el bot informa un error de escritura, revisá el espacio libre y los permisos de la carpeta antes de volver a intentarlo.
 
-Antes de mover la instalación, detené el proceso y conservá una copia protegida de los ajustes, las fechas cifradas y su clave. La versión 0.4.0 desconoce la agenda y los módulos pausados. Si guarda un ajuste puede borrar los pendientes y las pausas. Si volvés a esa versión, conservá la copia original aparte y revisá los permisos antes de dar acceso a miembros. Al restaurar una copia de la agenda, revisá los avisos que ya se enviaron para evitar duplicados.
+Desde la versión 0.6.0, el primer guardado correcto agrega `version` (formato 1) y `guild` (ID del servidor). Abrir un archivo anterior conserva sus bytes. En esos archivos solo el nombre identifica al servidor, así que comprobá su origen antes de usarlos. Si el bot detecta otra comunidad, un formato incompatible o campos desconocidos, se detiene sin reescribir los ajustes. Conservá el original mientras revisás el problema.
+
+Antes de mover la instalación, detené el proceso y prepará una [copia verificada](almacenamiento.md) de los ajustes, las fechas y los casos de soporte. Conservá la clave de datos por separado. Si volvés a 0.5.0 y guardás ajustes creados con la 0.6.0, el archivo pierde los campos `version` y `guild`. La versión 0.4.0 además desconoce la agenda y los módulos pausados. Conservá la copia original aparte y revisá los permisos antes de dar acceso a miembros. Al restaurar una agenda, revisá los avisos que ya se enviaron para evitar duplicados.
 
 ## Interpretar la actividad
 

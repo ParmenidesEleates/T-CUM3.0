@@ -1,6 +1,6 @@
 # Términos de servicio de T-CUM3.0
 
-Vigentes desde el 30 de diciembre de 2026 · [Política de privacidad](PRIVACY.md) · [Términos de la versión 0.4.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.4.0/TERMS.md)
+Vigentes desde el 30 de diciembre de 2026 · [Política de privacidad](PRIVACY.md) · [Términos de la versión 0.5.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.5.0/TERMS.md)
 
 Estos términos se aplican al uso de T-CUM3.0 en el servidor de Discord que lo ofrece. La administración de cada servidor gestiona el acceso y el funcionamiento de su instalación. El servicio es gratuito e independiente de Discord.
 
