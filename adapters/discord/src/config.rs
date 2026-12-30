@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::{env, num::NonZeroU64};
+use std::{env, fs, num::NonZeroU64, path::Path};
 
 use serenity::all::GuildId;
 use url::Url;
@@ -11,10 +11,25 @@ pub struct Config {
     pub source: Option<Url>,
 }
 
+// systemd entrega la credencial descifrada en un directorio privado del servicio.
+fn find_token(from_env: String, credentials: Option<&Path>) -> String {
+    if !from_env.is_empty() {
+        return from_env;
+    }
+    credentials
+        .and_then(|dir| fs::read_to_string(dir.join("discord_token")).ok())
+        .map(|token| token.trim_end().to_owned())
+        .unwrap_or_default()
+}
+
 impl Config {
     pub fn load() -> Result<Self, &'static str> {
+        let credentials = env::var_os("CREDENTIALS_DIRECTORY");
         Self::parse(
-            env::var("DISCORD_TOKEN").unwrap_or_default(),
+            find_token(
+                env::var("DISCORD_TOKEN").unwrap_or_default(),
+                credentials.as_deref().map(Path::new),
+            ),
             &env::var("DISCORD_GUILD_ID").unwrap_or_default(),
             &env::var("BOT_SOURCE_URL").unwrap_or_default(),
         )
@@ -22,7 +37,9 @@ impl Config {
 
     fn parse(token: String, guild: &str, source: &str) -> Result<Self, &'static str> {
         if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err("Falta DISCORD_TOKEN o contiene caracteres inválidos.");
+            return Err(
+                "Falta DISCORD_TOKEN o la credencial discord_token, o contiene caracteres inválidos.",
+            );
         }
         let guild = guild
             .parse::<NonZeroU64>()
@@ -65,6 +82,20 @@ mod tests {
         let cfg = Config::parse("test".into(), "42", SOURCE).unwrap();
         assert_eq!(cfg.guild.get(), 42);
         assert_eq!(cfg.source.unwrap().as_str(), SOURCE);
+    }
+
+    #[test]
+    fn token_comes_from_the_environment_or_the_service_credential() {
+        let dir = env::temp_dir().join(format!("bot-credencial-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("discord_token"), "archivo\n").unwrap();
+        let from_file = find_token(String::new(), Some(&dir));
+        let from_env = find_token("entorno".into(), Some(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(from_file, "archivo");
+        assert_eq!(from_env, "entorno");
+        assert_eq!(find_token(String::new(), Some(&dir)), "");
+        assert_eq!(find_token(String::new(), None), "");
     }
 
     #[test]

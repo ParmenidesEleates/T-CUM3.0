@@ -34,6 +34,8 @@ La segunda ejecución simula una reanudación y permite ver los contadores. Sin 
 3. En Windows, abrí [iniciar.cmd](iniciar.cmd) para habilitar el uso en el servidor. Para probar solo con la cuenta propietaria usá [prueba.cmd](prueba.cmd). Usá una sola instancia a la vez.
 4. Introducí el ID del servidor y el token en la terminal local. Esperá el mensaje de sesión iniciada y probá `/ping`.
 
+En Linux, después de los pasos 1 y 2, seguí la [guía de instalación como servicio](docs/linux.md).
+
 El inicio para el servidor apunta a las fuentes oficiales de la versión 0.1.1. Si cambiaste el código o administrás una instalación independiente, revisá [las fuentes y políticas](docs/discord.md) antes de habilitar el bot. Nunca compartas el token en GitHub ni por chat.
 
 ## Arquitectura
