@@ -27,7 +27,7 @@ Si operás una instalación propia, verificá la información publicada y que la
 
 ## Modo servidor en Windows
 
-Detené la prueba anterior con Ctrl+C. Para la versión oficial 0.2.0, abrí [iniciar.cmd](../iniciar.cmd). El lanzador usa el [ZIP de fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.2.0/T-CUM3.0-0.2.0-sources.zip) de esta versión, registra los comandos del servidor y arranca el proceso. Comprobá el enlace antes de habilitarlo. No hace falta una nueva invitación si ya está instalado. Para moderar, dale al rol del bot los [permisos necesarios](moderacion.md#preparar-el-bot). Para recibir gente y repartir roles, seguí la [guía de bienvenida](bienvenida.md#preparar-el-bot). El equipo debe seguir encendido.
+Detené la prueba anterior con Ctrl+C. Para la versión oficial 0.3.0, abrí [iniciar.cmd](../iniciar.cmd). El lanzador usa el [ZIP de fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.3.0/T-CUM3.0-0.3.0-sources.zip) de esta versión, registra los comandos del servidor y arranca el proceso. Comprobá el enlace antes de habilitarlo. No hace falta una nueva invitación si ya está instalado. Para moderar, dale al rol del bot los [permisos necesarios](moderacion.md#preparar-el-bot). Para recibir gente y repartir roles, seguí la [guía de bienvenida](bienvenida.md#preparar-el-bot). El equipo debe seguir encendido.
 
 [iniciar.cmd](../iniciar.cmd) omite la política de ejecución de scripts de PowerShell solo para ese proceso y no cambia la configuración de Windows. Si una directiva de tu organización bloquea los scripts, sigue vigente.
 

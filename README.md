@@ -2,9 +2,9 @@
 
 <img src="assets/logo.png" width="108" align="right" alt="Mancha de leche blanca sobre fondo negro">
 
-**Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y no guarda datos de los miembros. La versión 0.2.0 funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
+**Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y no guarda datos de los miembros. La versión 0.3.0 funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.2.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.3.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
@@ -42,7 +42,7 @@ La segunda ejecución simula una reanudación y permite ver los contadores. Sin 
 
 En Linux, después de los pasos 1 y 2, seguí la [guía de instalación como servicio](docs/linux.md). Si otra persona aloja tu copia, el [modo HTTP](docs/http.md) funciona sin darle el token.
 
-El inicio para el servidor apunta a las fuentes oficiales de la versión 0.2.0. Si cambiaste el código o administrás una instalación independiente, revisá [las fuentes y políticas](docs/discord.md) antes de habilitar el bot. Nunca compartas el token en GitHub ni por chat.
+El inicio para el servidor apunta a las fuentes oficiales de la versión 0.3.0. Si cambiaste el código o administrás una instalación independiente, revisá [las fuentes y políticas](docs/discord.md) antes de habilitar el bot. Nunca compartas el token en GitHub ni por chat.
 
 ## Arquitectura
 

@@ -35,7 +35,7 @@ if (-not $SoloComprobar -and (Get-Process -Name bot-discord -ErrorAction Silentl
     throw 'Ya hay una instancia activa. Detenela con Ctrl+C antes de iniciar otra.'
 }
 
-$env:BOT_SOURCE_URL = 'https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.2.0/T-CUM3.0-0.2.0-sources.zip'
+$env:BOT_SOURCE_URL = 'https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.3.0/T-CUM3.0-0.3.0-sources.zip'
 $env:BOT_DATA_DIR = $local
 $save = $false
 if (-not $Reconfigurar -and (Test-Path -LiteralPath $file -PathType Leaf)) {
