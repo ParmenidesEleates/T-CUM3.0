@@ -3,10 +3,17 @@
 //! efectivos a capacidades antes de llamar a la aplicación.
 
 use bot_core::Diagnostics;
-pub use bot_core::Snapshot;
+pub use bot_core::{Snapshot, activity, calendar, community, drawing, modules, schedule, support};
+use community::CommunityAction;
+use drawing::DrawAction;
+use modules::{Module, Modules};
+use schedule::ScheduleAction;
+use support::Scope;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {
+    /// Cada adaptador arma la lista con sus propias acciones.
+    GetHelp,
     CheckHealth,
     ReadDiagnostics,
     GetSource,
@@ -17,11 +24,49 @@ pub enum Operation {
     ChooseRole,
     /// Una persona guarda, consulta o borra su propio cumpleaños.
     OwnBirthday,
+    /// Consultar, activar o pausar funciones. Nunca depende de un módulo.
+    ManageModules,
+    /// Recuentos agregados de actividad, sin personas.
+    ReadProtection,
+    Community(CommunityAction),
+    Schedule(ScheduleAction),
+    Draw(DrawAction),
+    /// Casos privados. El alcance separa a quien consulta de quien atiende.
+    Support(Scope),
+}
+
+impl Operation {
+    /// Función opcional a la que pertenece. `None` si siempre está disponible.
+    pub const fn module(self) -> Option<Module> {
+        match self {
+            Self::Moderate(_) => Some(Module::Moderation),
+            Self::Configure(Setting::Notices) => Some(Module::Notices),
+            Self::Configure(Setting::Roles) | Self::ChooseRole => Some(Module::Roles),
+            Self::Community(action) => Some(action.module()),
+            Self::Draw(_) => Some(Module::Draws),
+            Self::Schedule(ScheduleAction::Create) => Some(Module::Reminders),
+            Self::GetHelp
+            | Self::CheckHealth
+            | Self::ReadDiagnostics
+            | Self::GetSource
+            | Self::Configure(Setting::Messages)
+            | Self::OwnBirthday
+            | Self::ManageModules
+            | Self::ReadProtection
+            // Durante una pausa hay que poder revisar y cancelar lo pendiente.
+            | Self::Schedule(ScheduleAction::Agenda)
+            // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
+            | Self::Support(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Setting {
+    /// Consulta general y saludos de cumpleaños.
     Messages,
+    /// Avisos de ingreso y salida.
+    Notices,
     Roles,
 }
 
@@ -42,6 +87,66 @@ pub struct Capabilities {
     pub manage_messages: bool,
     pub configure_messages: bool,
     pub configure_roles: bool,
+    /// Módulos, protección, encuestas, recordatorios, sorteos y soporte.
+    pub manage_community: bool,
+}
+
+impl Capabilities {
+    fn allows(self, operation: Operation) -> bool {
+        match operation {
+            Operation::GetHelp
+            | Operation::CheckHealth
+            | Operation::GetSource
+            | Operation::ChooseRole
+            | Operation::OwnBirthday
+            | Operation::Community(
+                CommunityAction::Dice | CommunityAction::Coin | CommunityAction::Pick,
+            )
+            | Operation::Draw(DrawAction::Teams)
+            | Operation::Support(Scope::Personal) => true,
+            Operation::ManageModules
+            | Operation::ReadProtection
+            | Operation::Community(CommunityAction::Poll)
+            | Operation::Schedule(_)
+            | Operation::Draw(DrawAction::Raffle)
+            | Operation::Support(Scope::Staff) => self.manage_community,
+            Operation::Configure(Setting::Messages | Setting::Notices) => self.configure_messages,
+            Operation::Configure(Setting::Roles) => self.configure_roles,
+            Operation::ReadDiagnostics => self.inspect_runtime,
+            Operation::Moderate(Moderation::Timeout) => self.timeout_members,
+            Operation::Moderate(Moderation::Kick) => self.kick_members,
+            Operation::Moderate(Moderation::Ban) => self.ban_members,
+            Operation::Moderate(Moderation::ManageMessages) => self.manage_messages,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Denial {
+    Forbidden,
+    /// La persona tiene permiso, pero la comunidad pausó la función.
+    Paused(Module),
+}
+
+/// Lo que se sabe de una solicitud: los permisos de la persona y los módulos de su comunidad.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Access {
+    pub capabilities: Capabilities,
+    pub modules: Modules,
+}
+
+impl Access {
+    /// Única política, tanto para ejecutar una operación como para mostrarla.
+    /// Quien no tiene permiso no se entera de qué está en pausa.
+    pub fn check(self, operation: Operation) -> Result<(), Denial> {
+        if !self.capabilities.allows(operation) {
+            return Err(Denial::Forbidden);
+        }
+        match operation.module() {
+            Some(module) if !self.modules.enabled(module) => Err(Denial::Paused(module)),
+            _ => Ok(()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,11 +157,13 @@ pub enum SessionEvent {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
+    /// Acceso con el que el adaptador filtra sus acciones mediante `check`.
+    Help(Access),
     Alive,
     Diagnostics(Snapshot),
     Source,
     Authorized,
-    Forbidden,
+    Denied(Denial),
 }
 
 #[derive(Default)]
@@ -72,34 +179,28 @@ impl Application {
         }
     }
 
-    pub fn execute(&self, operation: Operation, capabilities: Capabilities) -> Reply {
+    pub fn execute(&self, operation: Operation, access: Access) -> Reply {
         // La política se evalúa en cada solicitud, incluso si el cliente ocultó la acción.
-        let allowed = match operation {
-            Operation::CheckHealth
-            | Operation::GetSource
-            | Operation::ChooseRole
-            | Operation::OwnBirthday => true,
-            Operation::Configure(Setting::Messages) => capabilities.configure_messages,
-            Operation::Configure(Setting::Roles) => capabilities.configure_roles,
-            Operation::ReadDiagnostics => capabilities.inspect_runtime,
-            Operation::Moderate(Moderation::Timeout) => capabilities.timeout_members,
-            Operation::Moderate(Moderation::Kick) => capabilities.kick_members,
-            Operation::Moderate(Moderation::Ban) => capabilities.ban_members,
-            Operation::Moderate(Moderation::ManageMessages) => capabilities.manage_messages,
-        };
-        if !allowed {
+        if let Err(denial) = access.check(operation) {
             self.stats.record_denied();
-            return Reply::Forbidden;
+            return Reply::Denied(denial);
         }
         self.stats.record_accepted();
         match operation {
+            Operation::GetHelp => Reply::Help(access),
             Operation::CheckHealth => Reply::Alive,
             Operation::ReadDiagnostics => Reply::Diagnostics(self.stats.snapshot()),
             Operation::GetSource => Reply::Source,
             Operation::Moderate(_)
             | Operation::Configure(_)
             | Operation::ChooseRole
-            | Operation::OwnBirthday => Reply::Authorized,
+            | Operation::OwnBirthday
+            | Operation::ManageModules
+            | Operation::ReadProtection
+            | Operation::Community(_)
+            | Operation::Schedule(_)
+            | Operation::Draw(_)
+            | Operation::Support(_) => Reply::Authorized,
         }
     }
 }
@@ -109,15 +210,64 @@ mod tests {
     use super::*;
     use Operation::*;
 
+    const FORBIDDEN: Reply = Reply::Denied(Denial::Forbidden);
+
+    /// Todos los módulos activos.
+    fn with(capabilities: Capabilities) -> Access {
+        Access {
+            capabilities,
+            modules: Modules::ALL_ENABLED,
+        }
+    }
+
+    const EVERYTHING: Capabilities = Capabilities {
+        inspect_runtime: true,
+        timeout_members: true,
+        kick_members: true,
+        ban_members: true,
+        manage_messages: true,
+        configure_messages: true,
+        configure_roles: true,
+        manage_community: true,
+    };
+
+    const OPERATIONS: [Operation; 25] = [
+        GetHelp,
+        CheckHealth,
+        ReadDiagnostics,
+        GetSource,
+        Moderate(Moderation::Timeout),
+        Moderate(Moderation::Kick),
+        Moderate(Moderation::Ban),
+        Moderate(Moderation::ManageMessages),
+        Configure(Setting::Messages),
+        Configure(Setting::Notices),
+        Configure(Setting::Roles),
+        ChooseRole,
+        OwnBirthday,
+        ManageModules,
+        ReadProtection,
+        Community(CommunityAction::Poll),
+        Community(CommunityAction::Dice),
+        Community(CommunityAction::Coin),
+        Community(CommunityAction::Pick),
+        Schedule(ScheduleAction::Create),
+        Schedule(ScheduleAction::Agenda),
+        Draw(DrawAction::Raffle),
+        Draw(DrawAction::Teams),
+        Support(Scope::Personal),
+        Support(Scope::Staff),
+    ];
+
     #[test]
     fn source_and_health_need_no_privileges() {
         let app = Application::default();
         assert_eq!(
-            app.execute(GetSource, Capabilities::default()),
+            app.execute(GetSource, with(Capabilities::default())),
             Reply::Source
         );
         assert_eq!(
-            app.execute(CheckHealth, Capabilities::default()),
+            app.execute(CheckHealth, with(Capabilities::default())),
             Reply::Alive
         );
     }
@@ -157,14 +307,14 @@ mod tests {
         ];
         let app = Application::default();
         for (action, _) in grants {
-            assert_eq!(app.execute(Moderate(action), none), Reply::Forbidden);
+            assert_eq!(app.execute(Moderate(action), with(none)), FORBIDDEN);
             for (granted, capabilities) in grants {
                 let expected = if granted == action {
                     Reply::Authorized
                 } else {
-                    Reply::Forbidden
+                    FORBIDDEN
                 };
-                assert_eq!(app.execute(Moderate(action), capabilities), expected);
+                assert_eq!(app.execute(Moderate(action), with(capabilities)), expected);
             }
         }
     }
@@ -183,14 +333,55 @@ mod tests {
         let app = Application::default();
         for (setting, granted, other) in [
             (Setting::Messages, messages, roles),
+            (Setting::Notices, messages, roles),
             (Setting::Roles, roles, messages),
         ] {
-            assert_eq!(app.execute(Configure(setting), granted), Reply::Authorized);
-            assert_eq!(app.execute(Configure(setting), other), Reply::Forbidden);
-            assert_eq!(app.execute(Configure(setting), none), Reply::Forbidden);
+            assert_eq!(
+                app.execute(Configure(setting), with(granted)),
+                Reply::Authorized
+            );
+            assert_eq!(app.execute(Configure(setting), with(other)), FORBIDDEN);
+            assert_eq!(app.execute(Configure(setting), with(none)), FORBIDDEN);
         }
-        assert_eq!(app.execute(ChooseRole, none), Reply::Authorized);
-        assert_eq!(app.execute(OwnBirthday, none), Reply::Authorized);
+        assert_eq!(app.execute(ChooseRole, with(none)), Reply::Authorized);
+        assert_eq!(app.execute(OwnBirthday, with(none)), Reply::Authorized);
+    }
+
+    #[test]
+    fn help_reports_what_execution_would_allow() {
+        let none = Capabilities::default();
+        let limited = Capabilities {
+            manage_messages: true,
+            ..none
+        };
+        for capabilities in [none, limited, EVERYTHING] {
+            let app = Application::default();
+            let Reply::Help(granted) = app.execute(GetHelp, with(capabilities)) else {
+                panic!("La ayuda no requiere permisos");
+            };
+            for operation in OPERATIONS {
+                let executed = app.execute(operation, with(capabilities)) != FORBIDDEN;
+                assert_eq!(granted.check(operation).is_ok(), executed, "{operation:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn help_counts_once_regardless_of_how_many_actions_it_checks() {
+        let app = Application::default();
+        let inspector = Capabilities {
+            inspect_runtime: true,
+            ..Capabilities::default()
+        };
+        let Reply::Help(granted) = app.execute(GetHelp, with(inspector)) else {
+            panic!("La ayuda no requiere permisos");
+        };
+        assert!(granted.check(ReadDiagnostics).is_ok());
+        assert!(granted.check(Moderate(Moderation::Ban)).is_err());
+        let Reply::Diagnostics(stats) = app.execute(ReadDiagnostics, with(inspector)) else {
+            panic!("Se esperaba una muestra autorizada");
+        };
+        assert_eq!((stats.accepted, stats.denied), (2, 0));
     }
 
     #[test]
@@ -203,17 +394,105 @@ mod tests {
         app.observe(SessionEvent::Started);
         app.observe(SessionEvent::Resumed);
         assert!(matches!(
-            app.execute(ReadDiagnostics, inspector),
+            app.execute(ReadDiagnostics, with(inspector)),
             Reply::Diagnostics(_)
         ));
         assert_eq!(
-            app.execute(ReadDiagnostics, Capabilities::default()),
-            Reply::Forbidden
+            app.execute(ReadDiagnostics, with(Capabilities::default())),
+            FORBIDDEN
         );
-        let Reply::Diagnostics(stats) = app.execute(ReadDiagnostics, inspector) else {
+        let Reply::Diagnostics(stats) = app.execute(ReadDiagnostics, with(inspector)) else {
             panic!("Se esperaba una muestra autorizada");
         };
         assert_eq!((stats.sessions, stats.recoveries), (1, 1));
         assert_eq!((stats.accepted, stats.denied), (2, 1));
+    }
+
+    #[test]
+    fn community_management_needs_its_own_capability_and_games_need_none() {
+        let app = Application::default();
+        let none = Capabilities::default();
+        let manager = Capabilities {
+            manage_community: true,
+            ..none
+        };
+        let others = Capabilities {
+            manage_community: false,
+            ..EVERYTHING
+        };
+        for operation in [
+            ManageModules,
+            ReadProtection,
+            Community(CommunityAction::Poll),
+            Schedule(ScheduleAction::Create),
+            Schedule(ScheduleAction::Agenda),
+            Draw(DrawAction::Raffle),
+            Support(Scope::Staff),
+        ] {
+            assert_eq!(app.execute(operation, with(manager)), Reply::Authorized);
+            assert_eq!(app.execute(operation, with(none)), FORBIDDEN);
+            assert_eq!(app.execute(operation, with(others)), FORBIDDEN);
+        }
+        for operation in [
+            Community(CommunityAction::Dice),
+            Community(CommunityAction::Coin),
+            Community(CommunityAction::Pick),
+            Draw(DrawAction::Teams),
+            Support(Scope::Personal),
+        ] {
+            assert_eq!(app.execute(operation, with(none)), Reply::Authorized);
+        }
+    }
+
+    #[test]
+    fn a_paused_module_stops_only_its_operations_and_counts_one_denial() {
+        for module in Module::ALL {
+            let mut modules = Modules::ALL_ENABLED;
+            modules.set(module, false);
+            let access = Access {
+                capabilities: EVERYTHING,
+                modules,
+            };
+            let paused: &[Operation] = match module {
+                Module::Moderation => &[
+                    Moderate(Moderation::Timeout),
+                    Moderate(Moderation::Kick),
+                    Moderate(Moderation::Ban),
+                    Moderate(Moderation::ManageMessages),
+                ],
+                Module::Notices => &[Configure(Setting::Notices)],
+                Module::Roles => &[Configure(Setting::Roles), ChooseRole],
+                Module::Polls => &[Community(CommunityAction::Poll)],
+                Module::Draws => &[Draw(DrawAction::Raffle), Draw(DrawAction::Teams)],
+                Module::Reminders => &[Schedule(ScheduleAction::Create)],
+                Module::Utilities => &[
+                    Community(CommunityAction::Dice),
+                    Community(CommunityAction::Coin),
+                    Community(CommunityAction::Pick),
+                ],
+            };
+            let app = Application::default();
+            for operation in OPERATIONS {
+                let denied =
+                    app.execute(operation, access) == Reply::Denied(Denial::Paused(module));
+                assert_eq!(denied, paused.contains(&operation), "{operation:?}");
+            }
+            let Reply::Diagnostics(stats) = app.execute(ReadDiagnostics, access) else {
+                panic!("El diagnóstico no depende de los módulos");
+            };
+            assert_eq!(stats.denied, paused.len() as u64);
+        }
+    }
+
+    #[test]
+    fn without_permission_the_reply_does_not_reveal_what_is_paused() {
+        let mut modules = Modules::ALL_ENABLED;
+        modules.set(Module::Moderation, false);
+        let access = Access {
+            capabilities: Capabilities::default(),
+            modules,
+        };
+        let reply = Application::default().execute(Moderate(Moderation::Ban), access);
+        assert_eq!(reply, FORBIDDEN);
     }
 }

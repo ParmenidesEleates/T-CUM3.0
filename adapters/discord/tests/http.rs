@@ -75,28 +75,40 @@ fn answers_signed_commands_without_logging_personal_data() {
         .unwrap()
         .to_owned();
 
-    let body = json!({
-        "type": 2, "id": "100", "application_id": "101", "guild_id": "42",
+    let request = |id: &str, name: &str| {
+        json!({
+        "type": 2, "id": id, "application_id": "101", "guild_id": "42",
         "channel_id": PRIVATE[3], "context": 0,
-        "data": {"type": 1, "id": "103", "name": "ping", "guild_id": "42"},
+        "data": {"type": 1, "id": "103", "name": name, "guild_id": "42"},
         "member": {
             "user": {"id": PRIVATE[2], "username": PRIVATE[0]}, "nick": PRIVATE[1],
             "roles": [], "mute": false, "deaf": false, "flags": 0
         },
         "app_permissions": "8", "token": PRIVATE[4], "version": 1,
         "locale": "es-ES", "entitlements": [], "attachment_size_limit": 10485760
-    })
-    .to_string();
+        })
+        .to_string()
+    };
+    let body = request("100", "ping");
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let time = now.as_secs().to_string();
-    let signature = hex(&SigningKey::from_bytes(&[7; 32])
-        .sign(format!("{time}{body}").as_bytes())
-        .to_bytes());
+    let sign = |body: &str| {
+        hex(&SigningKey::from_bytes(&[7; 32])
+            .sign(format!("{time}{body}").as_bytes())
+            .to_bytes())
+    };
+    let signature = sign(&body);
 
     let answer = post(&address, "/discord", &signature, &time, &body);
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(answer.contains("application/json") && answer.contains("Pong"));
     let mut answers = answer;
+    let help = request("200", "ayuda");
+    let answer = post(&address, "/discord", &sign(&help), &time, &help);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(answer.contains("`/ping`") && answer.contains("AGPL-3.0-only"));
+    assert!(!answer.contains("`/estado`") && !answer.contains("`/cumple`"));
+    answers.push_str(&answer);
     for (path, body, status) in [
         ("/discord", body.as_str(), "401"),
         ("/otra", body.as_str(), "404"),

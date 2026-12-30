@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use std::process::Command;
+
+mod common;
+
+#[test]
+fn offline_catalog_matches_the_documented_commands_without_secrets() {
+    let output = Command::new(env!("CARGO_BIN_EXE_bot-discord"))
+        .env_clear()
+        .env("DISCORD_TOKEN", "token-ficticio")
+        .env("DISCORD_PUBLIC_KEY", "clave-ficticia")
+        .arg("catalog")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains("token-ficticio") && !text.contains("clave-ficticia"));
+    let catalog: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+    let mut names: Vec<_> = catalog
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert!(!names.is_empty());
+    assert!(names.windows(2).all(|pair| pair[0] != pair[1]));
+
+    let mut documented: Vec<_> = include_str!("../../../README.md")
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `/"))
+        .flat_map(|row| row.split('|').next().unwrap().split("`/"))
+        .map(|command| command.split('`').next().unwrap())
+        .collect();
+    documented.sort_unstable();
+    assert_eq!(names, documented);
+    let reminder = catalog
+        .iter()
+        .find(|entry| entry["name"] == "recordatorio")
+        .unwrap();
+    assert_eq!(reminder["default_member_permissions"], "32");
+    assert_eq!(reminder["options"][0]["name"], "minutos");
+    assert_eq!(reminder["options"][1]["name"], "texto");
+}
+
+#[test]
+fn private_check_refuses_corrupt_shared_settings_without_modifying_them() {
+    let folder = common::TestDir::new("check");
+    let file = folder.join("ajustes-42.json");
+    let invalid = br#"{"reminders":[{"id":"1","channel":"7","due":100,"text":"dato-privado"},{"id":"1","channel":"7","due":200,"text":"otro"}]}"#;
+    std::fs::write(&file, invalid).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_bot-discord"))
+        .env_clear()
+        .env("DISCORD_GUILD_ID", "42")
+        .env("DISCORD_TOKEN", "prueba")
+        .env("BOT_DATA_DIR", &*folder)
+        .args(["check", "gateway"])
+        .output()
+        .unwrap();
+    let after = std::fs::read(&file).unwrap();
+    assert_eq!(after, invalid);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ajustes"));
+    for bytes in [output.stdout, output.stderr] {
+        assert!(!String::from_utf8_lossy(&bytes).contains("dato-privado"));
+    }
+}
+
+#[test]
+fn offline_check_distinguishes_missing_and_malformed_birthday_keys() {
+    for (key, expected) in [("", 0), ("valor-ficticio", 2), (&"12".repeat(32), 0)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bot-discord"))
+            .env_clear()
+            .env("DISCORD_GUILD_ID", "42")
+            .env("DISCORD_TOKEN", "prueba")
+            .env("BOT_DATA_KEY", key)
+            .arg("check")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected));
+        if expected == 0 {
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(text.contains("cumpleaños") && text.contains("soporte"));
+            assert_eq!(text.contains("deshabilitados"), key.is_empty());
+        }
+        if expected == 2 {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("no es válida"));
+            assert!(
+                !String::from_utf8_lossy(&output.stdout)
+                    .contains("Formato de configuración válido")
+            );
+        }
+        for bytes in [&output.stderr, &output.stdout] {
+            if !key.is_empty() {
+                assert!(!String::from_utf8_lossy(bytes).contains(key));
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_check_does_not_infer_the_transport_from_inherited_variables() {
+    for (args, expected, diagnostic) in [
+        (
+            vec!["check", "gateway"],
+            0,
+            "Formato de configuración válido",
+        ),
+        (vec!["check", "http"], 2, "no usa el token"),
+        (vec!["check"], 2, "no usa el token"),
+        (vec!["check", "otro"], 2, "Uso:"),
+        (vec!["check", "gateway", "http"], 2, "Uso:"),
+        (vec!["run", "gateway"], 2, "Uso:"),
+        (vec!["catalog", "register"], 2, "Uso:"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bot-discord"))
+            .env_clear()
+            .env("DISCORD_GUILD_ID", "42")
+            .env("DISCORD_TOKEN", "token-ficticio")
+            .env("DISCORD_PUBLIC_KEY", "clave-heredada")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{args:?}");
+        let result = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert!(result.contains(diagnostic), "{args:?}");
+        assert!(!result.contains("token-ficticio") && !result.contains("clave-heredada"));
+    }
+}
+
+#[test]
+fn version_is_available_without_configuration() {
+    let output = Command::new(env!("CARGO_BIN_EXE_bot-discord"))
+        .env_clear()
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        concat!(env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+    );
+    assert!(output.stderr.is_empty());
+}

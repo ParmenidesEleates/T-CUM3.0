@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Discord simulado en un puerto local. Solo existe en las pruebas.
-use std::sync::{Arc, Mutex};
+use std::{
+    fs,
+    sync::{Arc, Mutex},
+};
 
 use serde_json::{Value, json};
 use serenity::all::{CommandInteraction, Http, HttpBuilder, Interaction};
@@ -11,6 +14,23 @@ use tokio::{
 };
 
 use crate::translate::tests::payload;
+
+#[path = "../tests/common/mod.rs"]
+mod common;
+pub use common::TestDir;
+
+#[test]
+fn repeated_labels_get_independent_directories() {
+    let first = TestDir::new("datos");
+    fs::write(first.join("marca"), b"primera").unwrap();
+    let second = TestDir::new("datos");
+    let path = second.to_path_buf();
+    assert!(path.is_dir());
+    assert!(!path.join("marca").exists());
+    drop(second);
+    assert!(!path.exists());
+    assert_eq!(fs::read(first.join("marca")).unwrap(), b"primera");
+}
 
 pub trait Respond: Fn(&str, &str) -> (u16, Value) + Send + Sync + 'static {}
 impl<T: Fn(&str, &str) -> (u16, Value) + Send + Sync + 'static> Respond for T {}
@@ -105,6 +125,29 @@ impl Drop for Discord {
     }
 }
 
+/// Una lectura TCP puede terminar en medio de un carácter del cuerpo.
+fn complete_request(data: &[u8]) -> Option<(&str, &str)> {
+    let split = data.windows(4).position(|bytes| bytes == b"\r\n\r\n")?;
+    let head = std::str::from_utf8(&data[..split]).unwrap();
+    let length = head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .map_or(0, |(_, value)| value.trim().parse().unwrap());
+    let body = data[split + 4..].get(..length)?;
+    Some((head, std::str::from_utf8(body).unwrap()))
+}
+
+#[test]
+fn reads_utf8_only_after_the_whole_body_arrives() {
+    let head = "POST / HTTP/1.1\r\nContent-Length: 6";
+    let bytes = format!("{head}\r\n\r\nñ🎂");
+    for end in 0..bytes.len() {
+        assert!(complete_request(&bytes.as_bytes()[..end]).is_none());
+    }
+    assert_eq!(complete_request(bytes.as_bytes()), Some((head, "ñ🎂")));
+}
+
 async fn serve(listener: TcpListener, log: Arc<Mutex<Vec<String>>>, respond: impl Respond) {
     loop {
         let (mut stream, _) = listener.accept().await.unwrap();
@@ -113,16 +156,8 @@ async fn serve(listener: TcpListener, log: Arc<Mutex<Vec<String>>>, respond: imp
             let mut chunk = [0; 4096];
             let read = stream.read(&mut chunk).await.unwrap();
             data.extend_from_slice(&chunk[..read]);
-            let text = String::from_utf8(data.clone()).unwrap();
-            if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                let length = head
-                    .lines()
-                    .filter_map(|line| line.split_once(": "))
-                    .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                    .map_or(0, |(_, value)| value.parse().unwrap());
-                if body.len() >= length {
-                    break (head.to_owned(), body.to_owned());
-                }
+            if let Some(request) = complete_request(&data) {
+                break request;
             }
             assert!(read > 0, "Pedido incompleto");
         };

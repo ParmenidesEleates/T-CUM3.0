@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::{
-    fake::{self, Discord, role},
+    fake::{self, Discord, TestDir, role},
     settings::Notice,
-    translate::tests::GUILD,
+    translate::tests::{GUILD, listed, payload},
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use serenity::all::{ChannelId, Permissions, RoleId};
 use tokio::net::TcpListener;
@@ -27,32 +27,39 @@ fn respond(method: &str, path: &str) -> (u16, Value) {
                 role("11", 2, Permissions::BAN_MEMBERS.bits()),
             ]),
         ),
-        ("PUT" | "DELETE", _) | ("POST", "/interactions/100/test-only/callback") => {
-            (204, Value::Null)
-        }
+        ("PUT" | "DELETE", _) => (204, Value::Null),
+        ("POST", path) if path.ends_with("/test-only/callback") => (204, Value::Null),
         _ => (200, fake::message()),
     }
 }
 
-fn gateway(auto_role: u64) -> Gateway {
+fn configured(auto_role: u64) -> Settings {
     let notice = |text: &str| {
         Some(Notice {
             channel: ChannelId::new(200),
             text: text.into(),
         })
     };
-    let settings = Settings {
+    Settings {
+        modules: Default::default(),
+        reminders: Default::default(),
         welcome: notice("Hola {persona}, esto es {servidor} @everyone"),
         farewell: notice("Chau {persona}"),
         auto_role: Some(RoleId::new(auto_role)),
         birthdays: None,
-    };
+    }
+}
+
+fn gateway(auto_role: u64) -> Gateway {
     Gateway {
-        app: Application::default(),
+        app: Arc::default(),
+        activity: Arc::default(),
+        ready: Arc::default(),
         guild: GUILD,
         mode: Mode::Public("https://example.org/fuentes.zip".parse().unwrap()),
-        store: Store::fixed(settings),
+        store: Store::fixed(configured(auto_role)),
         vault: None,
+        cases: None,
         sees_members: true,
         screening: Mutex::default(),
     }
@@ -126,8 +133,8 @@ async fn the_role_waits_until_the_rules_are_accepted() {
 #[tokio::test]
 async fn leaving_the_server_deletes_the_birthday() {
     let discord = Discord::start(respond).await;
-    let folder = std::env::temp_dir().join(format!("bot-salida-{}", std::process::id()));
-    let vault = Arc::new(Vault::open(&folder, GUILD, [7; 32]).unwrap());
+    let dir = TestDir::new("salida");
+    let vault = Arc::new(Vault::open(&dir, GUILD, [7; 32]).unwrap());
     let user = joining(false, false).user;
     let date = crate::vault::Birthday { day: 5, month: 3 };
     vault.set(user.id, date).await.unwrap();
@@ -139,8 +146,7 @@ async fn leaving_the_server_deletes_the_birthday() {
         .await;
     assert_eq!(vault.get(user.id).await, Some(date));
     gateway.on_leave(&discord.http, GUILD, &user).await;
-    let reopened = Vault::open(&folder, GUILD, [7; 32]).unwrap();
-    std::fs::remove_dir_all(&folder).unwrap();
+    let reopened = Vault::open(&dir, GUILD, [7; 32]).unwrap();
     assert_eq!(reopened.get(user.id).await, None);
 }
 
@@ -240,39 +246,63 @@ async fn a_button_gives_or_removes_only_its_role() {
     assert!(discord.changes().is_empty());
 }
 
-/// Gateway simulado. Cierra cada conexión con el código indicado y devuelve los permisos pedidos.
-async fn requested_intents(listener: TcpListener, codes: [u16; 2]) -> Vec<u64> {
-    let mut requested = Vec::new();
-    for code in codes {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut socket = accept_async(stream).await.unwrap();
-        let hello = json!({"op": 10, "d": {"heartbeat_interval": 40000}});
-        socket.send(Message::Text(hello.to_string())).await.unwrap();
-        loop {
-            let message = socket.next().await.unwrap().unwrap();
-            let Ok(message) = serde_json::from_slice::<Value>(&message.into_data()) else {
-                continue;
-            };
-            if message["op"] == 2 {
-                requested.push(message["d"]["intents"].as_u64().unwrap());
-                break;
-            }
-        }
-        let frame = CloseFrame {
-            code: code.into(),
-            reason: "".into(),
+type Socket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+/// Acepta una conexión al Gateway simulado y devuelve los permisos que pide.
+async fn identified(listener: &TcpListener) -> (Socket, u64) {
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut socket = accept_async(stream).await.unwrap();
+    let hello = json!({"op": 10, "d": {"heartbeat_interval": 40000}});
+    socket.send(Message::Text(hello.to_string())).await.unwrap();
+    loop {
+        let message = socket.next().await.unwrap().unwrap();
+        let Ok(message) = serde_json::from_slice::<Value>(&message.into_data()) else {
+            continue;
         };
-        socket.close(Some(frame)).await.unwrap();
-        while let Some(Ok(_)) = socket.next().await {}
+        if message["op"] == 2 {
+            return (socket, message["d"]["intents"].as_u64().unwrap());
+        }
     }
-    requested
 }
 
-#[tokio::test]
-async fn without_the_members_intent_the_bot_reconnects_without_it() {
+async fn dispatch(socket: &mut Socket, sequence: u64, event: &str, data: Value) {
+    let event = json!({"op": 0, "s": sequence, "t": event, "d": data});
+    socket.send(Message::Text(event.to_string())).await.unwrap();
+}
+
+async fn start_session(socket: &mut Socket) {
+    let ready = json!({
+        "v": 10, "guilds": [], "session_id": "sesion", "resume_gateway_url": "wss://localhost",
+        "user": {
+            "id": "101", "username": "bot", "discriminator": "0000", "avatar": null,
+            "bot": true, "mfa_enabled": false, "verified": true
+        },
+        "application": {"id": "101", "flags": 0}
+    });
+    dispatch(socket, 1, "READY", ready).await;
+}
+
+async fn hang_up(mut socket: Socket, code: u16) {
+    let frame = CloseFrame {
+        code: code.into(),
+        reason: "".into(),
+    };
+    socket.close(Some(frame)).await.unwrap();
+    while let Some(Ok(_)) = socket.next().await {}
+}
+
+/// Discord simulado que además anuncia un Gateway local.
+async fn online() -> (Discord, TcpListener) {
+    online_with(respond).await
+}
+
+async fn online_with(respond: impl fake::Respond) -> (Discord, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
-    let discord = Discord::start(move |_: &str, _: &str| {
+    let discord = Discord::start(move |method: &str, path: &str| {
+        if !path.starts_with("/gateway") {
+            return respond(method, path);
+        }
         let limit = json!({"total": 9, "remaining": 9, "reset_after": 0, "max_concurrency": 1});
         (
             200,
@@ -280,17 +310,1387 @@ async fn without_the_members_intent_the_bot_reconnects_without_it() {
         )
     })
     .await;
-    // 4014 indica un permiso desactivado. 4004 rechaza el token y termina la prueba.
-    let server = tokio::spawn(requested_intents(listener, [4014, 4004]));
-    let mode = Mode::Public("https://example.org/fuentes.zip".parse().unwrap());
-    let store = Store::fixed(Settings::default());
-    let connection = stay_connected(|| discord.client(), GUILD, &mode, &store, None);
-    let result = timeout(Duration::from_secs(30), connection).await.unwrap();
-    assert!(matches!(
+    (discord, listener)
+}
+
+fn public() -> Mode {
+    Mode::Public("https://example.org/fuentes.zip".parse().unwrap())
+}
+
+/// Espera a que el bot pida algo a Discord.
+async fn next_changes(discord: &Discord) -> Vec<String> {
+    loop {
+        let changes = discord.changes();
+        if !changes.is_empty() {
+            return changes;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn rejected(result: &serenity::Result<()>) -> bool {
+    matches!(
         result,
         Err(serenity::Error::Gateway(
             GatewayError::InvalidAuthentication
         ))
-    ));
-    assert_eq!(server.await.unwrap(), [2, 0]);
+    )
+}
+
+#[tokio::test]
+async fn retrying_without_the_members_intent_keeps_the_same_instance() {
+    let (discord, listener) = online().await;
+    // 4014 indica un permiso desactivado. 4004 rechaza el token y termina la prueba.
+    let server = async {
+        let (mut socket, first) = identified(&listener).await;
+        start_session(&mut socket).await;
+        dispatch(&mut socket, 2, "INTERACTION_CREATE", payload("ping")).await;
+        assert!(next_changes(&discord).await[0].contains("Pong"));
+        hang_up(socket, 4014).await;
+
+        let (mut socket, second) = identified(&listener).await;
+        start_session(&mut socket).await;
+        let mut status = payload("estado");
+        status["member"]["permissions"] = json!("32");
+        // Cada evento se atiende por separado. La consulta puede adelantarse a la sesión.
+        for asked in 1.. {
+            dispatch(&mut socket, 1 + asked, "INTERACTION_CREATE", status.clone()).await;
+            let answer = next_changes(&discord).await.remove(0);
+            let counts = format!("aceptadas: {} · denegadas: 0", 1 + asked);
+            assert!(answer.contains(&counts), "{answer}");
+            if answer.contains("Sesiones: 2") {
+                break;
+            }
+        }
+        let mut protection = payload("proteccion");
+        protection["member"]["permissions"] = json!("32");
+        dispatch(&mut socket, 90, "INTERACTION_CREATE", protection).await;
+        let mut report = String::new();
+        while !report.contains("Protección") {
+            report = next_changes(&discord).await.concat();
+        }
+        // Sin los avisos de ingresos no se informa un cero engañoso.
+        assert!(report.contains("sin datos de ingresos"), "{report}");
+        hang_up(socket, 4004).await;
+        [first, second]
+    };
+    let (mode, store) = (public(), Store::fixed(Settings::default()));
+    let stop = std::future::pending();
+    let connection = stay_connected(
+        || discord.client(),
+        GUILD,
+        &mode,
+        &store,
+        Private::default(),
+        stop,
+    );
+    let both = async { tokio::join!(connection, server) };
+    let (result, intents) = timeout(PATIENCE, both).await.unwrap();
+    assert!(rejected(&result));
+    assert_eq!(intents, [2, 0]);
+}
+
+fn only(vault: Arc<Vault>) -> Private {
+    Private {
+        vault: Some(vault),
+        cases: None,
+    }
+}
+
+/// Un almacén con una baja que el disco rechazó y ya se podría guardar.
+async fn pending_departure(dir: &TestDir) -> Arc<Vault> {
+    let vault = Vault::open(dir, GUILD, [7; 32]).unwrap();
+    let date = crate::vault::Birthday { day: 5, month: 3 };
+    vault.set(UserId::new(300), date).await.unwrap();
+    // Una carpeta con el nombre de la copia impide guardar.
+    let blocker = dir.join("cumples-42.tmp");
+    std::fs::create_dir(&blocker).unwrap();
+    assert!(vault.remove_departed(UserId::new(300)).await.is_err());
+    std::fs::remove_dir(&blocker).unwrap();
+    assert!(saved_birthday(dir).await);
+    Arc::new(vault)
+}
+
+async fn saved_birthday(dir: &TestDir) -> bool {
+    let vault = Vault::open(dir, GUILD, [7; 32]).unwrap();
+    vault.get(UserId::new(300)).await.is_some()
+}
+
+#[tokio::test]
+async fn an_error_exit_saves_departures_and_keeps_the_error() {
+    let (discord, listener) = online().await;
+    let dir = TestDir::new("error");
+    let vault = pending_departure(&dir).await;
+    let server = async {
+        let (socket, _) = identified(&listener).await;
+        hang_up(socket, 4004).await;
+    };
+    let (mode, store) = (public(), Store::fixed(Settings::default()));
+    let stop = std::future::pending();
+    let connection = stay_connected(|| discord.client(), GUILD, &mode, &store, only(vault), stop);
+    let both = async { tokio::join!(connection, server) };
+    let (result, ()) = timeout(PATIENCE, both).await.unwrap();
+    assert!(rejected(&result));
+    assert!(!saved_birthday(&dir).await);
+}
+
+#[tokio::test]
+async fn a_requested_stop_says_goodbye_and_saves_departures() {
+    let (discord, listener) = online().await;
+    let dir = TestDir::new("detener");
+    let vault = pending_departure(&dir).await;
+    let (request, requested) = tokio::sync::oneshot::channel();
+    let server = async {
+        let (mut socket, _) = identified(&listener).await;
+        start_session(&mut socket).await;
+        dispatch(&mut socket, 2, "INTERACTION_CREATE", payload("ping")).await;
+        next_changes(&discord).await;
+        request.send(()).unwrap();
+        let mut closed = false;
+        while let Some(Ok(message)) = socket.next().await {
+            closed |= message.is_close();
+        }
+        closed
+    };
+    let (mode, store) = (public(), Store::fixed(Settings::default()));
+    let stop = async {
+        requested.await.unwrap();
+        Ok(())
+    };
+    let connection = stay_connected(|| discord.client(), GUILD, &mode, &store, only(vault), stop);
+    let both = async { tokio::join!(connection, server) };
+    let (result, closed) = timeout(PATIENCE, both).await.unwrap();
+    assert!(result.is_ok());
+    assert!(closed);
+    assert!(!saved_birthday(&dir).await);
+}
+
+#[tokio::test]
+async fn a_failed_signal_handler_ends_with_its_error() {
+    let (discord, _listener) = online().await;
+    let (mode, store) = (public(), Store::fixed(Settings::default()));
+    let stop = async { Err(io::Error::other("sin señales")) };
+    let connection = stay_connected(
+        || discord.client(),
+        GUILD,
+        &mode,
+        &store,
+        Private::default(),
+        stop,
+    );
+    let result = timeout(PATIENCE, connection).await.unwrap();
+    assert!(matches!(result, Err(serenity::Error::Io(_))));
+}
+
+#[tokio::test]
+async fn the_system_signals_can_be_heard() {
+    let stop = stop_requested();
+    tokio::pin!(stop);
+    // Registrar los avisos no falla ni pide un cierre por su cuenta.
+    assert!(stop.as_mut().now_or_never().is_none());
+    #[cfg(unix)]
+    {
+        let id = std::process::id().to_string();
+        let sent = std::process::Command::new("kill")
+            .args(["-TERM", &id])
+            .status();
+        assert!(sent.unwrap().success());
+        timeout(PATIENCE, stop).await.unwrap().unwrap();
+    }
+}
+
+fn command(name: &str, permissions: &str, data: Value) -> CommandInteraction {
+    let mut input = payload(name);
+    input["member"]["permissions"] = json!(permissions);
+    for (key, value) in data.as_object().unwrap() {
+        input["data"][key] = value.clone();
+    }
+    serde_json::from_value(input).unwrap()
+}
+
+async fn answer(gateway: &Gateway, discord: &Discord, name: &str, permissions: &str) -> String {
+    immediate(gateway, discord, &command(name, permissions, json!({}))).await
+}
+
+/// Ejecuta un comando y devuelve el contenido de su única respuesta inmediata.
+async fn immediate(gateway: &Gateway, discord: &Discord, command: &CommandInteraction) -> String {
+    gateway.on_command(&discord.http, command).await;
+    let changes = discord.changes();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    let body = changes[0]
+        .strip_prefix("POST /api/v10/interactions/100/test-only/callback ")
+        .unwrap();
+    let body: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["type"], 4);
+    assert_eq!(body["data"]["flags"], 64);
+    assert_eq!(body["data"]["allowed_mentions"]["parse"], json!([]));
+    body["data"]["content"].as_str().unwrap().to_owned()
+}
+
+fn saved_in(dir: &TestDir) -> Store {
+    Store::at(Some(dir), GUILD).unwrap()
+}
+
+async fn activate_greetings(store: &Store) {
+    let greeting = settings::Greeting {
+        channel: ChannelId::new(200),
+        text: "{personas}".into(),
+        hour: 9,
+        offset: -3,
+        greeted: None,
+    };
+    let change = |settings: &mut Settings| settings.birthdays = Some(greeting);
+    store.change(change).await.unwrap();
+}
+
+#[tokio::test]
+async fn help_follows_the_vault_and_the_saved_greetings() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("vault");
+    let mut gateway = gateway(10);
+    gateway.store = saved_in(&dir);
+    gateway.vault = Some(Arc::new(Vault::open(&dir, GUILD, [7; 32]).unwrap()));
+    gateway.cases = Some(cases_in(&dir));
+    let text = answer(&gateway, &discord, "ayuda", "0").await;
+    assert_eq!(
+        listed(&text),
+        [
+            "ayuda", "fuente", "ping", "cumple", "dado", "moneda", "elegir", "equipos", "ticket"
+        ]
+    );
+    assert!(text.contains("activar antes los saludos"), "{text}");
+
+    activate_greetings(&gateway.store).await;
+    let text = answer(&gateway, &discord, "ayuda", "8").await;
+    assert_eq!(listed(&text).len(), translate::definitions().count());
+    assert!(!text.contains("activar antes los saludos"), "{text}");
+    assert!(!text.contains('⚠'), "{text}");
+
+    // Al reiniciar sin la clave, solo queda desactivar.
+    gateway.vault = None;
+    let text = answer(&gateway, &discord, "ayuda", "32").await;
+    assert!(text.contains(birthdays::UNAVAILABLE), "{text}");
+    assert!(
+        text.contains("`/cumple-avisos` solo podés desactivar"),
+        "{text}"
+    );
+    assert!(listed(&text).contains(&"bienvenida"));
+
+    let off = json!({"options": [{"name": "desactivar", "type": 1, "options": []}]});
+    let denied = command("cumple-avisos", "0", off.clone());
+    let text = immediate(&gateway, &discord, &denied).await;
+    assert!(text.contains("No tenés el permiso"), "{text}");
+    assert!(saved_in(&dir).status().greets);
+
+    let text = edited(&gateway, "cumple-avisos", off).await;
+    assert!(text.starts_with("Saludos desactivados."), "{text}");
+    gateway.store = saved_in(&dir);
+    assert!(!gateway.store.status().greets);
+    let text = answer(&gateway, &discord, "ayuda", "32").await;
+    assert!(!text.contains("/cumple-avisos"), "{text}");
+    assert!(text.contains(birthdays::UNAVAILABLE), "{text}");
+}
+
+#[tokio::test]
+async fn help_without_storage_omits_settings_that_need_saving() {
+    let discord = Discord::start(respond).await;
+    let gateway = gateway(10);
+    let text = answer(&gateway, &discord, "ayuda", "8").await;
+    let names = listed(&text);
+    for name in [
+        "bienvenida",
+        "despedida",
+        "rol-automatico",
+        "cumple-avisos",
+        "recordatorio",
+        "agenda",
+    ] {
+        assert!(!names.contains(&name), "{text}");
+    }
+    for name in ["ajustes", "panel-roles", "banear", "estado"] {
+        assert!(names.contains(&name), "{text}");
+    }
+    assert!(text.contains(settings::UNSAVED), "{text}");
+    assert!(!text.contains('⚠'), "{text}");
+}
+
+#[tokio::test]
+async fn help_explains_what_member_events_need() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("intent");
+    let mut gateway = gateway(10);
+    gateway.store = saved_in(&dir);
+    gateway.sees_members = false;
+    let text = answer(&gateway, &discord, "ayuda", "32").await;
+    assert!(text.contains("`/bienvenida` ⚠️"), "{text}");
+    assert!(text.contains("Server Members Intent"), "{text}");
+    // Quien no configura mensajes ni roles no necesita el aviso.
+    let text = answer(&gateway, &discord, "ayuda", "4").await;
+    assert!(!text.contains('⚠'), "{text}");
+}
+
+#[tokio::test]
+async fn private_help_omits_birthdays_and_links_and_counts_once() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("privado");
+    let mut gateway = gateway(10);
+    gateway.store = saved_in(&dir);
+    gateway.mode = Mode::Private(UserId::new(104));
+    let text = answer(&gateway, &discord, "ayuda", "8").await;
+    let names = listed(&text);
+    assert!(names.contains(&"silenciar") && names.contains(&"panel-roles"));
+    assert!(!text.contains("`/cumple"), "{text}");
+    assert!(!names.contains(&"agenda") && !names.contains(&"recordatorio"));
+    assert!(names.contains(&"sorteo") && names.contains(&"equipos"));
+    assert!(text.contains("Los cumpleaños no funcionan"), "{text}");
+    assert!(text.contains(translate::PRIVATE_AGENDA), "{text}");
+    assert!(
+        text.contains("no actúo cuando entra o sale gente"),
+        "{text}"
+    );
+    assert!(text.contains("Prueba privada · AGPL-3.0-only") && !text.contains("https://"));
+    let text = answer(&gateway, &discord, "estado", "32").await;
+    assert!(text.contains("aceptadas: 2 · denegadas: 0"), "{text}");
+}
+
+#[tokio::test]
+async fn immediate_answers_do_not_wait_for_the_settings() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("espera");
+    let mut gateway = gateway(10);
+    gateway.store = saved_in(&dir);
+    let (started, busy) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let store = gateway.store.clone();
+    // Un guardado lento retiene los ajustes hasta que se suelta `release`.
+    let saving = std::thread::spawn(move || {
+        let change = store.change(|settings| {
+            settings.modules.set(Module::Moderation, false);
+            started.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        change.now_or_never().unwrap().unwrap();
+    });
+    busy.recv().unwrap();
+    let answers = async {
+        for (name, permissions, expected) in [
+            ("ping", "0", "Pong"),
+            ("fuente", "0", "Descargá"),
+            ("estado", "32", "Estado de la instancia"),
+            ("banear", "0", "No tenés el permiso"),
+            // Todavía no se guardó la pausa.
+            ("ayuda", "8", "`/banear`"),
+        ] {
+            let text = answer(&gateway, &discord, name, permissions).await;
+            assert!(text.contains(expected), "{text}");
+        }
+    };
+    let result = timeout(Duration::from_secs(5), answers).await;
+    drop(release);
+    saving.join().unwrap();
+    result.expect("Las respuestas esperaron a los ajustes");
+    let text = answer(&gateway, &discord, "ayuda", "8").await;
+    assert!(!listed(&text).contains(&"banear"), "{text}");
+}
+
+const LIMIT: usize = 2000;
+
+fn long_source() -> url::Url {
+    let base = "https://example.org/";
+    let source = format!("{base}{}", "a".repeat(1024 - base.len()));
+    source.parse().unwrap()
+}
+
+fn footer(source: &url::Url) -> String {
+    format!("\nCódigo fuente · AGPL-3.0-only · <{source}>")
+}
+
+async fn edited(gateway: &Gateway, name: &str, data: Value) -> String {
+    deferred(gateway, &command(name, "32", data)).await.0
+}
+
+/// Atiende un comando con demora. Devuelve el contenido editado y lo que pidió antes a Discord.
+async fn deferred(gateway: &Gateway, command: &CommandInteraction) -> (String, Vec<String>) {
+    let discord = Discord::start(|method: &str, path: &str| match (method, path) {
+        ("GET", "/guilds/42") => {
+            let admin = Permissions::ADMINISTRATOR.bits();
+            (200, fake::guild(&[role("42", 0, 0), role("30", 3, admin)]))
+        }
+        ("GET", "/guilds/42/members/101") => (200, fake::member("101", "30")),
+        ("GET", "/channels/200") => (
+            200,
+            json!({
+                "id": "200", "type": 0, "name": "canal", "position": 0,
+                "guild_id": "42", "permission_overwrites": []
+            }),
+        ),
+        _ => respond(method, path),
+    })
+    .await;
+    discord.http.set_application_id(101.into());
+    gateway.on_command(&discord.http, command).await;
+    let mut changes = discord.changes();
+    let last = changes.pop().unwrap();
+    // La demora se anuncia primero y en privado.
+    let callback = format!("/interactions/{}/test-only/callback", command.id);
+    assert!(changes[0].contains(&callback), "{changes:?}");
+    assert!(changes[0].contains("\"flags\":64"), "{changes:?}");
+    let (_, body) = last.split_once(' ').unwrap();
+    let (path, body) = body.split_once(' ').unwrap();
+    assert!(path.ends_with("/messages/@original"), "{last}");
+    let body: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["allowed_mentions"]["parse"], json!([]));
+    let content = body["content"].as_str().unwrap().to_owned();
+    assert!(content.contains("AGPL-3.0-only"), "{content}");
+    (content, changes.split_off(1))
+}
+
+#[tokio::test]
+async fn long_settings_keep_headings_warning_and_source() {
+    let source = long_source();
+    for text in [
+        "🎂".repeat(400),
+        "👩‍🚀 ¡Hola!\n".repeat(36),
+        "**Negrita**\n".repeat(33),
+        "palabra ".repeat(50),
+    ] {
+        let notice = Some(Notice {
+            channel: ChannelId::new(200),
+            text: text.clone(),
+        });
+        let mut gateway = gateway(10);
+        gateway.sees_members = false;
+        gateway.mode = Mode::Public(source.clone());
+        gateway.store = Store::fixed(Settings {
+            modules: Default::default(),
+            reminders: Default::default(),
+            welcome: notice.clone(),
+            farewell: notice,
+            auto_role: Some(RoleId::new(10)),
+            birthdays: Some(settings::Greeting {
+                channel: ChannelId::new(200),
+                text,
+                hour: 9,
+                offset: -3,
+                greeted: None,
+            }),
+        });
+        let answer = edited(&gateway, "ajustes", json!({})).await;
+        assert!(answer.encode_utf16().count() <= LIMIT, "{answer}");
+        assert!(answer.ends_with(&footer(&source)), "{answer}");
+        for line in [
+            "**Bienvenida** en <#200>\n",
+            "**Rol automático** <@&10>\n",
+            NEEDS_INTENT,
+            translate::SHORTENED,
+        ] {
+            assert!(answer.contains(line), "{line}: {answer}");
+        }
+        // Con muchos renglones que parecen títulos solo se aseguran el inicio y el final.
+        if !answer.contains("Negrita") {
+            assert!(answer.contains("**Despedida** en <#200>\n"), "{answer}");
+            assert!(answer.contains("a las 9 h (UTC-3)\n"), "{answer}");
+        }
+        assert!(answer.contains('…'), "{answer}");
+        assert!(
+            !answer.contains("👩…") && !answer.contains("\u{200d}…"),
+            "{answer}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_long_confirmation_keeps_the_result_and_the_saved_text() {
+    let source = long_source();
+    let dir = TestDir::new("recorte");
+    let mut gateway = gateway(10);
+    gateway.sees_members = false;
+    gateway.mode = Mode::Public(source.clone());
+    gateway.store = saved_in(&dir);
+    let text = "🎂".repeat(1000);
+    let channel = json!({"id": "200", "type": 0, "name": "canal", "permissions": "0"});
+    let data = json!({
+        "resolved": {"channels": {"200": channel}},
+        "options": [{"name": "activar", "type": 1, "options": [
+            {"name": "canal", "type": 7, "value": "200"},
+            {"name": "texto", "type": 3, "value": text}
+        ]}]
+    });
+    let answer = edited(&gateway, "bienvenida", data).await;
+    assert!(answer.encode_utf16().count() <= LIMIT, "{answer}");
+    assert!(answer.starts_with("Listo. Voy a publicar en <#200>:\n🎂"));
+    assert!(answer.contains(NEEDS_INTENT) && answer.contains(translate::SHORTENED));
+    assert!(answer.ends_with(&footer(&source)), "{answer}");
+    let saved = saved_in(&dir).get().await.welcome.unwrap();
+    assert_eq!(saved.text, text);
+}
+
+#[tokio::test]
+async fn short_settings_are_not_changed() {
+    let answer = edited(&gateway(10), "ajustes", json!({})).await;
+    assert_eq!(
+        answer,
+        "**Bienvenida** en <#200>\nHola {persona}, esto es {servidor} @everyone\n\
+         **Despedida** en <#200>\nChau {persona}\n**Cumpleaños** desactivados\n\
+         **Rol automático** <@&10>\n\
+         Código fuente · AGPL-3.0-only · <https://example.org/fuentes.zip>"
+    );
+}
+
+const PAUSED_REPLY: &str = "pausó esta función";
+const MODULES: [&str; 7] = [
+    "moderacion",
+    "avisos",
+    "roles",
+    "encuestas",
+    "utilidades",
+    "sorteos",
+    "recordatorios",
+];
+
+async fn module(gateway: &Gateway, action: &str, key: &str) -> String {
+    let option = json!({"name": "modulo", "type": 3, "value": key});
+    let data = json!({"options": [{"name": action, "type": 1, "options": [option]}]});
+    edited(gateway, "modulos", data).await
+}
+
+#[tokio::test]
+async fn pausing_a_module_survives_a_restart_and_keeps_its_settings() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("pausa");
+    let mut gateway = gateway(10);
+    gateway.store = saved_in(&dir);
+    let configure = |settings: &mut Settings| *settings = configured(10);
+    gateway.store.change(configure).await.unwrap();
+    for (key, commands) in [
+        (
+            "moderacion",
+            &["silenciar", "expulsar", "banear", "limpiar"][..],
+        ),
+        ("avisos", &["bienvenida", "despedida"]),
+        ("roles", &["rol-automatico", "panel-roles"]),
+        ("encuestas", &["encuesta"]),
+        ("utilidades", &["dado", "moneda", "elegir"]),
+        ("sorteos", &["sorteo", "equipos"]),
+        ("recordatorios", &["recordatorio"]),
+    ] {
+        let text = module(&gateway, "desactivar", key).await;
+        assert!(text.contains("en pausa"), "{text}");
+        gateway.store = saved_in(&dir);
+        gateway.app = Arc::default();
+        let help = answer(&gateway, &discord, "ayuda", "8").await;
+        for name in commands {
+            // Una sola respuesta inmediata y ningún otro pedido a Discord.
+            let text = answer(&gateway, &discord, name, "8").await;
+            assert!(text.contains(PAUSED_REPLY), "{name}: {text}");
+            assert!(!listed(&help).contains(name), "{help}");
+        }
+        let text = answer(&gateway, &discord, "estado", "8").await;
+        let counts = format!("aceptadas: 2 · denegadas: {}", commands.len());
+        assert!(text.contains(&counts), "{text}");
+
+        let text = module(&gateway, "activar", key).await;
+        assert!(text.contains("activo"), "{text}");
+        gateway.store = saved_in(&dir);
+        let help = answer(&gateway, &discord, "ayuda", "8").await;
+        for name in commands {
+            assert!(listed(&help).contains(name), "{help}");
+        }
+        assert_eq!(gateway.store.get().await, configured(10));
+    }
+}
+
+#[tokio::test]
+async fn with_everything_paused_the_essential_actions_still_work() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("esencial");
+    let mut gateway = gateway(10);
+    gateway.store = saved_in(&dir);
+    let configure = |settings: &mut Settings| *settings = configured(10);
+    gateway.store.change(configure).await.unwrap();
+    gateway.vault = Some(Arc::new(Vault::open(&dir, GUILD, [7; 32]).unwrap()));
+    let date = crate::vault::Birthday { day: 5, month: 3 };
+    gateway
+        .vault
+        .as_ref()
+        .unwrap()
+        .set(UserId::new(104), date)
+        .await
+        .unwrap();
+    activate_greetings(&gateway.store).await;
+    for key in MODULES {
+        module(&gateway, "desactivar", key).await;
+    }
+    for (name, expected) in [("ayuda", "Comandos"), ("fuente", "Descargá")] {
+        let text = answer(&gateway, &discord, name, "0").await;
+        assert!(text.contains(expected), "{text}");
+    }
+    let text = edited(&gateway, "ajustes", json!({})).await;
+    assert!(text.contains("Hola {persona}"), "{text}");
+    assert!(text.contains("están en pausa"), "{text}");
+    let choose = |name: &str| json!({"options": [{"name": name, "type": 1, "options": []}]});
+    let text = edited(&gateway, "cumple", choose("borrar")).await;
+    assert!(text.contains("No queda ninguna fecha"), "{text}");
+    let text = edited(&gateway, "cumple-avisos", choose("desactivar")).await;
+    assert!(text.contains("Saludos desactivados"), "{text}");
+    let text = edited(&gateway, "modulos", choose("ver")).await;
+    assert_eq!(text.matches("en pausa").count(), MODULES.len(), "{text}");
+}
+
+#[tokio::test]
+async fn without_storage_modules_can_be_read_but_not_changed() {
+    let discord = Discord::start(respond).await;
+    let gateway = gateway(10);
+    let help = answer(&gateway, &discord, "ayuda", "32").await;
+    assert!(listed(&help).contains(&"modulos"), "{help}");
+    assert!(help.contains(settings::UNSAVED), "{help}");
+    let show = json!({"options": [{"name": "ver", "type": 1, "options": []}]});
+    let text = edited(&gateway, "modulos", show).await;
+    assert!(text.contains("Moderación · activo"), "{text}");
+    assert!(text.contains(settings::UNSAVED), "{text}");
+    let text = module(&gateway, "desactivar", "roles").await;
+    assert!(text.contains(settings::UNSAVED), "{text}");
+    assert_eq!(gateway.store.status(), settings::Status::default());
+}
+
+#[tokio::test]
+async fn community_administration_needs_permission() {
+    let discord = Discord::start(respond).await;
+    let gateway = gateway(10);
+    for name in [
+        "modulos",
+        "proteccion",
+        "encuesta",
+        "recordatorio",
+        "agenda",
+        "sorteo",
+        "soporte",
+    ] {
+        // Moderar no alcanza para administrar la comunidad.
+        for permissions in ["0", "8192", "268435456"] {
+            let text = answer(&gateway, &discord, name, permissions).await;
+            assert!(text.contains("No tenés el permiso"), "{name}: {text}");
+        }
+    }
+}
+
+fn paused(key: Module) -> Gateway {
+    let mut settings = configured(10);
+    settings.modules.set(key, false);
+    let mut gateway = gateway(10);
+    gateway.store = Store::fixed(settings);
+    gateway
+}
+
+#[tokio::test]
+async fn paused_notices_publish_nothing_but_keep_roles_and_departures() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("avisos");
+    let mut gateway = paused(Module::Notices);
+    let vault = Arc::new(Vault::open(&dir, GUILD, [7; 32]).unwrap());
+    gateway.vault = Some(vault.clone());
+    let member = joining(false, false);
+    let date = crate::vault::Birthday { day: 5, month: 3 };
+    vault.set(member.user.id, date).await.unwrap();
+    gateway.on_join(&discord.http, &member).await;
+    let changes = discord.changes();
+    assert!(
+        changes.len() == 1 && changes[0].starts_with(ROLE),
+        "{changes:?}"
+    );
+    gateway.on_leave(&discord.http, GUILD, &member.user).await;
+    assert!(discord.changes().is_empty());
+    assert_eq!(vault.get(member.user.id).await, None);
+}
+
+#[tokio::test]
+async fn paused_roles_are_not_given_by_events_or_existing_panels() {
+    let discord = Discord::start(respond).await;
+    let gateway = paused(Module::Roles);
+    gateway.on_join(&discord.http, &joining(false, false)).await;
+    let changes = discord.changes();
+    assert!(
+        changes.len() == 1 && changes[0].starts_with(POST),
+        "{changes:?}"
+    );
+    // Un botón publicado antes de la pausa responde sin tocar los roles.
+    for roles in [&[][..], &["10"][..]] {
+        gateway
+            .on_button(&discord.http, &button("rol:10", roles))
+            .await;
+        let changes = discord.changes();
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert!(changes[0].contains(PAUSED_REPLY), "{changes:?}");
+        assert!(changes[0].contains("\"flags\":64"), "{changes:?}");
+    }
+    let text = answer(&gateway, &discord, "estado", "32").await;
+    assert!(text.contains("aceptadas: 1 · denegadas: 2"), "{text}");
+}
+
+#[tokio::test]
+async fn accepting_the_rules_during_a_pause_gives_no_role() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("reglas");
+    let mut gateway = gateway(10);
+    gateway.store = saved_in(&dir);
+    let configure = |settings: &mut Settings| *settings = configured(10);
+    gateway.store.change(configure).await.unwrap();
+    gateway.on_join(&discord.http, &joining(false, true)).await;
+    discord.changes();
+    module(&gateway, "desactivar", "roles").await;
+    gateway.on_update(&discord.http, &updated(false)).await;
+    assert!(discord.changes().is_empty());
+}
+
+#[tokio::test]
+async fn protection_counts_only_this_community() {
+    let discord = Discord::start(respond).await;
+    let mut gateway = gateway(10);
+    let mut foreign = joining(false, false);
+    foreign.guild_id = GuildId::new(43);
+    for member in [joining(false, false), joining(true, false), foreign] {
+        gateway.on_join(&discord.http, &member).await;
+    }
+    discord.changes();
+    answer(&gateway, &discord, "ping", "0").await;
+    answer(&gateway, &discord, "banear", "0").await;
+    // Un pedido desconocido, de otra comunidad o con datos de más no se atiende ni se cuenta.
+    let mut other = command("ping", "0", json!({}));
+    other.guild_id = Some(GuildId::new(43));
+    let extra = json!({"options": [{"name": "extra", "type": 3, "value": "x"}]});
+    for ignored in [
+        other,
+        command("otro", "8", json!({})),
+        command("proteccion", "32", extra),
+    ] {
+        gateway.on_command(&discord.http, &ignored).await;
+        assert!(discord.changes().is_empty());
+    }
+    let text = edited(&gateway, "proteccion", json!({})).await;
+    assert!(text.contains("Comandos · 3 en"), "{text}");
+    assert!(text.contains("Ingresos · 1 en"), "{text}");
+
+    gateway.sees_members = false;
+    let text = edited(&gateway, "proteccion", json!({})).await;
+    assert!(text.contains("sin datos de ingresos"), "{text}");
+    gateway.sees_members = true;
+    gateway.mode = Mode::Private(UserId::new(104));
+    gateway.on_join(&discord.http, &joining(false, false)).await;
+    assert_eq!(gateway.activity.snapshot().joins, 1);
+    let text = edited(&gateway, "proteccion", json!({})).await;
+    assert!(text.contains("sin datos de ingresos"), "{text}");
+}
+
+#[tokio::test]
+async fn a_burst_is_reported_without_sanctions() {
+    let discord = Discord::start(respond).await;
+    let mut gateway = gateway(10);
+    gateway.store = Store::fixed(Settings::default());
+    for _ in 0..bot_application::activity::JOIN_THRESHOLD {
+        gateway.on_join(&discord.http, &joining(false, false)).await;
+    }
+    assert!(discord.changes().is_empty());
+    let text = edited(&gateway, "proteccion", json!({})).await;
+    assert!(text.contains("ráfaga detectada"), "{text}");
+}
+
+#[tokio::test]
+async fn members_can_play_and_only_the_administration_publishes_polls() {
+    let discord = Discord::start(respond).await;
+    let gateway = gateway(10);
+    let text = |name: &str, value: &str| json!({"name": name, "type": 3, "value": value});
+    let options = text("opciones", "@everyone | <@&10>");
+    for (name, data, expected) in [
+        ("dado", json!({}), "Dado de 6 caras"),
+        ("moneda", json!({}), "Salió"),
+        ("elegir", json!({"options": [options]}), "Entre 2 opciones"),
+    ] {
+        let (answer, changes) = deferred(&gateway, &command(name, "0", data)).await;
+        assert!(answer.contains(expected), "{answer}");
+        assert!(changes.is_empty(), "{changes:?}");
+    }
+    let data = json!({"options": [text("pregunta", "¿Jugamos?"), text("opciones", "Sí | No")]});
+    let denied = command("encuesta", "0", data.clone());
+    let answer = immediate(&gateway, &discord, &denied).await;
+    assert!(answer.contains("No tenés el permiso"), "{answer}");
+    let (answer, changes) = deferred(&gateway, &command("encuesta", "32", data)).await;
+    assert!(answer.contains("Publiqué la encuesta"), "{answer}");
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert!(changes[0].starts_with("POST /api/v10/channels/102/messages"));
+    assert!(changes[0].contains("¿Jugamos?"), "{changes:?}");
+}
+
+#[tokio::test]
+async fn another_server_does_not_consume_the_wait_for_the_rules() {
+    let discord = Discord::start(respond).await;
+    let gateway = gateway(10);
+    gateway.on_join(&discord.http, &joining(false, true)).await;
+    discord.changes();
+    let mut foreign = updated(false);
+    foreign.guild_id = GuildId::new(43);
+    gateway.on_update(&discord.http, &foreign).await;
+    assert!(discord.changes().is_empty());
+    gateway.on_update(&discord.http, &updated(false)).await;
+    let changes = discord.changes();
+    assert!(
+        changes.len() == 1 && changes[0].starts_with(ROLE),
+        "{changes:?}"
+    );
+    gateway.on_update(&discord.http, &updated(false)).await;
+    assert!(discord.changes().is_empty());
+}
+
+#[tokio::test]
+async fn closing_saves_departures_that_could_not_be_written() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("cierre");
+    let open = || Vault::open(&dir, GUILD, [7; 32]).unwrap();
+    let mut gateway = gateway(10);
+    let vault = Arc::new(open());
+    gateway.vault = Some(vault.clone());
+    let user = joining(false, false).user;
+    let date = crate::vault::Birthday { day: 5, month: 3 };
+    vault.set(user.id, date).await.unwrap();
+    // Una carpeta con el nombre de la copia impide guardar.
+    let blocker = dir.join("cumples-42.tmp");
+    std::fs::create_dir(&blocker).unwrap();
+    gateway.on_leave(&discord.http, GUILD, &user).await;
+    save_pending(&only(vault.clone())).await;
+    assert_eq!(open().get(user.id).await, Some(date));
+
+    std::fs::remove_dir(&blocker).unwrap();
+    save_pending(&only(vault.clone())).await;
+    assert_eq!(open().get(user.id).await, None);
+}
+
+fn plan(id: &str, due_in: i64) -> crate::agenda::Agenda {
+    let now = serenity::all::Timestamp::now().unix_timestamp();
+    let mut agenda = crate::agenda::Agenda::default();
+    agenda
+        .restore(bot_application::schedule::Reminder {
+            id: id.parse().unwrap(),
+            channel: ChannelId::new(200),
+            due: now + due_in,
+            text: "Reunión".into(),
+        })
+        .unwrap();
+    agenda
+}
+
+async fn with_reminder(dir: &TestDir, id: &str, due_in: i64) -> Store {
+    let store = saved_in(dir);
+    let agenda = Arc::new(plan(id, due_in));
+    let change = |settings: &mut Settings| settings.reminders = agenda;
+    store.change(change).await.unwrap();
+    store
+}
+
+fn reminder(text: &str) -> Value {
+    json!({"options": [
+        {"name": "minutos", "type": 4, "value": 60},
+        {"name": "texto", "type": 3, "value": text}
+    ]})
+}
+
+fn agenda(action: &str, options: Value) -> Value {
+    json!({"options": [{"name": action, "type": 1, "options": options}]})
+}
+
+#[tokio::test]
+async fn a_paused_agenda_can_still_be_read_and_cancelled() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("agenda");
+    let mut gateway = gateway(10);
+    gateway.store = saved_in(&dir);
+    let (text, changes) = deferred(
+        &gateway,
+        &command("recordatorio", "32", reminder("Reunión")),
+    )
+    .await;
+    // El ID del aviso es el de la interacción. Guardarlo no publica nada.
+    assert!(text.contains("100"), "{text}");
+    assert!(changes.is_empty(), "{changes:?}");
+    module(&gateway, "desactivar", "recordatorios").await;
+    gateway.store = saved_in(&dir);
+    let denied = command("recordatorio", "32", reminder("Otra"));
+    let text = immediate(&gateway, &discord, &denied).await;
+    assert!(text.contains(PAUSED_REPLY), "{text}");
+    let text = edited(&gateway, "agenda", agenda("ver", json!([]))).await;
+    assert!(text.contains("100") && text.contains("Reunión"), "{text}");
+    let id = json!([{"name": "id", "type": 3, "value": "100"}]);
+    edited(&gateway, "agenda", agenda("cancelar", id)).await;
+    assert!(saved_in(&dir).get().await.reminders.entries().is_empty());
+}
+
+#[tokio::test]
+async fn the_agenda_needs_public_mode_and_storage() {
+    let dir = TestDir::new("agenda-privada");
+    let mut gateway = gateway(10);
+    let requests = [
+        ("recordatorio", reminder("Nuevo")),
+        ("agenda", agenda("ver", json!([]))),
+        (
+            "agenda",
+            agenda("cancelar", json!([{"name": "id", "type": 3, "value": "7"}])),
+        ),
+    ];
+    for (name, data) in requests.clone() {
+        let text = edited(&gateway, name, data).await;
+        assert!(text.contains(settings::UNSAVED), "{text}");
+    }
+    gateway.store = with_reminder(&dir, "7", 3600).await;
+    let before = gateway.store.get().await;
+    gateway.mode = Mode::Private(UserId::new(104));
+    for (name, data) in requests {
+        let text = edited(&gateway, name, data).await;
+        assert!(text.contains(translate::PRIVATE_AGENDA), "{text}");
+        assert!(!text.contains("Reunión"), "{text}");
+    }
+    assert_eq!(gateway.store.get().await, before);
+}
+
+/// Inicia una sesión con un aviso vencido y devuelve lo que se publicó.
+async fn delivered(mode: Mode, dir: &TestDir) -> Vec<String> {
+    let (discord, listener) = online().await;
+    let store = with_reminder(dir, "7", -1).await;
+    let server = async {
+        let (mut socket, _) = identified(&listener).await;
+        // Sin una sesión no se retira ningún aviso.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(discord.changes().is_empty());
+        assert_eq!(saved_in(dir).get().await.reminders.entries().len(), 1);
+        start_session(&mut socket).await;
+        let changes = timeout(Duration::from_millis(500), next_changes(&discord)).await;
+        hang_up(socket, 4004).await;
+        changes.unwrap_or_default()
+    };
+    let stop = std::future::pending();
+    let connection = stay_connected(
+        || discord.client(),
+        GUILD,
+        &mode,
+        &store,
+        Private::default(),
+        stop,
+    );
+    let both = async { tokio::join!(connection, server) };
+    timeout(PATIENCE, both).await.unwrap().1
+}
+
+#[tokio::test]
+async fn due_reminders_are_published_only_after_a_public_session_starts() {
+    let dir = TestDir::new("entrega");
+    let changes = delivered(public(), &dir).await;
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert!(changes[0].starts_with(POST), "{changes:?}");
+    assert!(changes[0].contains("Reunión"), "{changes:?}");
+    assert!(saved_in(&dir).get().await.reminders.entries().is_empty());
+
+    let dir = TestDir::new("entrega-privada");
+    let changes = delivered(Mode::Private(UserId::new(104)), &dir).await;
+    assert!(changes.is_empty(), "{changes:?}");
+    assert_eq!(saved_in(&dir).get().await.reminders.entries().len(), 1);
+}
+
+#[tokio::test]
+async fn a_raffle_publishes_once_and_teams_stay_private() {
+    let discord = Discord::start(respond).await;
+    let gateway = gateway(10);
+    let people = json!({"name": "participantes", "type": 3, "value": "Ana | Beto | Caro"});
+    let raffle = json!({"options": [people]});
+    let denied = command("sorteo", "0", raffle.clone());
+    let text = immediate(&gateway, &discord, &denied).await;
+    assert!(text.contains("No tenés el permiso"), "{text}");
+    let (_, changes) = deferred(&gateway, &command("sorteo", "32", raffle)).await;
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert!(changes[0].starts_with("POST /api/v10/channels/102/messages"));
+    assert!(changes[0].contains("\"parse\":[]"), "{changes:?}");
+
+    let amount = json!({"name": "cantidad", "type": 4, "value": 3});
+    let teams = command("equipos", "0", json!({"options": [people, amount]}));
+    let (text, changes) = deferred(&gateway, &teams).await;
+    assert!(changes.is_empty(), "{changes:?}");
+    for name in ["Ana", "Beto", "Caro"] {
+        assert_eq!(text.matches(name).count(), 1, "{text}");
+    }
+    let text = answer(&gateway, &discord, "estado", "32").await;
+    assert!(text.contains("aceptadas: 3 · denegadas: 1"), "{text}");
+}
+
+fn cases_in(dir: &TestDir) -> Arc<CaseStore> {
+    Arc::new(CaseStore::open(dir, GUILD, [7; 32]).unwrap())
+}
+
+fn supported(dir: &TestDir) -> Gateway {
+    let mut gateway = gateway(10);
+    gateway.cases = Some(cases_in(dir));
+    gateway
+}
+
+/// Pedido de una persona. Cada interacción tiene su propio identificador.
+fn asks(person: u64, event: u64, name: &str, action: &str, options: Value) -> CommandInteraction {
+    let permissions = if name == "soporte" { "32" } else { "0" };
+    let mut command = command(name, permissions, agenda(action, options));
+    command.id = event.into();
+    command.user.id = person.into();
+    command
+}
+
+/// Atiende un pedido de soporte. Nunca publica ni envía nada además de la respuesta privada.
+async fn support(gateway: &Gateway, command: &CommandInteraction) -> String {
+    let (text, changes) = deferred(gateway, command).await;
+    assert!(changes.is_empty(), "{changes:?}");
+    text
+}
+
+fn typed(name: &str, value: &str) -> Value {
+    json!({"name": name, "type": 3, "value": value})
+}
+
+const OWNER: u64 = 104;
+const STRANGER: u64 = 105;
+const HELPER: u64 = 900;
+
+#[tokio::test]
+async fn a_case_is_opened_answered_and_closed_only_by_those_involved() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("soporte");
+    let mut gateway = supported(&dir);
+    let open = json!([typed("mensaje", "No puedo entrar")]);
+    let id = || typed("id", "200");
+    let first = asks(OWNER, 200, "ticket", "abrir", open.clone());
+    // Un almacén nuevo está en pausa.
+    let text = support(&gateway, &first).await;
+    assert!(text.contains("no recibe mensajes"), "{text}");
+    let mut denied = asks(OWNER, 100, "soporte", "activar", json!([]));
+    denied.member.as_mut().unwrap().permissions = Some(Permissions::MANAGE_MESSAGES);
+    let text = immediate(&gateway, &discord, &denied).await;
+    assert!(text.contains("No tenés el permiso"), "{text}");
+    let enable = asks(HELPER, 191, "soporte", "activar", json!([]));
+    let text = support(&gateway, &enable).await;
+    assert!(text.contains("Soporte activado"), "{text}");
+
+    let text = support(&gateway, &first).await;
+    assert!(text.contains("`200`"), "{text}");
+    let pending = asks(HELPER, 201, "soporte", "pendientes", json!([]));
+    let text = support(&gateway, &pending).await;
+    assert!(text.contains("`200`") && !text.contains("entrar"), "{text}");
+    let read = asks(HELPER, 202, "soporte", "ver", json!([id()]));
+    let text = support(&gateway, &read).await;
+    assert!(text.contains("No puedo entrar"), "{text}");
+    let reply = json!([id(), typed("mensaje", "Ya podés probar")]);
+    support(
+        &gateway,
+        &asks(HELPER, 203, "soporte", "responder", reply.clone()),
+    )
+    .await;
+    let mine = asks(OWNER, 204, "ticket", "ver", json!([id()]));
+    let text = support(&gateway, &mine).await;
+    assert!(text.contains("Ya podés probar"), "{text}");
+
+    // Un caso ajeno recibe la misma respuesta que un número inexistente.
+    let unknown = asks(STRANGER, 205, "ticket", "ver", json!([typed("id", "999")]));
+    let missing = support(&gateway, &unknown).await;
+    let confirmed = json!([id(), {"name": "confirmar", "type": 5, "value": true}]);
+    for (event, action, options) in [
+        (206, "ver", json!([id()])),
+        (207, "responder", reply.clone()),
+        (208, "cerrar", json!([id()])),
+        (209, "borrar", confirmed.clone()),
+    ] {
+        let foreign = asks(STRANGER, event, "ticket", action, options);
+        assert_eq!(support(&gateway, &foreign).await, missing, "{action}");
+    }
+
+    // La pausa sigue después de reiniciar. Impide responder, no leer, cerrar ni borrar.
+    support(
+        &gateway,
+        &asks(HELPER, 210, "soporte", "desactivar", json!([])),
+    )
+    .await;
+    gateway.cases = Some(cases_in(&dir));
+    let help = answer(&gateway, &discord, "ayuda", "32").await;
+    assert!(listed(&help).contains(&"ticket") && listed(&help).contains(&"soporte"));
+    let answer = asks(OWNER, 211, "ticket", "responder", reply);
+    let text = support(&gateway, &answer).await;
+    assert!(text.contains("no recibe mensajes"), "{text}");
+    assert!(support(&gateway, &mine).await.contains("Ya podés probar"));
+    let close = asks(OWNER, 212, "ticket", "cerrar", json!([id()]));
+    let text = support(&gateway, &close).await;
+    assert!(text.contains("Cerraste el caso"), "{text}");
+    gateway.cases = Some(cases_in(&dir));
+    let text = support(&gateway, &mine).await;
+    assert!(text.contains("cerrado"), "{text}");
+    let delete = asks(OWNER, 213, "ticket", "borrar", confirmed);
+    let text = support(&gateway, &delete).await;
+    assert!(text.contains("Borraste el caso"), "{text}");
+    gateway.cases = Some(cases_in(&dir));
+    assert_eq!(support(&gateway, &mine).await, missing);
+}
+
+#[tokio::test]
+async fn support_needs_public_mode_and_its_own_storage() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("sin-soporte");
+    let open = json!([typed("mensaje", "Hola")]);
+    let requests = [
+        asks(OWNER, 200, "ticket", "abrir", open),
+        asks(HELPER, 201, "soporte", "activar", json!([])),
+    ];
+    let mut gateway = gateway(10);
+    // Los cumpleaños no dependen del soporte.
+    gateway.vault = Some(Arc::new(Vault::open(&dir, GUILD, [7; 32]).unwrap()));
+    for private in [false, true] {
+        if private {
+            gateway.mode = Mode::Private(UserId::new(OWNER));
+            gateway.cases = Some(cases_in(&dir));
+        }
+        let reason = translate::without_support(&gateway.mode);
+        for request in &requests {
+            let text = support(&gateway, request).await;
+            assert!(text.contains(reason), "{text}");
+        }
+        let help = answer(&gateway, &discord, "ayuda", "32").await;
+        let names = listed(&help);
+        assert!(!names.contains(&"ticket") && !names.contains(&"soporte"));
+        assert!(names.contains(&"cumple") && help.contains(reason), "{help}");
+    }
+    assert!(!dir.join("soporte-42.bin").exists());
+}
+
+type Asked = bot_application::support::Request<serenity::all::InteractionId>;
+
+/// Abre un caso por persona a la hora indicada.
+async fn with_cases(cases: &CaseStore, people: &[u64], at: i64) {
+    use bot_application::support::Actor;
+    let run = async |actor, event: u64, request: Asked| {
+        let result = cases.handle(GUILD, actor, event.into(), at, request).await;
+        assert!(matches!(result, Ok(Ok(_))));
+    };
+    run(Actor::Staff, 1, Asked::Enable(true)).await;
+    for person in people {
+        let owner = Actor::Member(UserId::new(*person));
+        run(owner, 1000 + person, Asked::Open("Consulta".into())).await;
+    }
+}
+
+/// Casos en el disco, vistos a la hora indicada para que la consulta no los venza.
+async fn saved_cases(dir: &TestDir, at: i64) -> usize {
+    use bot_application::support::{Actor, Response};
+    let cases = cases_in(dir);
+    let listed = cases.handle(GUILD, Actor::Staff, 1.into(), at, Asked::List(1));
+    match listed.await {
+        Ok(Ok(Response::Listed { items, .. })) => items.len(),
+        _ => panic!("Se esperaba una lista"),
+    }
+}
+
+#[tokio::test]
+async fn leaving_the_server_deletes_only_the_cases_of_that_person() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("salida-soporte");
+    let gateway = supported(&dir);
+    with_cases(gateway.desk().unwrap(), &[300, 301], now()).await;
+    let user = joining(false, false).user;
+    gateway
+        .on_leave(&discord.http, GuildId::new(43), &user)
+        .await;
+    assert_eq!(saved_cases(&dir, now()).await, 2);
+    gateway.on_leave(&discord.http, GUILD, &user).await;
+    assert_eq!(saved_cases(&dir, now()).await, 1);
+}
+
+#[tokio::test]
+async fn expired_cases_are_removed_at_the_start_and_departures_at_the_end() {
+    let (discord, listener) = online().await;
+    let dir = TestDir::new("limpieza");
+    let old = now() - bot_application::support::RETENTION_SECONDS - 10;
+    with_cases(&cases_in(&dir), &[300], old).await;
+    assert_eq!(saved_cases(&dir, old).await, 1);
+    let cases = cases_in(&dir);
+    let private = Private {
+        vault: None,
+        cases: Some(cases.clone()),
+    };
+    let server = async {
+        // Todavía no hay una sesión.
+        while saved_cases(&dir, old).await > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let (socket, _) = identified(&listener).await;
+        with_cases(&cases, &[301], now()).await;
+        // Una carpeta con el nombre de la copia impide guardar.
+        let blocker = dir.join("soporte-42.tmp");
+        std::fs::create_dir(&blocker).unwrap();
+        assert!(cases.depart(UserId::new(301)).await.is_err());
+        std::fs::remove_dir(&blocker).unwrap();
+        assert_eq!(saved_cases(&dir, now()).await, 1);
+        hang_up(socket, 4004).await;
+    };
+    let (mode, store) = (public(), Store::fixed(Settings::default()));
+    let stop = std::future::pending();
+    let connection = stay_connected(|| discord.client(), GUILD, &mode, &store, private, stop);
+    let both = async { tokio::join!(connection, server) };
+    let (result, ()) = timeout(PATIENCE, both).await.unwrap();
+    assert!(rejected(&result));
+    assert_eq!(saved_cases(&dir, now()).await, 0);
+}
+
+/// Discord que retiene la publicación de los avisos hasta que se suelta el segundo canal.
+/// El primero informa que llegó una.
+async fn slow() -> (
+    (Discord, TcpListener),
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (arrived, arrivals) = tokio::sync::mpsc::unbounded_channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let held = std::sync::Mutex::new(held);
+    let simulated = online_with(move |method: &str, path: &str| {
+        if method == "POST" && path.starts_with("/channels/200/") {
+            let _ = arrived.send(());
+            // Sin quien pueda soltarlo, contesta.
+            let _ = tokio::task::block_in_place(|| held.lock().unwrap().recv());
+        }
+        respond(method, path)
+    })
+    .await;
+    (simulated, arrivals, release)
+}
+
+async fn with_two_reminders(dir: &TestDir) -> Store {
+    let store = with_reminder(dir, "7", -2).await;
+    let second = plan("8", -1).entries()[0].clone();
+    let change = |settings: &mut Settings| {
+        Arc::make_mut(&mut settings.reminders)
+            .restore(second)
+            .unwrap();
+    };
+    store.change(change).await.unwrap();
+    store
+}
+
+async fn waiting(dir: &TestDir) -> Vec<u64> {
+    let settings = saved_in(dir).get().await;
+    let entries = settings.reminders.entries().iter();
+    entries.map(|reminder| reminder.id.get()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn every_final_exit_finishes_the_current_send_and_starts_no_other() {
+    for signal in [true, false] {
+        let ((discord, listener), mut arrivals, release) = slow().await;
+        let dir = TestDir::new("envio");
+        let store = with_two_reminders(&dir).await;
+        let (request, requested) = tokio::sync::oneshot::channel();
+        let server = async {
+            let (mut socket, _) = identified(&listener).await;
+            start_session(&mut socket).await;
+            arrivals.recv().await.unwrap();
+            if signal {
+                request.send(()).unwrap();
+                while let Some(Ok(_)) = socket.next().await {}
+            } else {
+                hang_up(socket, 4004).await;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let released = std::time::Instant::now();
+            drop(release);
+            released
+        };
+        let mode = public();
+        let stop = async {
+            match requested.await {
+                Ok(()) => Ok(()),
+                Err(_) => std::future::pending().await,
+            }
+        };
+        let connection = async {
+            let private = Private::default();
+            let result =
+                stay_connected(|| discord.client(), GUILD, &mode, &store, private, stop).await;
+            (result, std::time::Instant::now())
+        };
+        let both = async { tokio::join!(connection, server) };
+        let ((result, ended), released) = timeout(PATIENCE, both).await.unwrap();
+        // El resultado es el que motivó la salida.
+        assert_eq!((result.is_ok(), rejected(&result)), (signal, !signal));
+        assert!(ended > released, "La salida no esperó el envío");
+        // El envío avanza durante el cierre. Si no, se agotaría el plazo.
+        let waited = ended - released;
+        assert!(waited < CLOSING / 2, "{waited:?}");
+        let changes = discord.changes();
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert!(changes[0].starts_with(POST), "{changes:?}");
+        assert_eq!(waiting(&dir).await, [8]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_send_without_an_answer_does_not_hold_the_exit_forever() {
+    let ((discord, listener), mut arrivals, release) = slow().await;
+    let dir = TestDir::new("envio-colgado");
+    let store = with_two_reminders(&dir).await;
+    let vault = pending_departure(&dir).await;
+    let (request, requested) = tokio::sync::oneshot::channel();
+    let server = async {
+        let (mut socket, _) = identified(&listener).await;
+        start_session(&mut socket).await;
+        arrivals.recv().await.unwrap();
+        let asked = std::time::Instant::now();
+        request.send(()).unwrap();
+        while let Some(Ok(_)) = socket.next().await {}
+        asked
+    };
+    let mode = public();
+    let stop = async {
+        requested.await.unwrap();
+        Ok(())
+    };
+    let connection = async {
+        let private = only(vault);
+        let result = stay_connected(|| discord.client(), GUILD, &mode, &store, private, stop).await;
+        (result, std::time::Instant::now())
+    };
+    let both = async { tokio::join!(connection, server) };
+    let ((result, ended), asked) = timeout(PATIENCE, both).await.unwrap();
+    drop(release);
+    assert!(result.is_ok());
+    let waited = ended - asked;
+    assert!(waited >= CLOSING, "{waited:?}");
+    assert!(waited < CLOSING + Duration::from_secs(2), "{waited:?}");
+    // Los cambios pendientes se guardan igual y el segundo aviso queda para otra sesión.
+    assert!(!saved_birthday(&dir).await);
+    assert_eq!(waiting(&dir).await, [8]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn retrying_without_the_intent_keeps_the_current_send_and_the_next_ones() {
+    let ((discord, listener), mut arrivals, release) = slow().await;
+    let dir = TestDir::new("envio-reintento");
+    let store = with_two_reminders(&dir).await;
+    let server = async {
+        let (mut socket, _) = identified(&listener).await;
+        start_session(&mut socket).await;
+        arrivals.recv().await.unwrap();
+        hang_up(socket, 4014).await;
+        drop(release);
+        let (socket, intents) = identified(&listener).await;
+        assert_eq!(intents, 0);
+        arrivals.recv().await.unwrap();
+        while !waiting(&dir).await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        hang_up(socket, 4004).await;
+    };
+    let (mode, stop) = (public(), std::future::pending());
+    let private = Private::default();
+    let connection = stay_connected(|| discord.client(), GUILD, &mode, &store, private, stop);
+    let both = async { tokio::join!(connection, server) };
+    let (result, ()) = timeout(PATIENCE, both).await.unwrap();
+    assert!(rejected(&result));
+    let changes = discord.changes();
+    assert_eq!(changes.len(), 2, "{changes:?}");
 }

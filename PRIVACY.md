@@ -1,8 +1,8 @@
 # Política de privacidad de T-CUM3.0
 
-Vigente desde el 29 de diciembre de 2026 · [Términos de servicio](TERMS.md)
+Vigente desde el 30 de diciembre de 2026 · [Términos de servicio](TERMS.md) · [Política de la versión 0.4.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.4.0/PRIVACY.md)
 
-La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) que ofrece los comandos `/ping`, `/estado`, `/fuente`, los de [moderación](docs/moderacion.md), los de [bienvenida y roles](docs/bienvenida.md) y los de [cumpleaños](docs/cumpleanos.md). Si usás una copia modificada, consultá la política de quien la opera.
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.5.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
 
 ## Qué datos recibe el bot
 
@@ -10,7 +10,7 @@ Cuando ejecutás un comando o presionás un botón del bot, [Discord envía una 
 
 | Datos | Uso |
 | --- | --- |
-| Identificadores de cuenta, servidor y canal, datos de perfil, roles y permisos que incluye Discord | Comprobar el servidor y el acceso. En modo privado, el bot compara tu identificador con el de la cuenta propietaria. |
+| Identificadores de cuenta, servidor y canal, datos de perfil, roles y permisos que incluye Discord | Comprobar el servidor y el acceso y mostrarte los comandos disponibles en `/ayuda`. En modo privado, el bot compara tu identificador con el de la cuenta propietaria. |
 | Comando, identificador de la interacción y credencial temporal de respuesta | Procesar el pedido y enviar a Discord una respuesta visible solo para vos. |
 | Persona elegida en un comando de moderación, sus roles y el motivo | Comprobar la jerarquía de roles y pedir la acción a Discord. |
 | Lista de hasta 100 mensajes recientes del canal al usar `/limpiar` | Elegir qué mensajes borrar según su fecha, su autor y si están fijados. El bot no usa el contenido. |
@@ -18,20 +18,36 @@ Cuando ejecutás un comando o presionás un botón del bot, [Discord envía una 
 | Rol elegido en un panel y tus roles actuales | Darte el rol o quitártelo. |
 | Tu día y mes de cumpleaños, si usás `/cumple guardar` | Publicar ese día un saludo que te menciona y que ve todo el canal. El bot no pide el año. |
 | Tiempo de actividad y totales de solicitudes aceptadas y denegadas, sesiones y reanudaciones | Mostrar diagnósticos agregados a quienes pueden gestionar el servidor. |
+| Cantidad de comandos e ingresos por segundo | Indicar en `/proteccion` si hubo una ráfaga reciente. Estos contadores en memoria no incluyen nombres, identificadores ni contenido de los mensajes. |
+| Pregunta y opciones que proporciona quien crea una encuesta | Publicar la encuesta en el canal actual. Discord gestiona los votos. El bot no crea una base local de votantes. |
+| Opciones de `/elegir` y parámetros de los dados | Dar una respuesta privada, sin conservar los resultados en disco. |
+| Nombres o alias que alguien escribe en `/sorteo` o `/equipos` | Elegir ganadores o armar grupos. El sorteo publica los nombres ganadores y el total de participantes en el canal. El reparto de equipos se muestra solo a quien lo pidió. El bot no guarda listas ni resultados en disco. |
+| Texto, canal, identificador de la interacción y horario de un recordatorio | Guardar un aviso pendiente, consultarlo, cancelarlo o publicarlo en el canal elegido. |
+| Identificador del titular, números de caso y de mensajes, textos, horarios, estado y si respondió el titular o el equipo de soporte | Atender consultas en privado y evitar respuestas duplicadas. |
 
 Fuera de `/limpiar`, el bot no consulta las conversaciones de los canales. No guarda un historial de comandos por persona. No vende datos ni los utiliza para publicidad o entrenamiento de IA.
 
 ## Conservación y acceso
 
-El bot procesa cada interacción en memoria mientras la atiende. Mantiene los contadores y, en modo privado, el identificador de la cuenta propietaria hasta que se cierra el proceso. Si el servidor pide aceptar reglas, recuerda en memoria el identificador de cada persona nueva hasta que las acepta, sale o se cierra el proceso. La consola muestra el estado de la conexión y errores generales. Salvo los ajustes que define la administración y los cumpleaños, la aplicación no escribe en disco el contenido de las interacciones.
+El bot procesa cada interacción en memoria mientras la atiende. Mantiene los contadores y, en modo privado, el identificador de la cuenta propietaria hasta que se cierra el proceso. Si el servidor pide aceptar reglas, recuerda en memoria el identificador de cada persona nueva hasta que las acepta, sale o se cierra el proceso. La consola muestra el estado de la conexión y errores generales. La aplicación conserva en disco los ajustes, los avisos pendientes, los casos de soporte y los cumpleaños que se detallan a continuación.
 
 La administración controla el equipo y la configuración local. Si opta por recordarlos, el lanzador de Windows guarda el ID del servidor y el token cifrado del bot en un archivo local hasta que la administración lo elimine o reemplace. En Linux, el instalador guarda el ID y el token cifrado con una clave del equipo hasta que se desinstala el bot. La [guía de instalación](docs/discord.md) explica cómo borrarlo. Nunca tenés que enviar tu contraseña ni un token personal para usar el bot.
 
-El bot guarda en un archivo local los canales, roles y textos que configura la administración. Los mensajes de bienvenida mencionan a la persona y los de despedida muestran su nombre de usuario. Ambos quedan en el canal hasta que alguien los borre.
+El bot guarda en un archivo local los canales, roles, textos y módulos en pausa que configura la administración. Los mensajes de bienvenida mencionan a la persona y los de despedida muestran su nombre de usuario. Esos mensajes, las encuestas, los resultados de sorteos y los recordatorios publicados pueden seguir visibles en el canal aunque se pause el módulo.
 
-El bot guarda tu identificador de cuenta con tu día y mes de cumpleaños solo si los cargás. El archivo está cifrado en el equipo que aloja el bot. Quien controla ese equipo puede llegar a leerlo, porque el bot lo descifra para saludar. Los comandos no le muestran tu fecha a nadie más. Podés consultarla con `/cumple ver` y eliminarla en el momento con `/cumple borrar`. También se borra cuando salís del servidor. Si en ese momento el bot está desconectado o no recibe los avisos de salida, se borra el día de tu cumpleaños, a más tardar un año después. Los saludos ya publicados quedan en el canal.
+La agenda se guarda sin cifrar en el archivo de ajustes. Quienes tienen acceso al archivo pueden leer los avisos. En Discord, quienes pueden gestionar el servidor y usar los comandos en el canal pueden consultar y cancelar los pendientes de ese canal. El bot borra el aviso al cancelar o antes de intentar publicarlo. Si pasó más de una hora desde el horario previsto, lo elimina en la próxima revisión, incluso si el módulo está en pausa. Si el bot está apagado o falla el disco, el borrado puede demorarse hasta que el bot vuelva a funcionar y pueda guardar los cambios. Evitá incluir información sensible.
 
-Al moderar, Discord guarda en el registro de auditoría del servidor la acción, la persona afectada, quién la pidió y el motivo. El bot no conserva una copia. También registra los roles que entrega el bot. El modo HTTP no permite moderar ni usar la bienvenida, los roles y los cumpleaños.
+Si abrís un [caso de soporte](docs/soporte.md), vos y quienes tengan permiso para gestionar el servidor pueden consultar su contenido. También puede acceder quien controla el equipo que aloja el bot. El archivo local se guarda cifrado por comunidad. Podés cerrar el caso o borrarlo con `/ticket borrar` incluso durante una pausa. Cerrar conserva el historial hasta que lo borres o se cumplan 30 días desde la apertura. Los casos vencidos dejan de mostrarse y se retiran durante la limpieza.
+
+El bot también intenta borrar los casos cuando recibe el aviso de salida del titular. Si está desconectado o no tiene acceso a los eventos de miembros, puede perderse ese aviso. Si falla el disco y el proceso termina antes de guardar una baja, el caso puede reaparecer al reiniciar. Si el bot no funciona en modo servidor o falta la clave, la limpieza queda pendiente. Podés pedir el borrado a la administración, que también gestiona las copias de seguridad.
+
+Si cargás tu cumpleaños, el bot guarda tu identificador de cuenta, el día y el mes. Para evitar saludos repetidos, también guarda la fecha del último saludo que preparó para vos. Esa marca puede existir aunque el mensaje no haya llegado. Se reemplaza al preparar otro saludo. Los datos quedan juntos en un archivo cifrado en el equipo que aloja el bot. Quien controla ese equipo puede llegar a leerlos, porque el bot los descifra para saludar.
+
+Podés consultar tu fecha con `/cumple ver`. Con `/cumple borrar` eliminás tu registro completo, incluso si los saludos están desactivados. También se elimina cuando el bot recibe el aviso de que saliste del servidor. Si no recibe el aviso, intenta comprobar tu membresía antes de saludarte y elimina el registro cuando Discord confirma tu salida. Si los saludos están desactivados, el bot está desconectado o la comprobación falla, el registro puede conservarse hasta que se confirme la salida o se solicite su eliminación a la administración. Los saludos ya publicados quedan en el canal.
+
+Si falla el disco al confirmar una salida, el bot deja de usar la fecha en memoria y vuelve a intentar borrarla del archivo. Si el proceso termina antes de guardarlo, la fecha puede volver a cargarse al reiniciar. Con `/cumple borrar` esperá la confirmación del bot. Si la operación falla, volvé a intentarlo o pedí ayuda a la administración.
+
+Al moderar, Discord guarda en el registro de auditoría del servidor la acción, la persona afectada, quién la pidió y el motivo. El bot no conserva una copia. Discord también registra los roles que entrega el bot. El modo HTTP no permite moderar ni usar la bienvenida, los roles, los cumpleaños, el soporte privado o los [comandos de módulos y participación](docs/modulos.md).
 
 En el modo HTTP, el equipo que aloja el bot no recibe el token, pero recibe los mismos datos de cada interacción mientras la atiende. Para rechazar pedidos repetidos, el bot recuerda en memoria el identificador de cada interacción durante unos minutos. El proxy o túnel que descifra la conexión también puede ver esos datos. La administración debe informar qué servicio usa.
 

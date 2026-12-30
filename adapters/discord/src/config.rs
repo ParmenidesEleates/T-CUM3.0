@@ -35,11 +35,17 @@ fn load_token() -> String {
     load_secret("DISCORD_TOKEN", "discord_token")
 }
 
-/// Clave que cifra las fechas de cumpleaños. Sin ella, esa función no está disponible.
+/// Clave de las fechas de cumpleaños. Soporte deriva una clave independiente.
 pub fn data_key() -> Result<[u8; 32], &'static str> {
+    optional_data_key()?.ok_or("Falta la clave de datos.")
+}
+
+pub fn optional_data_key() -> Result<Option<[u8; 32]>, &'static str> {
     match load_secret("BOT_DATA_KEY", "data_key").as_str() {
-        "" => Err("Falta la clave de los cumpleaños."),
-        key => parse_hex(key).ok_or("La clave de los cumpleaños no es válida."),
+        "" => Ok(None),
+        key => parse_hex(key)
+            .map(Some)
+            .ok_or("La clave de datos para cumpleaños y soporte no es válida."),
     }
 }
 
@@ -189,12 +195,11 @@ mod tests {
 
     #[test]
     fn token_comes_from_the_environment_or_the_service_credential() {
-        let dir = env::temp_dir().join(format!("bot-credencial-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::fake::TestDir::new("credencial");
         fs::write(dir.join("discord_token"), "archivo\n").unwrap();
         let from_file = find_secret(String::new(), "discord_token", Some(&dir));
         let from_env = find_secret("entorno".into(), "discord_token", Some(&dir));
-        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_file(dir.join("discord_token")).unwrap();
         assert_eq!(from_file, "archivo");
         assert_eq!(from_env, "entorno");
         assert_eq!(find_secret(String::new(), "discord_token", Some(&dir)), "");

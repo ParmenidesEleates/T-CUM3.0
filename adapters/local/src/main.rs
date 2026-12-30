@@ -3,39 +3,87 @@
 
 use std::{env, process::ExitCode};
 
-use bot_application::{Application, Capabilities, Operation, Reply, SessionEvent};
+use bot_application::{
+    Access, Application, Capabilities, Operation, Reply, SessionEvent, modules::Modules,
+};
 
-const USAGE: &str = "Uso: bot-local [--operador] <ping|estado|fuente|reanudar> ...";
+struct Action {
+    name: &'static str,
+    description: &'static str,
+    /// Sin operación, la acción solo simula un evento local.
+    operation: Option<Operation>,
+}
+
+const ACTIONS: &[Action] = &[
+    Action {
+        name: "ayuda",
+        description: "Mostrá las acciones disponibles.",
+        operation: Some(Operation::GetHelp),
+    },
+    Action {
+        name: "ping",
+        description: "Comprobá si la aplicación responde.",
+        operation: Some(Operation::CheckHealth),
+    },
+    Action {
+        name: "estado",
+        description: "Consultá el diagnóstico de esta ejecución.",
+        operation: Some(Operation::ReadDiagnostics),
+    },
+    Action {
+        name: "fuente",
+        description: "Consultá dónde están el código y la licencia.",
+        operation: Some(Operation::GetSource),
+    },
+    Action {
+        name: "reanudar",
+        description: "Simulá la reanudación de una sesión.",
+        operation: None,
+    },
+];
+
+fn usage() -> ExitCode {
+    let names: Vec<_> = ACTIONS.iter().map(|action| action.name).collect();
+    eprintln!("Uso: bot-local [--operador] <{}> ...", names.join("|"));
+    ExitCode::from(2)
+}
+
+fn help(access: Access) {
+    println!("Acciones de la consola:");
+    for action in ACTIONS {
+        if action.operation.is_none_or(|op| access.check(op).is_ok()) {
+            println!("  {}: {}", action.name, action.description);
+        }
+    }
+    println!("AGPL-3.0-only");
+}
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1).peekable();
     let inspect_runtime = args.next_if(|arg| arg == "--operador").is_some();
     if args.peek().is_none() {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+        return usage();
     }
     let app = Application::default();
-    let access = Capabilities {
-        inspect_runtime,
-        ..Capabilities::default()
+    let access = Access {
+        capabilities: Capabilities {
+            inspect_runtime,
+            ..Capabilities::default()
+        },
+        modules: Modules::ALL_ENABLED,
     };
     app.observe(SessionEvent::Started);
     let mut code = ExitCode::SUCCESS;
     for arg in args {
-        let operation = match arg.as_str() {
-            "ping" => Operation::CheckHealth,
-            "estado" => Operation::ReadDiagnostics,
-            "fuente" => Operation::GetSource,
-            "reanudar" => {
-                app.observe(SessionEvent::Resumed);
-                continue;
-            }
-            _ => {
-                eprintln!("{USAGE}");
-                return ExitCode::from(2);
-            }
+        let Some(action) = ACTIONS.iter().find(|action| action.name == arg) else {
+            return usage();
+        };
+        let Some(operation) = action.operation else {
+            app.observe(SessionEvent::Resumed);
+            continue;
         };
         match app.execute(operation, access) {
+            Reply::Help(granted) => help(granted),
             Reply::Alive => println!("Pong"),
             Reply::Diagnostics(stats) => println!(
                 "Activo {} s | aceptadas {} | denegadas {} | sesiones {} | reanudaciones {}",
@@ -49,7 +97,7 @@ fn main() -> ExitCode {
                 "AGPL-3.0-only | Código local en crates/ y adapters/ | Licencia en LICENSE"
             ),
             // La consola no ofrece moderación. No hay personas sobre las que actuar.
-            Reply::Authorized | Reply::Forbidden => {
+            Reply::Authorized | Reply::Denied(_) => {
                 eprintln!("Acceso denegado al diagnóstico local.");
                 code = ExitCode::FAILURE;
             }

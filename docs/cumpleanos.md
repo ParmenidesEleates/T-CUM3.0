@@ -6,7 +6,7 @@ El bot saluda en un canal a quienes guardaron su cumpleaños. Cada persona decid
 | --- | --- | --- |
 | `/cumple guardar` | Cualquier miembro | Guarda tu día y mes, o reemplaza los anteriores |
 | `/cumple ver` | Cualquier miembro | Te muestra tu fecha |
-| `/cumple borrar` | Cualquier miembro | La elimina en el momento |
+| `/cumple borrar` | Cualquier miembro | Confirma la eliminación cuando queda guardada en disco |
 | `/cumple-avisos activar` | Gestionar servidor | Elige el canal, la zona horaria, la hora y el texto |
 | `/cumple-avisos desactivar` | Gestionar servidor | Deja de saludar, sin borrar las fechas |
 
@@ -24,7 +24,9 @@ El bot saluda una vez por día. Si estaba apagado a esa hora, saluda al volver, 
 
 ## Cómo se protegen las fechas
 
-El bot guarda el identificador de cada cuenta con su día y mes en `cumples-ID.bin`, en la [misma carpeta que los ajustes](bienvenida.md#dónde-se-guardan-los-ajustes). El archivo está cifrado con una clave propia.
+El bot guarda el identificador de cada cuenta con su día y mes en `cumples-ID.bin`, en la [misma carpeta que los ajustes](bienvenida.md#dónde-se-guardan-los-ajustes). El archivo está cifrado con una clave propia. Desde la versión 0.5.0 también guarda la fecha del último saludo reservado para cada persona. Al borrar el cumpleaños se elimina también esa marca.
+
+Antes de enviar el saludo se guarda la reserva. Si el bot se detiene entre ambos pasos, puede faltar un saludo. La reserva ayuda a evitar repeticiones tras un reinicio o al desactivar y reactivar los avisos el mismo día. El archivo acepta fechas guardadas por la versión 0.4.0. Ejecutá una sola instancia por carpeta de datos.
 
 | Instalación | Dónde está la clave |
 | --- | --- |
@@ -34,7 +36,15 @@ El bot guarda el identificador de cada cuenta con su día y mes en `cumples-ID.b
 
 Quien controla el equipo donde corre el bot puede llegar a leer las fechas, porque el bot las descifra para saludar. Alojalo solo en un equipo de confianza.
 
-La fecha se borra cuando la persona sale del servidor. Para eso el bot tiene que estar conectado y con [Server Members Intent](bienvenida.md#preparar-el-bot) activado. Si no, se borra el día de su cumpleaños, cuando el bot comprueba que ya no está.
+Conservá la clave junto con el respaldo protegido de las fechas. Si falta la clave y hay fechas guardadas, o si el lanzador de Windows no puede abrir la clave existente, avisa y continúa con los cumpleaños deshabilitados. No reemplaza la clave ni los datos. Restaurá la clave original para volver a usarlos. Una clave nueva no recupera las fechas.
+
+Evitá volver a la versión 0.4.0 a mitad del día. Esa versión puede descartar las marcas individuales al guardar cambios y repetir un saludo al volver a actualizar.
+
+La fecha se borra cuando el bot recibe el aviso de salida. Para eso tiene que estar conectado y con [Server Members Intent](bienvenida.md#preparar-el-bot) activado. Si no recibió el aviso, comprueba la membresía antes de saludar. Cuando los saludos están desactivados esa comprobación queda pendiente. Para pedir el borrado, contactá a la administración.
+
+Si la escritura falla después de confirmar una salida, el bot retira la fecha de la memoria y reintenta guardar la baja cada minuto, incluso con los saludos desactivados. También vuelve a intentarlo al guardar otro cambio y cuando termina el Gateway, incluso por un error de conexión. Para salir desde la consola usá Ctrl+C y esperá a que termine. Si la consola avisa que hay cambios pendientes, revisá los permisos de la carpeta y el espacio disponible. Si el proceso se corta antes de guardar la baja, la fecha anterior puede reaparecer al reiniciar.
+
+Si falla tu propio pedido de `/cumple borrar`, volvé a intentarlo hasta recibir la confirmación o pedí ayuda a la administración.
 
 Para eliminar todas las fechas, cerrá el bot y borrá `cumples-ID.bin`. Si perdés la clave, las fechas no se pueden recuperar. En ese caso el bot avisa, no toca el archivo y sigue con las demás funciones. Para empezar de nuevo, borrá el archivo.
 

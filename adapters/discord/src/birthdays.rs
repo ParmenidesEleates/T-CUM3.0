@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Fecha propia de cada persona y saludo diario.
-use std::{convert::Infallible, time::Duration};
+use std::{convert::Infallible, pin::pin, time::Duration};
 
+use bot_application::calendar::{DayMonth, LocalTime};
+use ring::rand::{SecureRandom, SystemRandom};
 use serenity::all::{
     CommandInteraction, CommandOptionType, CreateAllowedMentions, CreateCommandOption,
-    CreateMessage, GuildId, Http, Nonce, ResolvedOption, ResolvedValue, StatusCode, Timestamp,
-    UserId,
+    CreateMessage, GuildId, Http, HttpError, Nonce, ResolvedOption, ResolvedValue, StatusCode,
+    Timestamp, UserId,
 };
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::{
+    dispatch::Dispatches,
+    members::render_template,
     report,
     settings::{Greeting, Store},
     vault::{Birthday, Vault},
@@ -35,59 +39,47 @@ const MONTHS: [&str; 12] = [
 ];
 /// Las menciones de un mensaje ocupan menos de 1000 caracteres.
 const PER_MESSAGE: usize = 30;
+/// Discord descarta copias durante unos minutos. El reintento sale mucho antes.
+const RETRY: Duration = Duration::from_secs(1);
+/// Espera después de un rechazo, por ejemplo por permisos. No se resuelve en un minuto.
+const PAUSE: Duration = Duration::from_secs(3600);
+/// Lugar de las menciones en el texto. Tiene que aparecer una sola vez.
+const PEOPLE: &str = "{personas}";
+/// Cada cuánto se comprueba que un envío demorado siga autorizado.
+const CHECK: Duration = Duration::from_millis(250);
+/// Plazo de cada intento, en comprobaciones. Son 30 segundos.
+const CHECKS: usize = 120;
+/// Código de Discord. Un 404 con otro código no dice nada sobre la persona.
+const UNKNOWN_MEMBER: isize = 10007;
 
 impl Birthday {
+    /// Los valores del comando. Solo admite fechas que existen.
     fn new(day: i64, month: i64) -> Option<Self> {
-        let days = match month {
-            2 => 29,
-            4 | 6 | 9 | 11 => 30,
-            1..=12 => 31,
-            _ => return None,
-        };
-        (1..=days).contains(&day).then_some(Self {
-            day: u8::try_from(day).ok()?,
-            month: u8::try_from(month).ok()?,
-        })
+        let (day, month) = (u8::try_from(day).ok()?, u8::try_from(month).ok()?);
+        DayMonth::new(day, month).map(|_| Self { day, month })
     }
 
-    fn text(self) -> String {
-        format!("{} de {}", self.day, MONTHS[usize::from(self.month) - 1])
+    /// `None` si la fecha guardada no existe.
+    fn valid(self) -> Option<DayMonth> {
+        DayMonth::new(self.day, self.month)
+    }
+
+    fn text(self) -> Option<String> {
+        let date = self.valid()?;
+        let month = MONTHS.get(usize::from(date.month()) - 1)?;
+        Some(format!("{} de {month}", date.day()))
+    }
+
+    fn is_today(self, now: &LocalTime) -> bool {
+        self.valid().is_some_and(|date| now.celebrates(date))
     }
 }
 
-/// Fecha y hora en la zona del servidor.
-struct Local {
-    year: i32,
-    today: Birthday,
-    hour: u8,
-}
-
-impl Local {
-    fn at(time: Timestamp, offset: i8) -> Option<Self> {
-        let seconds = time.unix_timestamp() + i64::from(offset) * 3600;
-        let time = Timestamp::from_unix_timestamp(seconds).ok()?;
-        Some(Self {
-            year: time.year(),
-            today: Birthday {
-                day: time.day(),
-                month: time.month().into(),
-            },
-            hour: time.hour(),
-        })
-    }
-
-    fn id(&self) -> String {
-        format!(
-            "{}-{:02}-{:02}",
-            self.year, self.today.month, self.today.day
-        )
-    }
-
-    fn celebrates(&self, date: Birthday) -> bool {
-        let leap = self.year % 4 == 0 && (self.year % 100 != 0 || self.year % 400 == 0);
-        let february = |day| Birthday { day, month: 2 };
-        date == self.today || (!leap && date == february(29) && self.today == february(28))
-    }
+/// Lleva el reloj a la zona del servidor.
+fn local(time: Timestamp, offset: i8) -> Option<LocalTime> {
+    let seconds = time.unix_timestamp() + i64::from(offset) * 3600;
+    let time = Timestamp::from_unix_timestamp(seconds).ok()?;
+    LocalTime::new(time.year(), time.month().into(), time.day(), time.hour())
 }
 
 pub fn options() -> Vec<CreateCommandOption> {
@@ -136,8 +128,9 @@ fn parse(command: &CommandInteraction) -> Option<Order> {
     let (mut day, mut month) = (None, None);
     for option in values {
         match (option.name, &option.value) {
-            ("dia", ResolvedValue::Integer(value)) => day = Some(*value),
-            ("mes", ResolvedValue::Integer(value)) => month = Some(*value),
+            ("dia", ResolvedValue::Integer(value)) if day.is_none() => day = Some(*value),
+            ("mes", ResolvedValue::Integer(value)) if month.is_none() => month = Some(*value),
+            // También rechaza opciones repetidas.
             _ => return None,
         }
     }
@@ -158,7 +151,10 @@ pub async fn run(command: &CommandInteraction, store: &Store, vault: Option<&Vau
     match parse(command) {
         None => "Esa fecha no existe. Revisá el día y el mes.".into(),
         Some(Order::Show) => match vault.get(user).await {
-            Some(date) => format!("Tu cumpleaños guardado es el {}.", date.text()),
+            Some(date) => match date.text() {
+                Some(date) => format!("Tu cumpleaños guardado es el {date}."),
+                None => "Tu fecha guardada no es válida. Volvé a cargarla con `/cumple guardar` o eliminala con `/cumple borrar`.".into(),
+            },
             None => "No tenés una fecha guardada.".into(),
         },
         Some(Order::Delete) => match vault.remove(user).await {
@@ -173,12 +169,16 @@ pub async fn run(command: &CommandInteraction, store: &Store, vault: Option<&Vau
             if let Err(error) = vault.set(user, date).await {
                 return error.into();
             }
-            let missed = Local::at(Timestamp::now(), greeting.offset).is_some_and(|now| {
-                now.celebrates(date) && greeting.greeted.as_deref() == Some(now.id().as_str())
-            });
+            let missed = match local(Timestamp::now(), greeting.offset) {
+                Some(now) if date.is_today(&now) => {
+                    let id = now.day_id();
+                    greeting.greeted.as_ref() == Some(&id) || vault.greeted(user, &id).await
+                }
+                _ => false,
+            };
             format!(
                 "Guardé tu cumpleaños, {}. Ese día voy a publicar un saludo con tu mención en <#{}>.{} Podés borrarlo con `/cumple borrar`.",
-                date.text(),
+                date.text().unwrap_or_default(),
                 greeting.channel,
                 if missed {
                     " El saludo de hoy ya salió, así que el tuyo va a ser el año que viene."
@@ -197,28 +197,29 @@ pub fn render(text: &str, people: &[UserId], server: &str) -> String {
         Some((last, rest)) => format!("{} y {last}", rest.join(", ")),
         None => String::new(),
     };
-    text.replace("{servidor}", server)
-        .replace("{personas}", &mentions)
-        .chars()
-        .take(2000)
-        .collect()
+    render_template(text, PEOPLE, &mentions, server)
 }
 
-/// Personas que cumplen hoy y siguen en el servidor. Borra las fechas de quienes se fueron.
+/// Personas sin saludar que cumplen hoy y siguen en el servidor. Borra las fechas de quienes se fueron.
 async fn present(
     http: &Http,
     guild: GuildId,
     vault: &Vault,
-    now: &Local,
+    now: &LocalTime,
 ) -> serenity::Result<Vec<UserId>> {
     let mut present = Vec::new();
-    for user in vault.matching(|date| now.celebrates(date)).await {
+    for user in vault
+        .pending(&now.day_id(), |date| date.is_today(now))
+        .await
+    {
+        let seen = vault.enrollments().await;
         match http.get_member(guild, user).await {
             Ok(_) => present.push(user),
-            Err(serenity::Error::Http(error))
-                if error.status_code() == Some(StatusCode::NOT_FOUND) =>
+            Err(serenity::Error::Http(HttpError::UnsuccessfulRequest(response)))
+                if response.status_code == StatusCode::NOT_FOUND
+                    && response.error.code == UNKNOWN_MEMBER =>
             {
-                if let Err(error) = vault.remove(user).await {
+                if let Err(error) = vault.remove_absent(user, seen).await {
                     eprintln!("{error}");
                 }
             }
@@ -228,44 +229,166 @@ async fn present(
     Ok(present)
 }
 
+/// Indica que Discord no publicó el mensaje. Ante la duda, `false`.
+fn was_rejected(error: &serenity::Error) -> bool {
+    match error {
+        serenity::Error::Http(HttpError::UnsuccessfulRequest(response)) => {
+            response.status_code.is_client_error()
+        }
+        serenity::Error::Http(HttpError::Request(error)) => error.is_connect(),
+        _ => false,
+    }
+}
+
+/// Identifica un mensaje y sus reintentos. No depende del reloj ni de las personas.
+fn unique() -> Option<String> {
+    let mut value = [0; 8];
+    SystemRandom::new().fill(&mut value).ok()?;
+    Some(format!("cumple-{:016x}", u64::from_ne_bytes(value)))
+}
+
+/// Saludos de un día con una misma configuración.
+struct Round<'a> {
+    http: &'a Http,
+    store: &'a Store,
+    vault: &'a Vault,
+    greeting: &'a Greeting,
+    now: &'a LocalTime,
+    day: &'a str,
+    server: &'a str,
+}
+
+impl Round<'_> {
+    async fn unchanged(&self) -> bool {
+        self.store.get().await.birthdays.as_ref() == Some(self.greeting)
+    }
+
+    /// Quienes todavía pueden recibir el saludo que tienen reservado.
+    async fn allowed(&self, people: &[UserId]) -> Vec<UserId> {
+        if !self.unchanged().await {
+            return Vec::new();
+        }
+        let today = |date: Birthday| date.is_today(self.now);
+        self.vault.reserved(people, self.day, today).await
+    }
+
+    /// `None` si se abandonó el envío sin conocer el resultado.
+    async fn attempt(&self, people: &[UserId], nonce: &str) -> Option<serenity::Result<()>> {
+        let message = CreateMessage::new()
+            .content(render(&self.greeting.text, people, self.server))
+            .allowed_mentions(CreateAllowedMentions::new().users(people))
+            // Discord descarta el mensaje si un reintento lo repite.
+            .nonce(Nonce::String(nonce.into()))
+            .enforce_nonce(true);
+        let mut sending = pin!(self.greeting.channel.send_message(self.http, message));
+        for _ in 0..CHECKS {
+            match timeout(CHECK, &mut sending).await {
+                // Discord aceptó el mensaje, aunque la respuesta no se entienda. No repetirlo.
+                Ok(Ok(_) | Err(serenity::Error::Json(_))) => return Some(Ok(())),
+                Ok(Err(error)) => return Some(Err(error)),
+                // Serenity puede estar esperando para reenviar. Hay que respetar una baja.
+                Err(_) if self.allowed(people).await.len() < people.len() => return None,
+                Err(_) => {}
+            }
+        }
+        None
+    }
+
+    /// Publica un saludo reservado. Solo anula la reserva si es seguro que no salió.
+    async fn publish(&self, people: &[UserId], nonce: &str) -> serenity::Result<()> {
+        match self.attempt(people, nonce).await {
+            Some(Ok(())) => return Ok(()),
+            Some(Err(error)) if was_rejected(&error) => {
+                if let Err(error) = self.vault.release(people, self.day).await {
+                    eprintln!("{error}");
+                }
+                return Err(error);
+            }
+            _ => sleep(RETRY).await,
+        }
+        // Conserva el valor. Si el primero llegó, Discord no publica otro.
+        let people = self.allowed(people).await;
+        let result = if people.is_empty() {
+            None
+        } else {
+            self.attempt(&people, nonce).await
+        };
+        if !matches!(result, Some(Ok(()))) {
+            eprintln!("No pude confirmar un saludo de cumpleaños. No lo repito porque pudo salir.");
+        }
+        result.unwrap_or(Ok(()))
+    }
+}
+
 async fn greet(
     http: &Http,
     guild: GuildId,
     store: &Store,
     vault: &Vault,
     time: Timestamp,
+    dispatches: &Dispatches,
 ) -> serenity::Result<()> {
     let Some(greeting) = store.get().await.birthdays else {
         return Ok(());
     };
-    let Some(now) = Local::at(time, greeting.offset) else {
+    let Some(now) = local(time, greeting.offset) else {
         return Ok(());
     };
-    let id = now.id();
-    if now.hour < greeting.hour || greeting.greeted.as_ref() == Some(&id) {
+    if !now.greeting_due(greeting.hour, greeting.greeted.as_deref()) {
         return Ok(());
     }
+    let id = now.day_id();
+    let today = |date: Birthday| date.is_today(&now);
     let people = present(http, guild, vault, &now).await?;
-    if people.is_empty() {
-        return Ok(());
-    }
-    let server = http.get_guild(guild).await?.name;
-    for (part, people) in people.chunks(PER_MESSAGE).enumerate() {
-        let message = CreateMessage::new()
-            .content(render(&greeting.text, people, &server))
-            .allowed_mentions(CreateAllowedMentions::new().users(people))
-            // Discord descarta el mensaje si un reintento lo repite.
-            .nonce(Nonce::String(format!("cumple-{id}-{part}")))
-            .enforce_nonce(true);
-        match greeting.channel.send_message(http, message).await {
-            // Discord aceptó el mensaje, aunque la respuesta no se entienda. No repetirlo.
-            Ok(_) | Err(serenity::Error::Json(_)) => {}
-            Err(error) => return Err(error),
+    if !people.is_empty() {
+        // Solo puede ocurrir si se editó el archivo de ajustes a mano.
+        if greeting.text.matches(PEOPLE).count() != 1 {
+            eprintln!("El texto de cumpleaños tiene que incluir {PEOPLE} una sola vez. No saludé.");
+            return Ok(());
+        }
+        let server = http.get_guild(guild).await?.name;
+        let round = Round {
+            http,
+            store,
+            vault,
+            greeting: &greeting,
+            now: &now,
+            day: &id,
+            server: &server,
+        };
+        for people in people.chunks(PER_MESSAGE) {
+            // Si cambió la configuración, el resto sale con la nueva en la próxima revisión.
+            if !round.unchanged().await {
+                return Ok(());
+            }
+            let Some(nonce) = unique() else {
+                eprintln!("El sistema no generó un valor aleatorio. No publiqué el saludo.");
+                return Ok(());
+            };
+            // Durante el cierre, el resto queda pendiente y el día abierto.
+            let Some(_permit) = dispatches.begin() else {
+                return Ok(());
+            };
+            match vault.claim(people, &id, today).await {
+                Ok(people) if people.is_empty() => {}
+                Ok(people) => round.publish(&people, &nonce).await?,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return Ok(());
+                }
+            }
         }
     }
+    // Alguien pudo guardar su fecha durante el envío. Sin cumpleaños, el día sigue abierto.
+    if !vault.pending(&id, today).await.is_empty() || vault.matching(today).await.is_empty() {
+        return Ok(());
+    }
     let saved = store.change(|settings| {
-        if let Some(Greeting { greeted, .. }) = &mut settings.birthdays {
-            *greeted = Some(id);
+        // El cierre solo vale para la configuración con la que se saludó.
+        if let Some(current) = &mut settings.birthdays
+            && *current == greeting
+        {
+            current.greeted = Some(id);
         }
     });
     if let Err(error) = saved.await {
@@ -274,27 +397,54 @@ async fn greet(
     Ok(())
 }
 
+/// Una revisión. Las bajas pendientes no dependen de los saludos ni de su pausa.
+async fn daily(
+    http: &Http,
+    guild: GuildId,
+    store: &Store,
+    vault: &Vault,
+    time: Timestamp,
+    resume: &mut Instant,
+    dispatches: &Dispatches,
+) {
+    if let Err(error) = vault.flush().await {
+        eprintln!("{error}");
+    }
+    if Instant::now() < *resume {
+        return;
+    }
+    if let Err(error) = greet(http, guild, store, vault, time, dispatches).await {
+        if matches!(&error, serenity::Error::Http(http)
+            if http.status_code().is_some_and(|status| status.is_client_error()))
+        {
+            *resume = Instant::now() + PAUSE;
+        }
+        report("saludar por los cumpleaños", error);
+    }
+}
+
 pub async fn greet_daily(
     http: &Http,
     guild: GuildId,
     store: &Store,
     vault: Option<&Vault>,
+    dispatches: &Dispatches,
 ) -> Infallible {
     let Some(vault) = vault else {
         return std::future::pending().await;
     };
-    let mut wait = Duration::from_secs(60);
+    let mut resume = Instant::now();
     loop {
-        sleep(wait).await;
-        wait = Duration::from_secs(60);
-        if let Err(error) = greet(http, guild, store, vault, Timestamp::now()).await {
-            // Un rechazo, por ejemplo por permisos, no se resuelve en un minuto.
-            if matches!(&error, serenity::Error::Http(http)
-                if http.status_code().is_some_and(|status| status.is_client_error()))
-            {
-                wait = Duration::from_secs(3600);
-            }
-            report("saludar por los cumpleaños", error);
-        }
+        sleep(Duration::from_secs(60)).await;
+        daily(
+            http,
+            guild,
+            store,
+            vault,
+            Timestamp::now(),
+            &mut resume,
+            dispatches,
+        )
+        .await;
     }
 }

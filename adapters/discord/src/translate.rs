@@ -1,109 +1,242 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
-use crate::{Mode, birthdays, configure, moderation};
-use bot_application::{Capabilities, Moderation, Operation, Reply, Setting};
+use crate::{
+    Mode, admin, birthdays, community, configure, drawing, moderation, reminders, tickets,
+};
+use bot_application::{
+    Capabilities, Denial, Moderation, Operation, Reply, Setting, community::CommunityAction,
+    drawing::DrawAction, schedule::ScheduleAction, support::Scope,
+};
 use serenity::all::{
     CommandInteraction, CommandType, CreateAllowedMentions, CreateCommand,
     CreateInteractionResponse, CreateInteractionResponseMessage, GuildId, InteractionContext,
     Permissions,
 };
 
+mod help;
 #[cfg(test)]
 pub mod tests;
+
+use help::Needs;
+pub use help::{Features, PRIVATE_AGENDA, without_support};
+
+const TOKENLESS: &str = "Esta función necesita una instalación con token y acá no está disponible. Consultá `/ayuda` para ver qué podés usar.";
+
+const PAUSED: &str = "La administración pausó esta función en el servidor. No hice ningún cambio.";
 
 struct Command {
     name: &'static str,
     description: &'static str,
     operation: Operation,
+    needs: Needs,
 }
 
 const COMMANDS: &[Command] = &[
     Command {
+        name: "ayuda",
+        description: "Consultá los comandos que podés usar.",
+        operation: Operation::GetHelp,
+        needs: Needs::Nothing,
+    },
+    Command {
         name: "fuente",
         description: "Consultá el código fuente, su licencia, la política de privacidad y los términos.",
         operation: Operation::GetSource,
+        needs: Needs::Nothing,
     },
     Command {
         name: "ping",
         description: "Comprobá si el bot responde.",
         operation: Operation::CheckHealth,
+        needs: Needs::Nothing,
     },
     Command {
         name: "estado",
         description: "Consultá el tiempo de actividad y las solicitudes de esta instancia.",
         operation: Operation::ReadDiagnostics,
+        needs: Needs::Nothing,
     },
     Command {
         name: "silenciar",
         description: "Impedí que una persona escriba o hable durante un tiempo.",
         operation: Operation::Moderate(Moderation::Timeout),
+        needs: Needs::Token,
     },
     Command {
         name: "desilenciar",
         description: "Quitá el silencio de una persona antes de tiempo.",
         operation: Operation::Moderate(Moderation::Timeout),
+        needs: Needs::Token,
     },
     Command {
         name: "expulsar",
         description: "Expulsá a una persona. Puede volver con una invitación.",
         operation: Operation::Moderate(Moderation::Kick),
+        needs: Needs::Token,
     },
     Command {
         name: "banear",
         description: "Impedí que una persona vuelva a entrar al servidor.",
         operation: Operation::Moderate(Moderation::Ban),
+        needs: Needs::Token,
     },
     Command {
         name: "desbanear",
         description: "Permití que una persona baneada vuelva a entrar.",
         operation: Operation::Moderate(Moderation::Ban),
+        needs: Needs::Token,
     },
     Command {
         name: "limpiar",
         description: "Borrá mensajes recientes de este canal.",
         operation: Operation::Moderate(Moderation::ManageMessages),
+        needs: Needs::Token,
     },
     Command {
         name: "bienvenida",
         description: "Configurá el mensaje para quienes entran al servidor.",
-        operation: Operation::Configure(Setting::Messages),
+        operation: Operation::Configure(Setting::Notices),
+        needs: Needs::Notices,
     },
     Command {
         name: "despedida",
         description: "Configurá el mensaje para cuando alguien se va del servidor.",
-        operation: Operation::Configure(Setting::Messages),
+        operation: Operation::Configure(Setting::Notices),
+        needs: Needs::Notices,
     },
     Command {
         name: "cumple",
         description: "Guardá, consultá o borrá tu cumpleaños.",
         operation: Operation::OwnBirthday,
+        needs: Needs::Vault,
     },
     Command {
         name: "cumple-avisos",
         description: "Configurá el saludo de cumpleaños.",
         operation: Operation::Configure(Setting::Messages),
+        needs: Needs::Greetings,
     },
     Command {
         name: "ajustes",
         description: "Consultá los mensajes, los saludos y el rol automático configurados.",
         operation: Operation::Configure(Setting::Messages),
+        needs: Needs::Token,
     },
     Command {
         name: "rol-automatico",
         description: "Configurá el rol que recibe cada persona nueva.",
         operation: Operation::Configure(Setting::Roles),
+        needs: Needs::Notices,
     },
     Command {
         name: "panel-roles",
         description: "Publicá en este canal un mensaje con botones para elegir roles.",
         operation: Operation::Configure(Setting::Roles),
+        needs: Needs::Token,
+    },
+    Command {
+        name: "modulos",
+        description: "Consultá, activá o pausá las funciones de esta comunidad.",
+        operation: Operation::ManageModules,
+        needs: Needs::Token,
+    },
+    Command {
+        name: "proteccion",
+        description: "Consultá si hubo ráfagas recientes de comandos o ingresos.",
+        operation: Operation::ReadProtection,
+        needs: Needs::Token,
+    },
+    Command {
+        name: "encuesta",
+        description: "Publicá una encuesta en este canal.",
+        operation: Operation::Community(CommunityAction::Poll),
+        needs: Needs::Token,
+    },
+    Command {
+        name: "dado",
+        description: "Tirá uno o varios dados.",
+        operation: Operation::Community(CommunityAction::Dice),
+        needs: Needs::Token,
+    },
+    Command {
+        name: "moneda",
+        description: "Tirá una moneda.",
+        operation: Operation::Community(CommunityAction::Coin),
+        needs: Needs::Token,
+    },
+    Command {
+        name: "elegir",
+        description: "Elegí al azar entre varias opciones.",
+        operation: Operation::Community(CommunityAction::Pick),
+        needs: Needs::Token,
+    },
+    Command {
+        name: "recordatorio",
+        description: "Programá un aviso en este canal.",
+        operation: Operation::Schedule(ScheduleAction::Create),
+        needs: Needs::Agenda,
+    },
+    Command {
+        name: "agenda",
+        description: "Consultá o cancelá los avisos pendientes de este canal.",
+        operation: Operation::Schedule(ScheduleAction::Agenda),
+        needs: Needs::Agenda,
+    },
+    Command {
+        name: "sorteo",
+        description: "Sorteá ganadores entre una lista y publicalos en este canal.",
+        operation: Operation::Draw(DrawAction::Raffle),
+        needs: Needs::Token,
+    },
+    Command {
+        name: "equipos",
+        description: "Armá equipos al azar con una lista.",
+        operation: Operation::Draw(DrawAction::Teams),
+        needs: Needs::Token,
+    },
+    Command {
+        name: "ticket",
+        description: "Abrí y seguí tus casos privados de soporte.",
+        operation: Operation::Support(Scope::Personal),
+        needs: Needs::Support,
+    },
+    Command {
+        name: "soporte",
+        description: "Activá o pausá el soporte y atendé los casos.",
+        operation: Operation::Support(Scope::Staff),
+        needs: Needs::Support,
     },
 ];
 
 fn setting_permission(setting: Setting) -> Permissions {
     match setting {
-        Setting::Messages => Permissions::MANAGE_GUILD,
+        Setting::Messages | Setting::Notices => Permissions::MANAGE_GUILD,
         Setting::Roles => Permissions::MANAGE_ROLES,
+    }
+}
+
+/// Permiso que Discord exige para mostrar el comando. `None` si es para todas las personas.
+fn required(operation: Operation) -> Option<Permissions> {
+    match operation {
+        Operation::ReadDiagnostics
+        | Operation::ManageModules
+        | Operation::ReadProtection
+        | Operation::Community(CommunityAction::Poll)
+        | Operation::Schedule(_)
+        | Operation::Draw(DrawAction::Raffle)
+        | Operation::Support(Scope::Staff) => Some(Permissions::MANAGE_GUILD),
+        Operation::Moderate(action) => Some(permission(action)),
+        Operation::Configure(setting) => Some(setting_permission(setting)),
+        Operation::GetHelp
+        | Operation::CheckHealth
+        | Operation::GetSource
+        | Operation::ChooseRole
+        | Operation::OwnBirthday
+        | Operation::Community(
+            CommunityAction::Dice | CommunityAction::Coin | CommunityAction::Pick,
+        )
+        | Operation::Draw(DrawAction::Teams)
+        | Operation::Support(Scope::Personal) => None,
     }
 }
 
@@ -126,22 +259,16 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
                 Operation::Moderate(_) => moderation::options(command.name),
                 Operation::Configure(_) => configure::options(command.name),
                 Operation::OwnBirthday => birthdays::options(),
+                Operation::ManageModules => admin::options(),
+                Operation::Community(action) => community::options(action),
+                Operation::Schedule(action) => reminders::options(action),
+                Operation::Draw(action) => drawing::options(action),
+                Operation::Support(scope) => tickets::options(scope),
                 _ => Vec::new(),
             });
-        match command.operation {
-            Operation::ReadDiagnostics => {
-                definition.default_member_permissions(Permissions::MANAGE_GUILD)
-            }
-            Operation::Moderate(action) => {
-                definition.default_member_permissions(permission(action))
-            }
-            Operation::Configure(setting) => {
-                definition.default_member_permissions(setting_permission(setting))
-            }
-            Operation::CheckHealth
-            | Operation::GetSource
-            | Operation::ChooseRole
-            | Operation::OwnBirthday => definition,
+        match required(command.operation) {
+            Some(permissions) => definition.default_member_permissions(permissions),
+            None => definition,
         }
     })
 }
@@ -162,7 +289,14 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
     // Los datos de una acción se validan por separado, después de autorizarla.
     if !matches!(
         spec.operation,
-        Operation::Moderate(_) | Operation::Configure(_) | Operation::OwnBirthday
+        Operation::Moderate(_)
+            | Operation::Configure(_)
+            | Operation::OwnBirthday
+            | Operation::ManageModules
+            | Operation::Community(_)
+            | Operation::Schedule(_)
+            | Operation::Draw(_)
+            | Operation::Support(_)
     ) && !command.data.options.is_empty()
     {
         return None;
@@ -184,20 +318,123 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             manage_messages: has(permission(Moderation::ManageMessages)),
             configure_messages: has(setting_permission(Setting::Messages)),
             configure_roles: has(setting_permission(Setting::Roles)),
+            manage_community: has(Permissions::MANAGE_GUILD),
         },
     ))
 }
 
-/// Toda respuesta ofrece las fuentes.
-pub fn with_footer(content: String, mode: &Mode) -> String {
+/// Límite de Discord para el contenido de un mensaje.
+const MAX_MESSAGE: usize = 2000;
+pub const SHORTENED: &str =
+    "\n✂️ Recorté esta vista por el límite de Discord. Los textos guardados no cambian.";
+/// Renglón más largo que se conserva entero, por ejemplo un aviso.
+const MAX_FIXED: usize = 200;
+/// Un texto recortado a menos de esto no se entiende.
+const MIN_BLOCK: usize = 40;
+/// Una secuencia más larga sin espacios se corta en cualquier parte.
+const MAX_WORD: usize = 40;
+
+/// Cuenta como Discord en el peor caso, con dos unidades por emoji.
+fn length(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+fn footer(mode: &Mode) -> String {
     match mode {
-        Mode::Public(source) => format!("{content}\nCódigo fuente · AGPL-3.0-only · <{source}>"),
-        Mode::Private(_) => format!("{content}\nPrueba privada · AGPL-3.0-only"),
+        Mode::Public(source) => format!("\nCódigo fuente · AGPL-3.0-only · <{source}>"),
+        Mode::Private(_) => "\nPrueba privada · AGPL-3.0-only".into(),
     }
 }
 
-pub fn response(reply: Reply, mode: &Mode) -> CreateInteractionResponse {
+/// Espacio que el pie deja para el contenido.
+fn room(mode: &Mode) -> usize {
+    MAX_MESSAGE.saturating_sub(length(&footer(mode)))
+}
+
+/// Recorta en el final de una palabra, sin separar los caracteres de un mismo emoji.
+fn shorten(text: &str, max: usize) -> String {
+    if length(text) <= max {
+        return text.into();
+    }
+    let mut used = length("…");
+    let mut kept: Vec<char> = text
+        .chars()
+        .take_while(|character| {
+            used += character.len_utf16();
+            used <= max
+        })
+        .collect();
+    let mut next = text.chars().nth(kept.len());
+    while next.is_some_and(|next| continues(&kept, next)) {
+        next = kept.pop();
+    }
+    if !next.is_some_and(char::is_whitespace)
+        && let Some(space) = kept.iter().rposition(|c| c.is_whitespace())
+        && kept.len() - space <= MAX_WORD
+    {
+        kept.truncate(space);
+    }
+    let kept: String = kept.into_iter().collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// Indica que `next` se dibuja junto con lo anterior: tonos de piel, uniones y banderas.
+fn continues(previous: &[char], next: char) -> bool {
+    let flag = |c: &char| ('\u{1f1e6}'..='\u{1f1ff}').contains(c);
+    let flags = previous.iter().rev().take_while(|c| flag(c)).count();
+    previous.last() == Some(&'\u{200d}')
+        || matches!(next, '\u{200d}' | '\u{20e3}' | '\u{300}'..='\u{36f}')
+        || matches!(next, '\u{fe00}'..='\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}')
+        || (flag(&next) && flags % 2 == 1)
+}
+
+/// Reparte el recorte entre los textos largos. Conserva el resultado, los títulos y el aviso final.
+fn fit(content: String, room: usize) -> String {
+    if length(&content) <= room {
+        return content;
+    }
+    let room = room.saturating_sub(length(SHORTENED));
+    let lines: Vec<_> = content.split('\n').collect();
+    // Si el texto de una persona imita demasiados títulos, solo se aseguran el inicio y el final.
+    for keep_titles in [true, false] {
+        let mut blocks: Vec<(bool, String)> = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            let edge = index == 0 || index + 2 >= lines.len();
+            let fixed =
+                length(line) <= MAX_FIXED && (edge || keep_titles && line.starts_with("**"));
+            match blocks.last_mut() {
+                Some((false, block)) if !fixed => {
+                    block.push('\n');
+                    block.push_str(line);
+                }
+                _ => blocks.push((fixed, (*line).to_owned())),
+            }
+        }
+        let lengths: Vec<_> = blocks.iter().map(|(_, block)| length(block)).collect();
+        let total = |max: usize| {
+            let sizes = blocks.iter().zip(&lengths);
+            let sizes = sizes.map(|((fixed, _), size)| if *fixed { *size } else { max.min(*size) });
+            sizes.sum::<usize>() + blocks.len() - 1
+        };
+        if let Some(max) = (MIN_BLOCK..=room).rev().find(|max| total(*max) <= room) {
+            let blocks: Vec<_> = blocks
+                .iter()
+                .map(|(fixed, block)| shorten(block, if *fixed { MAX_FIXED } else { max }))
+                .collect();
+            return blocks.join("\n") + SHORTENED;
+        }
+    }
+    shorten(&content, room) + SHORTENED
+}
+
+/// Toda respuesta ofrece las fuentes. El contenido se recorta antes que el pie.
+pub fn with_footer(content: String, mode: &Mode) -> String {
+    fit(content, room(mode)) + &footer(mode)
+}
+
+pub fn response(reply: Reply, mode: &Mode, features: &Features) -> CreateInteractionResponse {
     let content = match reply {
+        Reply::Help(access) => help::text(access, mode, features),
         Reply::Alive => "Pong. El bot está activo.".into(),
         Reply::Diagnostics(stats) => {
             let mut text = format!(
@@ -224,12 +461,11 @@ pub fn response(reply: Reply, mode: &Mode) -> CreateInteractionResponse {
             }
         },
         // El Gateway ejecuta la acción. El modo HTTP no tiene el token necesario.
-        Reply::Authorized => {
-            "Esta instalación funciona sin token y no puede actuar sobre el servidor.".into()
-        }
-        Reply::Forbidden => {
+        Reply::Authorized => TOKENLESS.into(),
+        Reply::Denied(Denial::Forbidden) => {
             "No tenés el permiso de Discord que hace falta para usar este comando.".into()
         }
+        Reply::Denied(Denial::Paused(_)) => PAUSED.into(),
     };
     let mut content = with_footer(content, mode);
     if matches!(reply, Reply::Source) {

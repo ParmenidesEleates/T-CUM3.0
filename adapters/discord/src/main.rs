@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod admin;
+mod agenda;
 mod birthdays;
+mod cases;
+mod community;
 mod config;
 mod configure;
+mod dispatch;
+mod drawing;
 #[cfg(test)]
 mod fake;
 mod gateway;
 mod http;
 mod members;
 mod moderation;
+mod reminders;
 mod roles;
 mod settings;
+mod tickets;
 mod translate;
 mod vault;
 
-use std::{env, process::ExitCode};
+use std::{env, io::Write, process::ExitCode};
 
 use serenity::all::{Http, UserId};
 use url::Url;
@@ -79,15 +87,38 @@ async fn serve(mode: &str) -> ExitCode {
     }
 }
 
+/// La misma definición que se registra, sin abrir ajustes ni consultar Discord.
+fn catalog() -> ExitCode {
+    let mut out = std::io::stdout().lock();
+    let entries = translate::definitions().collect::<Vec<_>>();
+    if serde_json::to_writer_pretty(&mut out, &entries).is_err() || writeln!(out).is_err() {
+        eprintln!("No pude escribir el catálogo.");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let mode = args.next().unwrap_or_default();
-    if !matches!(mode.as_str(), "check" | "register" | "run" | "serve") || args.next().is_some() {
-        eprintln!("Uso: bot-discord <check|register|run|serve>");
-        return ExitCode::from(2);
+    if mode == "--version" && args.len() == 0 {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
     }
-    if mode == "serve" || mode == "check" && HttpConfig::is_selected() {
+    let http = match (mode.as_str(), args.next().as_deref(), args.len()) {
+        ("catalog", None, 0) => return catalog(),
+        ("check", Some("gateway"), 0) | ("register" | "run", None, 0) => false,
+        ("check", Some("http"), 0) | ("serve", None, 0) => true,
+        ("check", None, 0) => HttpConfig::is_selected(),
+        _ => {
+            eprintln!(
+                "Uso: bot-discord <--version|catalog|check [gateway|http]|register|run|serve>"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    if http {
         return serve(&mode).await;
     }
     let config = match Config::load() {
@@ -111,8 +142,17 @@ async fn main() -> ExitCode {
         "register" => ("registrar comandos", register(config).await),
         "run" => ("ejecutar el bot", gateway::run(config, store).await),
         _ => {
-            if config::data_key().is_ok() {
-                println!("Clave de los cumpleaños válida.");
+            match config::optional_data_key() {
+                Ok(Some(_)) => {
+                    println!("Formato válido de la clave de datos para cumpleaños y soporte.")
+                }
+                Ok(None) => println!(
+                    "Sin clave de datos. Los cumpleaños y el soporte quedan deshabilitados."
+                ),
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::from(2);
+                }
             }
             println!("Formato de configuración válido. Sin conexión ni verificación remota.");
             return ExitCode::SUCCESS;

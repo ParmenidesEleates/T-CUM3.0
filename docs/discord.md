@@ -27,11 +27,22 @@ Si operás una instalación propia, verificá la información publicada y que la
 
 ## Modo servidor en Windows
 
-Detené la prueba anterior con Ctrl+C. Para la versión oficial 0.4.0, abrí [iniciar.cmd](../iniciar.cmd). El lanzador usa el [ZIP de fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.4.0/T-CUM3.0-0.4.0-sources.zip) de esta versión, registra los comandos del servidor y arranca el proceso. Comprobá el enlace antes de habilitarlo. No hace falta una nueva invitación si ya está instalado. Para moderar, dale al rol del bot los [permisos necesarios](moderacion.md#preparar-el-bot). Para recibir gente y repartir roles, seguí la [guía de bienvenida](bienvenida.md#preparar-el-bot). El equipo debe seguir encendido.
+Usá el lanzador de la misma publicación que compilaste. Antes de habilitar otra versión, detené la instancia anterior con Ctrl+C y abrí [iniciar.cmd](../iniciar.cmd) sin opciones. El inicio manual registra los comandos y arranca el proceso. El inicio automático conserva el registro anterior. No hace falta una nueva invitación si ya está instalado. Para moderar, dale al rol del bot los [permisos necesarios](moderacion.md#preparar-el-bot). Para recibir gente y repartir roles, seguí la [guía de bienvenida](bienvenida.md#preparar-el-bot). El equipo debe seguir encendido.
+
+`.\iniciar.cmd -MostrarFuente` muestra qué enlace usaría el lanzador sin leer credenciales, registrar comandos ni conectarse. Comprobá la descarga por separado. El lanzador consulta `bot-discord.exe --version`. Las compilaciones de desarrollo se prueban con [prueba.cmd](../prueba.cmd) o mediante el procedimiento manual con un enlace propio.
+
+Los ejecutables 0.3.0 y 0.4.0 carecen de esa consulta. Cuando conviven con el lanzador nuevo, este busca la versión en `target/release/fuentes/<SHA-256>.version`. El registro es local y solo sirve para ese ejecutable. Si falta, usá el lanzador de la publicación original o, **solo si verificaste de qué publicación procede el binario**, registrá la versión correspondiente. Por ejemplo, para un ejecutable compilado desde el [ZIP oficial 0.4.0](https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.4.0/T-CUM3.0-0.4.0-sources.zip) sin modificaciones, ejecutá en PowerShell desde la raíz del proyecto.
+
+```powershell
+$hash = (Get-FileHash -LiteralPath .\target\release\bot-discord.exe -Algorithm SHA256).Hash
+$dir = New-Item -ItemType Directory -Force -Path .\target\release\fuentes
+New-Item -ItemType File -Path (Join-Path $dir.FullName "$hash.version") -Value '0.4.0'
+.\iniciar.cmd -MostrarFuente
+```
 
 [iniciar.cmd](../iniciar.cmd) omite la política de ejecución de scripts de PowerShell solo para ese proceso y no cambia la configuración de Windows. Si una directiva de tu organización bloquea los scripts, sigue vigente.
 
-Ingresá el ID del servidor y pegá el token en la entrada oculta. Si elegís recordar la configuración, el lanzador guarda el ID y el token en `.local/discord.credential.xml` después del registro. [Windows cifra la contraseña de la credencial](https://learn.microsoft.com/en-us/powershell/module/Microsoft.PowerShell.Utility/export-clixml?view=powershell-5.1) para tu usuario y equipo. El ID permanece legible y los procesos de tu cuenta pueden acceder a la credencial. La primera vez también crea la clave que cifra los [cumpleaños](cumpleanos.md), en `.local/datos.credential.xml`. No compartas estos archivos. Git y el paquete de fuentes los excluyen.
+Ingresá el ID del servidor y pegá el token en la entrada oculta. Si elegís recordar la configuración, el lanzador guarda el ID y el token en `.local/discord.credential.xml` después del registro. [Windows cifra la contraseña de la credencial](https://learn.microsoft.com/en-us/powershell/module/Microsoft.PowerShell.Utility/export-clixml?view=powershell-5.1) para tu usuario y equipo. El ID permanece legible y los procesos de tu cuenta pueden acceder a la credencial. La primera vez también crea la clave de datos en `.local/datos.credential.xml`. Esa clave cifra los [cumpleaños](cumpleanos.md) y permite derivar la clave independiente de [soporte](soporte.md). No compartas estos archivos. Git y el paquete de fuentes los excluyen.
 
 - Para validar el formato sin registrar comandos ni conectarte, ejecutá `.\iniciar.cmd -SoloComprobar`.
 - Para cambiar los datos, ejecutá `.\iniciar.cmd -Reconfigurar`. Elegí guardar para reemplazar la copia anterior. Si preferís que no quede ninguna, borrá el archivo de credenciales local.
@@ -67,9 +78,13 @@ $secreto.Dispose()
 .\target\release\bot-discord.exe check
 ```
 
+El modo `check` del Gateway avisa cuando falta la clave de datos de cumpleaños y soporte y rechaza una clave con formato inválido. Comprueba el formato sin intentar abrir los archivos cifrados. Si definiste `DISCORD_PUBLIC_KEY`, el ejecutable interpreta `check` como una comprobación del modo HTTP. El lanzador de Windows aísla el Gateway de esa variable. A partir de la versión 0.5.0 podés elegir explícitamente `check gateway` o `check http` en la misma terminal. El modo HTTP rechaza un token presente.
+
 El modo `check` no valida la identidad, la disponibilidad del enlace ni el acceso al servidor. Verificá la descarga por separado. Durante esta sesión, otros procesos iniciados desde la misma terminal pueden heredar el token.
 
 ## Registro e inicio
+
+Desde la versión 0.5.0, `bot-discord catalog` muestra el JSON que esta compilación usaría para registrar los comandos. Funciona sin credenciales ni conexión a Discord. El listado incluye los módulos en pausa y muestra los permisos predeterminados. Para consultar lo que está habilitado para tu cuenta en el servidor, usá `/ayuda`.
 
 Ejecutá `register` en la primera instalación o cuando cambie el catálogo. Cada [registro por servidor](https://docs.discord.com/developers/interactions/application-commands#create-guild-application-command) puede actualizar un comando homónimo de esta aplicación. Conserva los demás. Si falla a mitad del registro, revisá los permisos y repetí la operación.
 
@@ -78,6 +93,6 @@ Ejecutá `register` en la primera instalación o cuando cambie el catálogo. Cad
 .\target\release\bot-discord.exe run
 ```
 
-En modo privado, probá los tres comandos desde la cuenta propietaria. En modo público, probá `/ping` y `/fuente` con una cuenta común y `/estado` con una cuenta que gestione el servidor. Confirmá que las respuestas solo aparezcan para el invocante. El adaptador usa los [permisos efectivos del miembro](https://docs.discord.com/developers/resources/guild#guild-member-object). Ante permisos ausentes, la aplicación deniega el acceso al diagnóstico. Rechaza mensajes privados, comandos globales y servidores ajenos.
+En modo privado, probá desde la cuenta propietaria. En modo público, probá `/ping` y `/fuente` con una cuenta común y `/estado` con una cuenta que gestione el servidor. Compará `/ayuda` con ambas cuentas. Solo la segunda debería ver `/estado` en la lista. Confirmá que las respuestas solo aparezcan para el invocante. El adaptador usa los [permisos efectivos del miembro](https://docs.discord.com/developers/resources/guild#guild-member-object). Ante permisos ausentes, la aplicación deniega el acceso al diagnóstico. Rechaza mensajes privados, comandos globales y servidores ajenos.
 
 Para detener el proceso usá Ctrl+C. Al terminar, cerrá la terminal o eliminá la variable con `Remove-Item Env:DISCORD_TOKEN`.

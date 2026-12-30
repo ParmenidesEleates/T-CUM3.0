@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Comandos que configuran mensajes y roles. La aplicación ya comprobó el permiso.
 use serenity::all::{
-    Channel, ChannelId, ChannelType, CommandInteraction, CommandOptionType, CreateAllowedMentions,
-    CreateCommandOption, CreateMessage, GuildId, Http, PartialGuild, Permissions, ResolvedOption,
-    ResolvedValue, RoleId, UserId,
+    Channel, ChannelId, ChannelType, CommandDataOption, CommandDataOptionValue,
+    CommandDataResolved, CommandInteraction, CommandOptionType, CreateAllowedMentions,
+    CreateCommandOption, CreateMessage, GuildId, Http, Member, PartialGuild, Permissions, RoleId,
+    UserId,
 };
 
 use crate::{
@@ -21,9 +22,15 @@ const WELCOME: &str =
 const FAREWELL: &str = "{persona} se fue de {servidor}.";
 const BIRTHDAY: &str = "🎂 ¡Feliz CUMpleaños, {personas}!";
 const ZONES: std::ops::RangeInclusive<i8> = -11..=13;
+const HOURS: std::ops::RangeInclusive<u8> = 0..=23;
+const CHANNELS: [ChannelType; 2] = [ChannelType::Text, ChannelType::News];
 const DEFAULT_HOUR: u8 = 9;
 const MAX_TEXT: u16 = 1000;
 const MAX_ROLES: usize = 10;
+
+fn role_name(number: usize) -> String {
+    format!("rol{number}")
+}
 
 fn subcommand(name: &str, description: &str) -> CreateCommandOption {
     CreateCommandOption::new(CommandOptionType::SubCommand, name, description)
@@ -50,7 +57,7 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
                         "canal",
                         "Dónde publicar el mensaje.",
                     )
-                    .channel_types(vec![ChannelType::Text, ChannelType::News])
+                    .channel_types(CHANNELS.to_vec())
                     .required(true),
                 )
                 .add_sub_option(
@@ -71,7 +78,7 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
                         "canal",
                         "Dónde publicar el saludo.",
                     )
-                    .channel_types(vec![ChannelType::Text, ChannelType::News])
+                    .channel_types(CHANNELS.to_vec())
                     .required(true),
                 )
                 .add_sub_option(zone)
@@ -81,8 +88,8 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
                         "hora",
                         "Hora del saludo, de 0 a 23. Si no elegís, a las 9.",
                     )
-                    .min_int_value(0)
-                    .max_int_value(23),
+                    .min_int_value((*HOURS.start()).into())
+                    .max_int_value((*HOURS.end()).into()),
                 )
                 .add_sub_option(
                     CreateCommandOption::new(
@@ -116,7 +123,7 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
             let roles = (1..=MAX_ROLES).map(|number| {
                 CreateCommandOption::new(
                     CommandOptionType::Role,
-                    format!("rol{number}"),
+                    role_name(number),
                     "Rol que se puede elegir.",
                 )
                 .required(number == 1)
@@ -143,73 +150,114 @@ enum Change {
 }
 
 fn text(value: &str) -> Option<String> {
+    // El límite registrado se aplica a lo que escribió la persona.
+    if value.chars().count() > MAX_TEXT.into() {
+        return None;
+    }
     let value = value.replace("\\n", "\n").trim().to_owned();
-    (!value.is_empty() && value.chars().count() <= MAX_TEXT.into()).then_some(value)
+    (!value.is_empty()).then_some(value)
 }
 
+fn repeated(options: &[CommandDataOption]) -> bool {
+    let mut names: Vec<_> = options.iter().map(|option| &option.name).collect();
+    names.sort_unstable();
+    names.windows(2).any(|pair| pair[0] == pair[1])
+}
+
+/// Acepta solo lo que ofrece el registro. Una opción repetida, ajena o de otro tipo anula todo.
 fn parse(command: &CommandInteraction) -> Option<Change> {
-    let options = command.data.options();
-    if command.data.name == "ajustes" {
-        return options.is_empty().then_some(Change::Show);
-    }
-    if command.data.name == "panel-roles" {
-        let (mut content, mut chosen) = (None, Vec::new());
-        for option in options {
-            match option.value {
-                ResolvedValue::String(value) => content = Some(text(value)?),
-                // Un botón repetido invalida el mensaje completo.
-                ResolvedValue::Role(role) if !chosen.contains(&role.id) => chosen.push(role.id),
-                ResolvedValue::Role(_) => {}
-                _ => return None,
+    let data = &command.data;
+    match (data.name.as_str(), data.options.as_slice()) {
+        ("ajustes", []) => Some(Change::Show),
+        ("panel-roles", options) => parse_panel(options, &data.resolved),
+        ("bienvenida" | "despedida" | "cumple-avisos" | "rol-automatico", [action]) => {
+            // Se leen los tipos originales porque serenity presenta una mención genérica como rol.
+            let CommandDataOptionValue::SubCommand(options) = &action.value else {
+                return None;
+            };
+            match action.name.as_str() {
+                "activar" => parse_activation(&data.name, options, &data.resolved),
+                "desactivar" => options.is_empty().then_some(Change::Disable),
+                _ => None,
             }
         }
-        let valid = (1..=MAX_ROLES).contains(&chosen.len());
-        return valid.then_some(Change::Panel(content?, chosen));
+        _ => None,
     }
-    let [
-        ResolvedOption {
-            name: action,
-            value: ResolvedValue::SubCommand(options),
-            ..
-        },
-    ] = options.as_slice()
-    else {
+}
+
+fn parse_panel(options: &[CommandDataOption], resolved: &CommandDataResolved) -> Option<Change> {
+    use CommandDataOptionValue::{Role, String};
+    let named = |name: &str| options.iter().any(|option| option.name == name);
+    if repeated(options) || !named(&role_name(1)) {
         return None;
-    };
-    if *action == "desactivar" {
-        return options.is_empty().then_some(Change::Disable);
     }
-    let (mut channel, mut role, mut content) = (None, None, None);
-    let (mut offset, mut hour) = (None, None);
+    let (mut content, mut chosen) = (None, Vec::new());
     for option in options {
         match &option.value {
-            ResolvedValue::Channel(value) => channel = Some(value.id),
-            ResolvedValue::Role(value) => role = Some(value.id),
-            ResolvedValue::String(value) => content = Some(text(value)?),
-            ResolvedValue::Integer(value) if option.name == "zona" => {
-                offset = i8::try_from(*value).ok().filter(|v| ZONES.contains(v));
-            }
-            ResolvedValue::Integer(value) => {
-                hour = Some(u8::try_from(*value).ok().filter(|v| *v < 24)?);
+            String(value) if option.name == "texto" => content = Some(text(value)?),
+            Role(id)
+                if (1..=MAX_ROLES).any(|number| option.name == role_name(number))
+                    && resolved.roles.contains_key(id) =>
+            {
+                // Un botón repetido invalida el mensaje completo.
+                if !chosen.contains(id) {
+                    chosen.push(*id);
+                }
             }
             _ => return None,
         }
     }
-    match command.data.name.as_str() {
-        "rol-automatico" => role.map(Change::AutoRole),
-        "cumple-avisos" => Some(Change::Greet {
-            channel: channel?,
-            offset: offset?,
+    Some(Change::Panel(content?, chosen))
+}
+
+fn parse_activation(
+    command: &str,
+    options: &[CommandDataOption],
+    resolved: &CommandDataResolved,
+) -> Option<Change> {
+    use CommandDataOptionValue::{Channel, Integer, Role, String};
+    if repeated(options) {
+        return None;
+    }
+    let offered = |id| {
+        let channel = resolved.channels.get(id);
+        channel.is_some_and(|channel| CHANNELS.contains(&channel.kind))
+    };
+    let (mut channel, mut role, mut content) = (None, None, None);
+    let (mut offset, mut hour) = (None, None);
+    for option in options {
+        match (option.name.as_str(), &option.value) {
+            ("canal", Channel(id)) if offered(id) => channel = Some(*id),
+            ("rol", Role(id)) if resolved.roles.contains_key(id) => role = Some(*id),
+            ("texto", String(value)) => content = Some(text(value)?),
+            ("zona", Integer(value)) => {
+                offset = Some(i8::try_from(*value).ok().filter(|v| ZONES.contains(v))?);
+            }
+            ("hora", Integer(value)) => {
+                hour = Some(u8::try_from(*value).ok().filter(|v| HOURS.contains(v))?);
+            }
+            _ => return None,
+        }
+    }
+    // Cada comando enumera todas las opciones, también las que no admite.
+    match (command, channel, role, content, offset, hour) {
+        ("bienvenida" | "despedida", Some(channel), None, text, None, None) => {
+            Some(Change::Enable(channel, text))
+        }
+        ("cumple-avisos", Some(channel), None, text, Some(offset), hour) => Some(Change::Greet {
+            channel,
+            offset,
             hour,
-            text: content,
+            text,
         }),
-        _ => channel.map(|channel| Change::Enable(channel, content)),
+        ("rol-automatico", None, Some(role), None, None, None) => Some(Change::AutoRole(role)),
+        _ => None,
     }
 }
 
 struct Server {
     details: PartialGuild,
-    bot: serenity::all::Member,
+    bot: Member,
 }
 
 impl Server {
@@ -236,19 +284,11 @@ impl Server {
 
     fn offerable(
         &self,
-        command: &CommandInteraction,
+        actor: &Member,
         role: RoleId,
     ) -> Result<&serenity::all::Role, &'static str> {
-        let actor_roles = command
-            .member
-            .as_ref()
-            .map_or(&[][..], |member| &member.roles);
-        roles::offerable(
-            &self.details,
-            role,
-            (command.user.id, actor_roles),
-            &self.bot.roles,
-        )
+        let actor = (actor.user.id, actor.roles.as_slice());
+        roles::offerable(&self.details, role, actor, &self.bot.roles)
     }
 }
 
@@ -396,9 +436,11 @@ pub async fn run(
                 ),
             )
         }
+        // Al repartir roles se consulta a la persona: los del comando pueden haber cambiado.
         Change::AutoRole(role) => {
             let server = Server::load(http, guild, command).await?;
-            if let Err(reason) = server.offerable(command, role) {
+            let actor = http.get_member(guild, command.user.id).await?;
+            if let Err(reason) = server.offerable(&actor, role) {
                 return Ok(reason.into());
             }
             let saved = store.change(|settings| settings.auto_role = Some(role));
@@ -409,9 +451,10 @@ pub async fn run(
         }
         Change::Panel(content, chosen) => {
             let server = Server::load(http, guild, command).await?;
+            let actor = http.get_member(guild, command.user.id).await?;
             let mut offered = Vec::new();
             for role in chosen {
-                match server.offerable(command, role) {
+                match server.offerable(&actor, role) {
                     Ok(role) => offered.push(role),
                     Err(reason) => return Ok(format!("<@&{role}>: {reason}")),
                 }

@@ -16,7 +16,7 @@ La [sección 13 de la AGPL](https://www.gnu.org/licenses/agpl-3.0.html#section13
 
 Desde la raíz de desarrollo ejecutá `python -B tools/package_source.py` con Python 3.12 y Cargo. El script comprueba las licencias declaradas, obtiene las dependencias bloqueadas y genera en `dist/` un ZIP identificado por versión. Imprime su SHA-256. No sube archivos a ningún servicio.
 
-Para publicar otra versión, actualizá los manifiestos y el enlace de [inicio en Windows](../tools/iniciar.ps1). Generá el ZIP desde una copia limpia del commit de la versión. Subilo como adjunto de la release correspondiente, sin reemplazar las fuentes de versiones previas. Los archivos que GitHub genera automáticamente a partir del repositorio no contienen las dependencias incluidas en el ZIP del proyecto.
+Para publicar otra versión, actualizá los manifiestos y el archivo de bloqueo. Generá el ZIP desde una copia limpia del commit de la versión. Subilo como adjunto de la release correspondiente, sin reemplazar las fuentes de versiones previas. El [lanzador de Windows](../tools/iniciar.ps1) usa la versión del ejecutable para formar el enlace. Verificá que `.\iniciar.cmd -MostrarFuente` apunte al ZIP publicado antes de arrancar. Los archivos que GitHub genera automáticamente a partir del repositorio no contienen las dependencias incluidas en el ZIP del proyecto.
 
 Incluye los manifiestos, el código Rust, la documentación, el logo, los scripts Python, la licencia, un inventario TSV y las dependencias de Cargo con sus avisos y configuración para compilar sin conexión. Revisa la lista de inclusión del script al agregar formatos nuevos. No agregues secretos a ninguno de los archivos incluidos.
 

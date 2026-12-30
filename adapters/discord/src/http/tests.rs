@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::translate::tests::{GUILD, payload};
+use crate::translate::{
+    definitions,
+    tests::{GUILD, listed, payload},
+};
 use ed25519_dalek::{Signer, SigningKey};
 
 const NOW: u64 = 1_800_000_000;
@@ -126,5 +129,62 @@ fn diagnostics_keep_permissions_and_omit_gateway_sessions() {
     ban["id"] = json!("202");
     ban["member"]["permissions"] = json!("4");
     let unavailable = send(&endpoint, &ban, NOW).unwrap().to_string();
-    assert!(unavailable.contains("no puede actuar"));
+    assert!(unavailable.contains("necesita una instalación con token"));
+}
+
+#[test]
+fn help_lists_exactly_what_works_without_a_token() {
+    let endpoint = endpoint();
+    let mut id = 300;
+    let mut run = |name: &str, permissions: &str| {
+        let mut input = payload(name);
+        id += 1;
+        input["id"] = json!(id.to_string());
+        input["member"]["permissions"] = json!(permissions);
+        let answer = send(&endpoint, &input, NOW).unwrap();
+        assert_eq!(answer["data"]["flags"], 64);
+        answer["data"]["content"].as_str().unwrap().to_owned()
+    };
+    for permissions in ["0", "8192", "32", "8"] {
+        let help = run("ayuda", permissions);
+        assert!(help.contains("funciona sin token"), "{help}");
+        assert!(help.contains("https://example.org/source.zip"), "{help}");
+        for name in [
+            "modulos",
+            "proteccion",
+            "encuesta",
+            "dado",
+            "moneda",
+            "elegir",
+            "recordatorio",
+            "agenda",
+            "sorteo",
+            "equipos",
+            "ticket",
+            "soporte",
+        ] {
+            assert!(!listed(&help).contains(&name), "{help}");
+        }
+        for definition in definitions() {
+            let definition = serde_json::to_value(definition).unwrap();
+            let name = definition["name"].as_str().unwrap();
+            let answer = run(name, permissions);
+            let works = !answer.contains("necesita una instalación con token")
+                && !answer.contains("No tenés");
+            // La propia ayuda menciona el límite de esta instalación.
+            let works = works || name == "ayuda";
+            assert_eq!(listed(&help).contains(&name), works, "{name} {permissions}");
+        }
+    }
+}
+
+#[test]
+fn help_and_diagnostics_count_once_each() {
+    let endpoint = endpoint();
+    send(&endpoint, &payload("ayuda"), NOW).unwrap();
+    let mut input = payload("estado");
+    input["id"] = json!("201");
+    input["member"]["permissions"] = json!("32");
+    let answer = send(&endpoint, &input, NOW).unwrap().to_string();
+    assert!(answer.contains("aceptadas: 2 · denegadas: 0"), "{answer}");
 }

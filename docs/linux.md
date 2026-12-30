@@ -46,6 +46,6 @@ export DISCORD_GUILD_ID DISCORD_TOKEN
 unset DISCORD_TOKEN
 ```
 
-Para guardar la configuración de la [bienvenida y los roles](bienvenida.md), exportá `BOT_DATA_DIR` con la ruta de una carpeta antes de ejecutar `run`. Los [cumpleaños](cumpleanos.md) también necesitan `BOT_DATA_KEY`.
+Para guardar la configuración de la [bienvenida y los roles](bienvenida.md), exportá `BOT_DATA_DIR` con la ruta de una carpeta antes de ejecutar `run`. Los [cumpleaños](cumpleanos.md) y el [soporte privado](soporte.md) también necesitan `BOT_DATA_KEY`. En una instalación como servicio, conservá la clave de datos de systemd junto con los respaldos protegidos. Si hay archivos cifrados pero falta la clave original, el instalador del Gateway se detiene antes de modificar el servicio.
 
 Para que arranque con el equipo, configurá el gestor de servicios de tu sistema. El bot acepta el token en `DISCORD_TOKEN` o en un archivo `discord_token` dentro de `$CREDENTIALS_DIRECTORY`.

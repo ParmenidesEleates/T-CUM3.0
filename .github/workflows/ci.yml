@@ -80,7 +80,7 @@ jobs:
         run: |
           cargo build --release --locked --target "$TARGET" -p bot-discord
           mkdir paquete
-          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md docs/http.md docs/bienvenida.md docs/cumpleanos.md LICENSE paquete/
+          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md docs/http.md docs/bienvenida.md docs/cumpleanos.md docs/modulos.md docs/soporte.md LICENSE paquete/
           chmod 755 paquete/bot-discord paquete/instalar.sh
           file paquete/bot-discord
           if readelf -d paquete/bot-discord | grep NEEDED; then exit 1; fi
@@ -99,7 +99,7 @@ jobs:
           install() { printf '42\n\ntoken-falso\n' | sudo bash paquete/instalar.sh --sin-iniciar; }
           key=/etc/credstore.encrypted/t-cum3.data_key
           install | tee instalacion.txt
-          grep -q 'Clave de los cumpleaños válida' instalacion.txt
+          grep -q 'Formato válido de la clave de datos para cumpleaños y soporte' instalacion.txt
           before=$(sudo sha256sum "$key")
           install
           # Al actualizar se conserva la clave.
@@ -127,6 +127,15 @@ jobs:
           sudo systemctl stop t-cum3.service
           openssl genpkey -algorithm ed25519 -out clave.pem
           public_key=$(openssl pkey -in clave.pem -pubout -outform DER | tail -c 32 | xxd -p -c 64)
+          # Mientras haya casos protegidos, pasar a HTTP conserva el archivo y la clave.
+          cases=/var/lib/private/t-cum3/soporte-42.bin
+          key=/etc/credstore.encrypted/t-cum3.data_key
+          printf 'datos ficticios' | sudo tee "$cases" >/dev/null
+          before=$(sudo sha256sum "$cases" "$key")
+          printf '42\nhttps://example.org/fuentes.zip\n%s\n' "$public_key" | sudo bash paquete/instalar.sh --http --sin-iniciar
+          test "$(sudo sha256sum "$cases" "$key")" = "$before"
+          if sudo grep -q 'LoadCredentialEncrypted' /etc/systemd/system/t-cum3.service.d/modo.conf; then exit 1; fi
+          sudo mv "$cases" "$RUNNER_TEMP/soporte-prueba.bin"
           sudo touch /var/lib/private/t-cum3/cumples-42.bin
           printf '42\nhttps://example.org/fuentes.zip\n%s\n' "$public_key" | sudo bash paquete/instalar.sh --http
           if sudo test -e /etc/credstore.encrypted/t-cum3.discord_token; then echo 'Quedó el token'; exit 1; fi
@@ -147,6 +156,16 @@ jobs:
           test "$(send "$(printf '0%.0s' $(seq 128))")" = ' 401'
           sudo systemctl stop t-cum3.service
           test "$(systemctl show t-cum3 -p Result --value)" = success
+
+      - name: Impedir una clave nueva cuando falta la original de soporte
+        run: |
+          cases=/var/lib/private/t-cum3/soporte-42.bin
+          sudo mv "$RUNNER_TEMP/soporte-prueba.bin" "$cases"
+          before=$(sudo sha256sum "$cases" /etc/t-cum3.env)
+          if printf '42\n\ntoken-falso\n' | sudo bash paquete/instalar.sh --sin-iniciar 2>aviso.txt; then exit 1; fi
+          grep -q 'Restaurá la clave original' aviso.txt
+          test "$(sudo sha256sum "$cases" /etc/t-cum3.env)" = "$before"
+          if sudo test -e /etc/credstore.encrypted/t-cum3.data_key; then exit 1; fi
 
       - name: Desinstalar sin dejar la credencial
         if: always()

@@ -1,37 +1,72 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Conexión permanente con Discord. Recibe comandos, botones e ingresos de miembros.
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, convert::Infallible, io, sync::Arc, time::Duration};
 
-use bot_application::{Application, Capabilities, Operation, Reply, SessionEvent};
+use bot_application::{
+    Access, Application, Capabilities, Operation, Reply, SessionEvent, Setting,
+    activity::{Activity, ActivityEvent},
+    modules::Module,
+};
 use serenity::all::{
     ClientBuilder, CommandInteraction, ComponentInteraction, Context, CreateAllowedMentions,
     EditInteractionResponse, EventHandler, GatewayError, GatewayIntents, GuildId,
-    GuildMemberUpdateEvent, Http, Interaction, Member, Ready, ResumedEvent, StatusCode, User,
-    UserId,
+    GuildMemberUpdateEvent, Http, Interaction, Member, Ready, ResumedEvent, StatusCode, Timestamp,
+    User, UserId,
 };
 use serenity::async_trait;
-use tokio::{sync::Mutex, time::timeout};
+use tokio::{
+    sync::{Mutex, Notify},
+    time::{sleep, timeout},
+};
 
 use crate::{
-    Mode, birthdays, config, config::Config, configure, members, moderation, report, roles,
-    settings::Store,
+    Mode, admin, birthdays, cases::CaseStore, community, config, config::Config, configure,
+    drawing, members, moderation, reminders, report, roles, settings::Store,
 };
-use crate::{settings, settings::Settings, translate, vault::Vault};
+use crate::{
+    dispatch::Dispatches,
+    settings,
+    settings::Settings,
+    tickets,
+    translate::{self, Features},
+    vault::Vault,
+};
 
 #[cfg(test)]
 mod tests;
 
+pub const NEEDS_INTENT: &str = "\n⚠️ Todavía no va a funcionar. Activá **Server Members Intent** en el portal de Discord, en tu aplicación → Bot, y reiniciá el bot.";
+
+const PAUSED: &str = "\n⏸️ Bienvenida, despedida o roles están en pausa. Consultá `/modulos ver`.";
+
+/// Margen para despedirse de Discord y terminar los envíos antes de guardar lo pendiente.
+const CLOSING: Duration = Duration::from_secs(3);
+
+/// Pausa entre dos limpiezas de los casos vencidos.
+const UPKEEP: Duration = Duration::from_secs(60);
+
 struct Gateway {
-    app: Application,
+    app: Arc<Application>,
+    /// Recuentos de esta comunidad. No guarda quién hizo cada cosa.
+    activity: Arc<Activity>,
+    /// Avisa que hubo una sesión. Recién entonces empiezan las tareas periódicas.
+    ready: Arc<Notify>,
     guild: GuildId,
     mode: Mode,
     store: Store,
     /// Solo existe en modo servidor y con una clave.
     vault: Option<Arc<Vault>>,
+    /// Casos privados de soporte, con las mismas condiciones.
+    cases: Option<Arc<CaseStore>>,
     /// Discord solo avisa quién entra y sale si la aplicación tiene habilitado ese permiso.
     sees_members: bool,
     /// Personas que todavía no aceptaron las reglas. Reciben el rol automático al hacerlo.
     screening: Mutex<HashSet<UserId>>,
+}
+
+/// La prueba privada no lee, modifica ni publica la agenda.
+fn keeps_agenda(mode: &Mode, store: &Store) -> bool {
+    matches!(mode, Mode::Public(_)) && store.can_save()
 }
 
 /// Avisa a Discord que la respuesta va a demorar. Si falla, no se debe actuar.
@@ -61,11 +96,44 @@ impl Gateway {
     fn warning(&self) -> &'static str {
         match self.mode {
             Mode::Private(_) => "\n⚠️ En la prueba privada no actúo cuando entra o sale gente.",
-            Mode::Public(_) if !self.sees_members => {
-                "\n⚠️ Todavía no va a funcionar. Activá **Server Members Intent** en el portal de Discord, en tu aplicación → Bot, y reiniciá el bot."
-            }
+            Mode::Public(_) if !self.sees_members => NEEDS_INTENT,
             Mode::Public(_) => "",
         }
+    }
+
+    fn features(&self) -> Features {
+        Features {
+            acts: true,
+            saves: self.store.can_save(),
+            birthdays: self.vault.is_some(),
+            agenda: keeps_agenda(&self.mode, &self.store),
+            support: self.desk().is_some(),
+            greetings: self.store.status().greets,
+            warning: self.warning(),
+        }
+    }
+
+    /// La prueba privada no atiende casos, aunque exista el almacén.
+    fn desk(&self) -> Option<&CaseStore> {
+        self.cases
+            .as_deref()
+            .filter(|_| matches!(self.mode, Mode::Public(_)))
+    }
+
+    fn access(&self, capabilities: Capabilities) -> Access {
+        Access {
+            capabilities,
+            modules: self.store.status().modules,
+        }
+    }
+
+    /// Discord avisa los ingresos de esta comunidad y el bot los atiende.
+    fn follows(&self, guild: GuildId, user: &User) -> bool {
+        guild == self.guild && !user.bot && matches!(self.mode, Mode::Public(_))
+    }
+
+    fn sees_joins(&self) -> bool {
+        self.sees_members && matches!(self.mode, Mode::Public(_))
     }
 
     fn edit(&self, result: serenity::Result<String>) -> EditInteractionResponse {
@@ -79,10 +147,11 @@ impl Gateway {
         let Some((operation, capabilities)) = translate::request(command, self.guild) else {
             return;
         };
-        let reply = self.app.execute(operation, capabilities);
+        self.activity.observe(ActivityEvent::Command);
+        let reply = self.app.execute(operation, self.access(capabilities));
         if reply != Reply::Authorized {
             // Estas respuestas son inmediatas. Las acciones avisan antes que van a demorar.
-            let response = translate::response(reply, &self.mode);
+            let response = translate::response(reply, &self.mode, &self.features());
             acknowledged(command.create_response(http, response)).await;
             return;
         }
@@ -94,10 +163,34 @@ impl Gateway {
             Operation::OwnBirthday => {
                 Ok(birthdays::run(command, &self.store, self.vault.as_deref()).await)
             }
+            Operation::ManageModules => Ok(admin::run(command, &self.store).await),
+            Operation::ReadProtection => {
+                Ok(admin::report(self.activity.snapshot(), self.sees_joins()))
+            }
+            Operation::Community(action) => community::run(http, command, action).await,
+            Operation::Draw(action) => drawing::run(http, command, action).await,
+            Operation::Schedule(_) if !keeps_agenda(&self.mode, &self.store) => {
+                Ok(match self.mode {
+                    Mode::Private(_) => translate::PRIVATE_AGENDA.into(),
+                    Mode::Public(_) => settings::UNSAVED.into(),
+                })
+            }
+            Operation::Schedule(action) => Ok(reminders::run(command, action, &self.store).await),
+            Operation::Support(scope) => Ok(match self.desk() {
+                Some(cases) => tickets::run(command, scope, cases).await,
+                None => translate::without_support(&self.mode).into(),
+            }),
             _ => {
                 let birthdays = self.vault.is_some();
-                let (store, warning) = (&self.store, self.warning());
-                configure::run(http, command, self.guild, store, warning, birthdays).await
+                let modules = self.store.status().modules;
+                let mut warning = self.warning().to_owned();
+                // La consulta general muestra ajustes que pueden estar en pausa.
+                if operation == Operation::Configure(Setting::Messages)
+                    && !(modules.enabled(Module::Notices) && modules.enabled(Module::Roles))
+                {
+                    warning.push_str(PAUSED);
+                }
+                configure::run(http, command, self.guild, &self.store, &warning, birthdays).await
             }
         };
         if let Err(error) = command.edit_response(http, self.edit(result)).await {
@@ -112,10 +205,14 @@ impl Gateway {
         let Some(role) = roles::from_button(&button.data.custom_id) else {
             return;
         };
-        let reply = self
-            .app
-            .execute(Operation::ChooseRole, Capabilities::default());
-        if reply != Reply::Authorized || !acknowledged(button.defer_ephemeral(http)).await {
+        let access = self.access(Capabilities::default());
+        let reply = self.app.execute(Operation::ChooseRole, access);
+        if reply != Reply::Authorized {
+            let response = translate::response(reply, &self.mode, &self.features());
+            acknowledged(button.create_response(http, response)).await;
+            return;
+        }
+        if !acknowledged(button.defer_ephemeral(http)).await {
             return;
         }
         let result = roles::toggle(http, self.guild, button, role).await;
@@ -124,17 +221,27 @@ impl Gateway {
         }
     }
 
-    /// Ajustes que corresponde aplicar a un aviso de miembros. La prueba privada los ignora.
+    /// Ajustes que corresponde aplicar a un aviso de miembros, sin las funciones en pausa.
+    /// La prueba privada los ignora.
     async fn member_settings(&self, guild: GuildId, user: &User) -> Option<Settings> {
-        let applies = guild == self.guild && !user.bot && matches!(self.mode, Mode::Public(_));
-        if applies {
-            Some(self.store.get().await)
-        } else {
-            None
+        if !self.follows(guild, user) {
+            return None;
         }
+        let mut settings = self.store.get().await;
+        if !settings.modules.enabled(Module::Notices) {
+            settings.welcome = None;
+            settings.farewell = None;
+        }
+        if !settings.modules.enabled(Module::Roles) {
+            settings.auto_role = None;
+        }
+        Some(settings)
     }
 
     async fn on_join(&self, http: &Http, member: &Member) {
+        if self.follows(member.guild_id, &member.user) {
+            self.activity.observe(ActivityEvent::Join);
+        }
         let Some(settings) = self.member_settings(member.guild_id, &member.user).await else {
             return;
         };
@@ -145,7 +252,11 @@ impl Gateway {
     }
 
     async fn on_update(&self, http: &Http, event: &GuildMemberUpdateEvent) {
-        if event.pending || !self.screening.lock().await.remove(&event.user.id) {
+        // Otra comunidad con la misma persona no debe consumir la espera de esta.
+        if event.guild_id != self.guild
+            || event.pending
+            || !self.screening.lock().await.remove(&event.user.id)
+        {
             return;
         }
         if let Some(settings) = self.member_settings(event.guild_id, &event.user).await {
@@ -159,7 +270,12 @@ impl Gateway {
         }
         self.screening.lock().await.remove(&user.id);
         if let Some(vault) = &self.vault
-            && let Err(error) = vault.remove(user.id).await
+            && let Err(error) = vault.remove_departed(user.id).await
+        {
+            eprintln!("{error}");
+        }
+        if let Some(cases) = self.desk()
+            && let Err(error) = cases.depart(user.id).await
         {
             eprintln!("{error}");
         }
@@ -173,6 +289,7 @@ impl Gateway {
 impl EventHandler for Gateway {
     async fn ready(&self, _: Context, _: Ready) {
         self.app.observe(SessionEvent::Started);
+        self.ready.notify_one();
         println!("Sesión iniciada.");
     }
 
@@ -233,14 +350,27 @@ pub async fn run(config: Config, store: Store) -> serenity::Result<()> {
         Some(url) => Mode::Public(url),
         None => Mode::Private(private_owner(&config.token).await?),
     };
-    let vault = match mode {
-        Mode::Public(_) => open_vault(config.guild)
-            .inspect_err(|reason| eprintln!("{reason} Continúo sin los cumpleaños."))
-            .ok(),
-        Mode::Private(_) => None,
+    // Cada almacén falla por separado. Uno dañado no impide usar el otro.
+    let private = match mode {
+        Mode::Public(_) => Private {
+            vault: open_vault(config.guild)
+                .inspect_err(|reason| eprintln!("{reason} Continúo sin los cumpleaños."))
+                .ok(),
+            cases: open_cases(config.guild)
+                .inspect_err(|reason| eprintln!("{reason} Continúo sin el soporte privado."))
+                .ok(),
+        },
+        Mode::Private(_) => Private::default(),
     };
     let http = || Http::new(&config.token);
-    stay_connected(http, config.guild, &mode, &store, vault).await
+    stay_connected(http, config.guild, &mode, &store, private, stop_requested()).await
+}
+
+/// Almacenes cifrados de la comunidad. Cada uno falta si no se pudo abrir.
+#[derive(Clone, Default)]
+struct Private {
+    vault: Option<Arc<Vault>>,
+    cases: Option<Arc<CaseStore>>,
 }
 
 fn open_vault(guild: GuildId) -> Result<Arc<Vault>, &'static str> {
@@ -248,43 +378,158 @@ fn open_vault(guild: GuildId) -> Result<Arc<Vault>, &'static str> {
     Vault::open(&directory, guild, config::data_key()?).map(Arc::new)
 }
 
+fn open_cases(guild: GuildId) -> Result<Arc<CaseStore>, &'static str> {
+    let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
+    let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
+    CaseStore::open(&directory, guild, key).map(Arc::new)
+}
+
+fn now() -> i64 {
+    Timestamp::now().unix_timestamp()
+}
+
+/// Retira los casos vencidos al iniciar y cada minuto. No necesita una sesión.
+async fn tidy(cases: Option<&CaseStore>) -> Infallible {
+    let Some(cases) = cases else {
+        return std::future::pending().await;
+    };
+    let mut failing = false;
+    loop {
+        let result = cases.maintain(now()).await;
+        // Un disco lleno no debe llenar también el registro.
+        if let Err(error) = result
+            && !failing
+        {
+            eprintln!("{error}");
+        }
+        failing = result.is_err();
+        sleep(UPKEEP).await;
+    }
+}
+
+/// Último intento de guardar las bajas y los vencimientos que el disco rechazó antes.
+async fn save_pending(private: &Private) {
+    if let Some(cases) = &private.cases
+        && cases.maintain(now()).await.is_err()
+    {
+        eprintln!(
+            "Quedó sin guardar el borrado de casos de soporte. Revisá la carpeta de datos antes de volver a iniciar."
+        );
+    }
+    if let Some(vault) = &private.vault
+        && vault.flush().await.is_err()
+    {
+        // Sin identificar a nadie. El motivo del almacén promete un reintento que ya no habrá.
+        eprintln!(
+            "Quedó sin guardar un cambio de cumpleaños. Revisá la carpeta de datos antes de volver a iniciar."
+        );
+    }
+}
+
+/// Espera un pedido de cierre de la consola o del sistema.
+#[cfg(unix)]
+async fn stop_requested() -> io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result,
+        _ = terminate.recv() => Ok(()),
+    }
+}
+
+/// Espera un pedido de cierre de la consola o del sistema.
+#[cfg(windows)]
+async fn stop_requested() -> io::Result<()> {
+    use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_logoff, ctrl_shutdown};
+    let (mut interrupt, mut close) = (ctrl_break()?, ctrl_close()?);
+    let (mut logoff, mut shutdown) = (ctrl_logoff()?, ctrl_shutdown()?);
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result,
+        _ = interrupt.recv() => Ok(()),
+        _ = close.recv() => Ok(()),
+        _ = logoff.recv() => Ok(()),
+        _ = shutdown.recv() => Ok(()),
+    }
+}
+
 async fn stay_connected(
     http: impl Fn() -> Http,
     guild: GuildId,
     mode: &Mode,
     store: &Store,
-    vault: Option<Arc<Vault>>,
+    private: Private,
+    stop: impl Future<Output = io::Result<()>>,
 ) -> serenity::Result<()> {
-    let stop = tokio::signal::ctrl_c();
+    let result = connect(http, guild, mode, store, &private, stop).await;
+    // También al terminar por un error, que se devuelve sin cambios.
+    save_pending(&private).await;
+    result
+}
+
+async fn connect(
+    http: impl Fn() -> Http,
+    guild: GuildId,
+    mode: &Mode,
+    store: &Store,
+    private: &Private,
+    stop: impl Future<Output = io::Result<()>>,
+) -> serenity::Result<()> {
     tokio::pin!(stop);
+    // Un reintento de conexión es la misma instancia. Conserva sus recuentos y sus tareas.
+    let (app, activity) = (Arc::<Application>::default(), Arc::<Activity>::default());
+    let ready = Arc::<Notify>::default();
+    let api = http();
+    let dispatches = Dispatches::default();
+    let publications = async {
+        // Antes de la primera sesión, un token o un permiso inválido haría perder un aviso.
+        ready.notified().await;
+        let deliveries = async {
+            if keeps_agenda(mode, store) {
+                reminders::deliver(&api, store, &dispatches).await
+            } else {
+                std::future::pending().await
+            }
+        };
+        let vault = private.vault.as_deref();
+        let greetings = birthdays::greet_daily(&api, guild, store, vault, &dispatches);
+        tokio::select! { never = deliveries => never, never = greetings => never }
+    };
+    let tasks = async {
+        let upkeep = tidy(private.cases.as_deref());
+        tokio::select! { never = publications => never, never = upkeep => never }
+    };
+    tokio::pin!(tasks);
     let mut sees_members = true;
-    loop {
+    // Toda salida definitiva pasa por el cierre de abajo. No usar `return` ni `?` acá.
+    let (result, shards) = loop {
         let intents = if sees_members {
             GatewayIntents::GUILD_MEMBERS
         } else {
             GatewayIntents::empty()
         };
-        let mut client = ClientBuilder::new_with_http(http(), intents)
-            .event_handler(Gateway {
-                app: Application::default(),
-                guild,
-                mode: mode.clone(),
-                store: store.clone(),
-                vault: vault.clone(),
-                sees_members,
-                screening: Mutex::default(),
-            })
-            .await?;
-        let shards = client.shard_manager.clone();
-        let http = client.http.clone();
+        let mut shards = None;
+        let session = async {
+            let mut client = ClientBuilder::new_with_http(http(), intents)
+                .event_handler(Gateway {
+                    app: app.clone(),
+                    activity: activity.clone(),
+                    ready: ready.clone(),
+                    guild,
+                    mode: mode.clone(),
+                    store: store.clone(),
+                    vault: private.vault.clone(),
+                    cases: private.cases.clone(),
+                    sees_members,
+                    screening: Mutex::default(),
+                })
+                .await?;
+            shards = Some(client.shard_manager.clone());
+            client.start().await
+        };
         let result = tokio::select! {
-            result = client.start() => result,
-            never = birthdays::greet_daily(&http, guild, store, vault.as_deref()) => match never {},
-            signal = &mut stop => {
-                signal?;
-                shards.shutdown_all().await;
-                return Ok(());
-            }
+            result = session => result,
+            never = &mut tasks => match never {},
+            signal = &mut stop => break (signal.map_err(Into::into), shards),
         };
         match result {
             // Un ajuste del portal no debe dejar al servidor sin moderación.
@@ -295,7 +540,29 @@ async fn stay_connected(
                 eprintln!("Continúo sin bienvenida, despedida ni rol automático.");
                 sees_members = false;
             }
-            result => return result,
+            // La conexión ya terminó. No queda de quién despedirse.
+            result => break (result, None),
         }
+    };
+    let goodbye = async {
+        if let Some(shards) = shards {
+            shards.shutdown_all().await;
+        }
+    };
+    let deliveries = async {
+        tokio::select! {
+            // Primero deja de aceptar envíos. Los que ya empezaron necesitan avanzar para terminar.
+            biased;
+            () = dispatches.drain() => {}
+            never = &mut tasks => match never {},
+        }
+    };
+    // Windows cierra el proceso a los pocos segundos de avisar.
+    let closing = async { tokio::join!(deliveries, goodbye) };
+    if timeout(CLOSING, closing).await.is_err() {
+        eprintln!(
+            "Se agotó el plazo de cierre. Si había un aviso en curso, revisá el canal antes de repetirlo."
+        );
     }
+    result
 }
