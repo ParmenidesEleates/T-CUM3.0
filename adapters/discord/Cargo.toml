@@ -1,0 +1,19 @@
+[package]
+name = "bot-discord"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bot-application.workspace = true
+serenity = { version = "0.12.5", default-features = false, features = ["client", "gateway", "model", "rustls_backend"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+url = "2"
+
+[dev-dependencies]
+serde_json = "1"

@@ -1,0 +1,33 @@
+# Política de privacidad de T-CUM3.0
+
+Vigente desde el 29 de diciembre de 2026 · [Términos de servicio](TERMS.md)
+
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) que ofrece los comandos `/ping`, `/estado` y `/fuente`. Si usás una copia modificada, consultá la política de quien la opera.
+
+## Qué datos recibe el bot
+
+Cuando ejecutás un comando, [Discord envía una interacción](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-object) al equipo que aloja el bot.
+
+| Datos | Uso |
+| --- | --- |
+| Identificadores de cuenta, servidor y canal, datos de perfil, roles y permisos que incluye Discord | Comprobar el servidor y el acceso. En modo privado, el bot compara tu identificador con el de la cuenta propietaria. |
+| Comando, identificador de la interacción y credencial temporal de respuesta | Procesar el pedido y enviar a Discord una respuesta visible solo para vos. |
+| Tiempo de actividad y totales de solicitudes aceptadas y denegadas, sesiones y reanudaciones | Mostrar diagnósticos agregados a quienes pueden gestionar el servidor. |
+
+El bot no lee las conversaciones de los canales ni guarda un historial de comandos por persona. No vende datos ni los utiliza para publicidad o entrenamiento de IA.
+
+## Conservación y acceso
+
+El bot procesa cada interacción en memoria mientras la atiende. Mantiene los contadores y, en modo privado, el identificador de la cuenta propietaria hasta que se cierra el proceso. La consola muestra el estado de la conexión y errores generales. La aplicación no escribe en disco el contenido de las interacciones.
+
+La administración controla el equipo y la configuración local. Si opta por recordarlos, el lanzador de Windows guarda el ID del servidor y el token cifrado del bot en un archivo local hasta que la administración lo elimine o reemplace. La [guía de instalación](docs/discord.md) explica cómo borrarlo. Nunca tenés que enviar tu contraseña ni un token personal para usar el bot.
+
+Discord procesa los comandos, las respuestas y los mensajes de soporte según su [política de privacidad](https://discord.com/privacy). El bot no transmite tus interacciones a GitHub. Si abrís los enlaces al código o a la documentación, GitHub procesa tu visita según su [política de privacidad](https://docs.github.com/es/site-policy/privacy-policies/github-general-privacy-statement).
+
+## Consultas, corrección y eliminación
+
+**Mensaje privado a la administración del servidor de Discord donde se usa el bot.**
+
+Podés solicitar acceso, corrección o eliminación de tus datos y avisar de un incidente. Indicá el comando y la hora aproximada si sirven para identificar el caso. Evitá compartir información sensible o publicar detalles en GitHub. La administración revisará el pedido y te dirá qué datos conserva y qué medidas tomó. Para gestionar datos que solo conserva Discord, usá el [soporte de Discord](https://support.discord.com/hc/es/requests/new).
+
+Los cambios en el tratamiento de datos se reflejarán en esta página con su fecha de vigencia.

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Reportar una vulnerabilidad en privado
+    url: https://github.com/ParmenidesEleates/T-CUM3.0/security/advisories/new
+    about: Usá esta vía para incidentes de seguridad y exposición de datos.

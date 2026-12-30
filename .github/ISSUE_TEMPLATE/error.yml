@@ -1,0 +1,30 @@
+name: Informar un error
+description: Contá qué falló y cómo reproducirlo.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Este informe será público. Usá datos ficticios y omití tokens, IDs, capturas y registros privados.
+        Para vulnerabilidades, usá el [reporte privado](https://github.com/ParmenidesEleates/T-CUM3.0/security/advisories/new).
+  - type: input
+    id: entorno
+    attributes:
+      label: Entorno
+      description: Indicá la versión del bot o commit, el sistema operativo y si usaste Discord o la consola local.
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos para reproducir el error
+      description: Mencioná el comando y los permisos necesarios para probarlo.
+    validations:
+      required: true
+  - type: textarea
+    id: resultado
+    attributes:
+      label: Resultado observado y esperado
+      description: Describí qué ocurrió y qué esperabas que sucediera.
+    validations:
+      required: true

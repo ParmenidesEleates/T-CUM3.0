@@ -1,0 +1,26 @@
+name: Proponer una mejora
+description: Sugerí una función o un cambio en el bot.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Esta propuesta será pública. Usá ejemplos ficticios y omití secretos y datos personales.
+  - type: textarea
+    id: necesidad
+    attributes:
+      label: Problema que querés resolver
+      description: Contá a quién le afecta y cuándo ocurre.
+    validations:
+      required: true
+  - type: textarea
+    id: propuesta
+    attributes:
+      label: Comportamiento esperado
+      description: Mostrá un ejemplo de uso y explicá cómo comprobarías que funciona.
+    validations:
+      required: true
+  - type: textarea
+    id: alcance
+    attributes:
+      label: Alcance y permisos
+      description: Si lo sabés, indicá qué plataformas, datos o permisos involucra.
