@@ -12,6 +12,15 @@ pub enum Operation {
     GetSource,
     /// Solo autoriza. El adaptador conoce a las personas y ejecuta la acción.
     Moderate(Moderation),
+    Configure(Setting),
+    /// Una persona elige un rol que la administración ya ofreció.
+    ChooseRole,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Setting {
+    Messages,
+    Roles,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,6 +38,8 @@ pub struct Capabilities {
     pub kick_members: bool,
     pub ban_members: bool,
     pub manage_messages: bool,
+    pub configure_messages: bool,
+    pub configure_roles: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,7 +73,9 @@ impl Application {
     pub fn execute(&self, operation: Operation, capabilities: Capabilities) -> Reply {
         // La política se evalúa en cada solicitud, incluso si el cliente ocultó la acción.
         let allowed = match operation {
-            Operation::CheckHealth | Operation::GetSource => true,
+            Operation::CheckHealth | Operation::GetSource | Operation::ChooseRole => true,
+            Operation::Configure(Setting::Messages) => capabilities.configure_messages,
+            Operation::Configure(Setting::Roles) => capabilities.configure_roles,
             Operation::ReadDiagnostics => capabilities.inspect_runtime,
             Operation::Moderate(Moderation::Timeout) => capabilities.timeout_members,
             Operation::Moderate(Moderation::Kick) => capabilities.kick_members,
@@ -78,7 +91,9 @@ impl Application {
             Operation::CheckHealth => Reply::Alive,
             Operation::ReadDiagnostics => Reply::Diagnostics(self.stats.snapshot()),
             Operation::GetSource => Reply::Source,
-            Operation::Moderate(_) => Reply::Authorized,
+            Operation::Moderate(_) | Operation::Configure(_) | Operation::ChooseRole => {
+                Reply::Authorized
+            }
         }
     }
 }
@@ -146,6 +161,29 @@ mod tests {
                 assert_eq!(app.execute(Moderate(action), capabilities), expected);
             }
         }
+    }
+
+    #[test]
+    fn each_setting_needs_its_own_capability_and_choosing_a_role_needs_none() {
+        let none = Capabilities::default();
+        let messages = Capabilities {
+            configure_messages: true,
+            ..none
+        };
+        let roles = Capabilities {
+            configure_roles: true,
+            ..none
+        };
+        let app = Application::default();
+        for (setting, granted, other) in [
+            (Setting::Messages, messages, roles),
+            (Setting::Roles, roles, messages),
+        ] {
+            assert_eq!(app.execute(Configure(setting), granted), Reply::Authorized);
+            assert_eq!(app.execute(Configure(setting), other), Reply::Forbidden);
+            assert_eq!(app.execute(Configure(setting), none), Reply::Forbidden);
+        }
+        assert_eq!(app.execute(ChooseRole, none), Reply::Authorized);
     }
 
     #[test]

@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Las acciones se prueban contra un Discord simulado en un puerto local.
 use super::*;
-use crate::translate::tests::{GUILD, payload};
-use serde_json::Value;
-use serenity::all::{HttpBuilder, Interaction};
-use std::sync::{Arc, Mutex};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+use crate::{
+    fake::{self, Discord, member, role},
+    gateway::explain,
+    translate::tests::GUILD,
 };
+use serde_json::Value;
 
 const OWNER: &str = "1";
 const MODERATOR: &str = "104";
@@ -18,20 +16,11 @@ const ABSENT: &str = "302";
 const BOT: &str = "101";
 
 fn command(name: &str, options: Value) -> CommandInteraction {
-    let mut input = payload(name);
-    // Un identificador actual. Los mensajes simulados son anteriores.
-    input["id"] = json!("9000000000000000000");
-    input["member"]["roles"] = json!(["20"]);
     let users: serde_json::Map<String, Value> = [OWNER, MODERATOR, MEMBER, PEER, ABSENT, BOT]
         .iter()
         .map(|id| ((*id).to_owned(), json!({"id": id, "username": "sample"})))
         .collect();
-    input["data"]["resolved"] = json!({ "users": users });
-    input["data"]["options"] = options;
-    let Interaction::Command(command) = serde_json::from_value(input).unwrap() else {
-        panic!("Se esperaba un comando");
-    };
-    command
+    fake::command(name, options, json!({ "users": users }))
 }
 
 fn person(id: &str) -> Value {
@@ -40,13 +29,6 @@ fn person(id: &str) -> Value {
 
 fn number(name: &str, value: i64) -> Value {
     json!({"name": name, "type": 4, "value": value})
-}
-
-fn role(id: &str, position: u16) -> Value {
-    json!({
-        "id": id, "guild_id": "42", "name": id, "position": position, "permissions": "0",
-        "color": 0, "colors": {"primary_color": 0}, "hoist": false, "managed": false, "mentionable": false, "flags": 0
-    })
 }
 
 fn message(id: u64, author: &str, age_days: i64, pinned: bool) -> Value {
@@ -62,27 +44,11 @@ fn message(id: u64, author: &str, age_days: i64, pinned: bool) -> Value {
     })
 }
 
-fn respond(request: &str) -> (u16, Value) {
-    let (method, path) = request.split_once(' ').unwrap();
-    let path = path.trim_start_matches("/api/v10");
-    let member = |id: &str, role: &str| {
-        json!({
-            "user": {"id": id, "username": "sample"}, "roles": [role],
-            "joined_at": "2026-01-01T00:00:00Z", "deaf": false, "mute": false, "flags": 0
-        })
-    };
+fn respond(method: &str, path: &str) -> (u16, Value) {
     match (method, path) {
         ("GET", "/guilds/42") => (
             200,
-            json!({
-                "id": "42", "name": "prueba", "owner_id": OWNER, "afk_timeout": 300,
-                "verification_level": 0, "default_message_notifications": 0,
-                "explicit_content_filter": 0, "emojis": [], "stickers": [], "features": [],
-                "roles": [role("42", 0), role("10", 1), role("20", 5)],
-                "mfa_level": 0, "system_channel_flags": 0, "premium_tier": 0,
-                "preferred_locale": "es-ES", "nsfw_level": 0,
-                "premium_progress_bar_enabled": false
-            }),
+            fake::guild(&[role("42", 0, 0), role("10", 1, 0), role("20", 5, 0)]),
         ),
         ("GET", "/guilds/42/members/302") => (404, json!({"code": 10007, "message": "x"})),
         ("GET", "/guilds/42/members/300") => (200, member(MEMBER, "10")),
@@ -108,67 +74,9 @@ fn respond(request: &str) -> (u16, Value) {
 
 /// Ejecuta el comando y devuelve la respuesta y los pedidos que modifican algo.
 async fn run(command: CommandInteraction) -> (String, Vec<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let changes = Arc::new(Mutex::new(Vec::new()));
-    let log = changes.clone();
-    let server = tokio::spawn(async move {
-        loop {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut data = Vec::new();
-            let (head, body) = loop {
-                let mut chunk = [0; 4096];
-                let read = stream.read(&mut chunk).await.unwrap();
-                data.extend_from_slice(&chunk[..read]);
-                let text = String::from_utf8(data.clone()).unwrap();
-                if let Some((head, body)) = text.split_once("\r\n\r\n") {
-                    let length = head
-                        .lines()
-                        .filter_map(|line| line.split_once(": "))
-                        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                        .map_or(0, |(_, value)| value.parse().unwrap());
-                    if body.len() >= length {
-                        break (head.to_owned(), body.to_owned());
-                    }
-                }
-                assert!(read > 0, "Pedido incompleto");
-            };
-            let request = head.lines().next().unwrap();
-            let request = request.trim_end_matches(" HTTP/1.1").to_owned();
-            let (status, answer) = respond(&request);
-            if !request.starts_with("GET") {
-                let reason = head
-                    .lines()
-                    .find(|line| line.to_ascii_lowercase().starts_with("x-audit-log-reason"));
-                log.lock()
-                    .unwrap()
-                    .push(format!("{request} {body} {}", reason.unwrap_or_default()));
-            }
-            let answer = if status == 204 {
-                String::new()
-            } else {
-                answer.to_string()
-            };
-            let answer = format!(
-                "HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{answer}",
-                answer.len()
-            );
-            stream.write_all(answer.as_bytes()).await.unwrap();
-        }
-    });
-    let http = HttpBuilder::new("prueba")
-        .proxy(address)
-        .ratelimiter_disabled(true)
-        .build();
-    let text = match parse(&command) {
-        Some(order) => carry_out(&http, GUILD, &order)
-            .await
-            .unwrap_or_else(explain),
-        None => "datos inválidos".into(),
-    };
-    server.abort();
-    let changes = changes.lock().unwrap().clone();
-    (text, changes)
+    let discord = Discord::start(respond).await;
+    let text = super::run(&discord.http, &command, GUILD).await;
+    (text.unwrap_or_else(explain), discord.changes())
 }
 
 #[tokio::test]
@@ -297,7 +205,7 @@ fn invalid_values_are_rejected_even_if_discord_sends_them() {
 
 #[test]
 fn only_a_higher_role_or_the_owner_can_act() {
-    let guild: PartialGuild = serde_json::from_value(respond("GET /guilds/42").1).unwrap();
+    let guild: PartialGuild = serde_json::from_value(respond("GET", "/guilds/42").1).unwrap();
     let (low, high) = ([RoleId::new(10)], [RoleId::new(20)]);
     let (a, b, owner) = (UserId::new(104), UserId::new(300), guild.owner_id);
     assert!(outranks(&guild, (owner, &[]), (b, &high)));

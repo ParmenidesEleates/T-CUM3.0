@@ -1,28 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod config;
+mod configure;
+#[cfg(test)]
+mod fake;
+mod gateway;
 mod http;
+mod members;
 mod moderation;
+mod roles;
+mod settings;
 mod translate;
 
-use std::{env, process::ExitCode, time::Duration};
+use std::{env, process::ExitCode};
 
-use bot_application::{Application, Reply, SessionEvent};
-use serenity::all::{
-    Client, Context, EventHandler, GatewayIntents, GuildId, Http, Interaction, Ready, ResumedEvent,
-    UserId,
-};
-use serenity::async_trait;
-use tokio::time::timeout;
+use serenity::all::{Http, UserId};
 use url::Url;
 
 use config::{Config, HttpConfig};
+use settings::Store;
 
-struct Gateway {
-    app: Application,
-    guild: GuildId,
-    mode: Mode,
-}
-
+#[derive(Clone)]
 enum Mode {
     Private(UserId),
     Public(Url),
@@ -48,48 +45,6 @@ fn report(action: &str, error: serenity::Error) {
     eprintln!("Error al {action}. Revisá la conexión y las credenciales.");
 }
 
-#[async_trait]
-impl EventHandler for Gateway {
-    async fn ready(&self, _: Context, _: Ready) {
-        self.app.observe(SessionEvent::Started);
-        println!("Sesión iniciada.");
-    }
-
-    async fn resume(&self, _: Context, _: ResumedEvent) {
-        self.app.observe(SessionEvent::Resumed);
-        println!("Sesión reanudada.");
-    }
-
-    async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
-        let Interaction::Command(command) = interaction else {
-            return;
-        };
-        if !self.mode.allows(command.user.id) {
-            return;
-        }
-        let Some((operation, capabilities)) = translate::request(&command, self.guild) else {
-            return;
-        };
-        let reply = self.app.execute(operation, capabilities);
-        if reply == Reply::Authorized {
-            moderation::handle(&ctx.http, &command, self.guild, &self.mode).await;
-            return;
-        }
-        let response = translate::response(reply, &self.mode);
-        // Estas operaciones son inmediatas. La moderación difiere la respuesta.
-        match timeout(
-            Duration::from_millis(2500),
-            command.create_response(&ctx.http, response),
-        )
-        .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => report("responder a la interacción", error),
-            Err(_) => eprintln!("Se agotó el plazo local de respuesta."),
-        }
-    }
-}
-
 async fn register(config: Config) -> serenity::Result<()> {
     let http = Http::new(&config.token);
     http.set_application_id(http.get_current_application_info().await?.id);
@@ -99,42 +54,6 @@ async fn register(config: Config) -> serenity::Result<()> {
         println!("Registrado /{}", saved.name);
     }
     Ok(())
-}
-
-async fn run(config: Config) -> serenity::Result<()> {
-    let mode = match config.source {
-        Some(url) => Mode::Public(url),
-        None => {
-            let app = Http::new(&config.token)
-                .get_current_application_info()
-                .await?;
-            let owner = app
-                .team
-                .map(|team| team.owner_user_id)
-                .or_else(|| app.owner.map(|user| user.id))
-                .ok_or(serenity::Error::Other(
-                    "No se pudo identificar al propietario.",
-                ))?;
-            Mode::Private(owner)
-        }
-    };
-    let gateway = Gateway {
-        app: Application::default(),
-        guild: config.guild,
-        mode,
-    };
-    let mut client = Client::builder(&config.token, GatewayIntents::empty())
-        .event_handler(gateway)
-        .await?;
-    let shards = client.shard_manager.clone();
-    tokio::select! {
-        result = client.start() => result,
-        signal = tokio::signal::ctrl_c() => {
-            signal?;
-            shards.shutdown_all().await;
-            Ok(())
-        }
-    }
 }
 
 async fn serve(mode: &str) -> ExitCode {
@@ -176,12 +95,19 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let store = match Store::open(config.guild) {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(2);
+        }
+    };
     if config.source.is_none() {
         println!("Prueba privada. Solo responderé a la cuenta propietaria de la aplicación.");
     }
     let (action, result) = match mode.as_str() {
         "register" => ("registrar comandos", register(config).await),
-        "run" => ("ejecutar el bot", run(config).await),
+        "run" => ("ejecutar el bot", gateway::run(config, store).await),
         _ => {
             println!("Formato de configuración válido. Sin conexión ni verificación remota.");
             return ExitCode::SUCCESS;

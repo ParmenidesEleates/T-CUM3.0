@@ -18,6 +18,7 @@ public class Stub {
         string log = Path.Combine(Directory.GetCurrentDirectory(), "modos.txt");
         bool first = !File.Exists(log) || !File.ReadAllText(log).Contains("run");
         File.AppendAllText(log, args[0] + "\\n");
+        File.WriteAllText("datos.txt", System.Environment.GetEnvironmentVariable("BOT_DATA_DIR"));
         return args[0] == "run" && first ? 1 : 0;
     }
 }
@@ -79,6 +80,8 @@ class Launcher(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         modes = (self.copy / "modos.txt").read_text().split()
         self.assertEqual(modes, ["check", "run", "run"])
+        data = Path((self.copy / "datos.txt").read_text(encoding="utf-8"))
+        self.assertTrue(data.samefile(self.copy / ".local"))
 
     def test_automatic_start_never_asks_for_credentials(self):
         self.install_stub()
