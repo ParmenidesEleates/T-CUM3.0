@@ -5,6 +5,7 @@
 /.agents/
 /.claude/
 /.nimbalyst/
+/nimbalyst-local/
 /.codex/
 /.idea/
 /.vscode/

@@ -12,7 +12,7 @@ readonly env_file=/etc/t-cum3.env
 # Carpeta del servicio. systemd la crea y le da acceso solo al bot.
 readonly state=t-cum3
 readonly cred=/etc/credstore.encrypted/t-cum3.discord_token
-# Cifra los cumpleaños. Se conserva al actualizar.
+# Cifra los datos privados. Se conserva al actualizar.
 readonly data_key=/etc/credstore.encrypted/t-cum3.data_key
 readonly usage='Uso: instalar.sh [--http] [--sin-iniciar] [ejecutable] | --desinstalar'
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -63,6 +63,13 @@ version=$(systemctl --version | awk 'NR == 1 { print int($2) }')
 [[ $version -ge 250 ]] || fail "Se necesita systemd 250 o posterior. Este equipo tiene $version."
 [[ -f $source_bin ]] || fail "No se encontró el ejecutable en $source_bin."
 
+# Nunca generar una clave nueva para archivos que necesitan la anterior.
+if [[ $mode == run && ! -e $data_key ]]; then
+    for data in "/var/lib/private/$state"/{cumples,soporte}-*.bin; do
+        [[ ! -f $data ]] || fail "Hay datos cifrados. Restaurá la clave original en $data_key antes de actualizar."
+    done
+fi
+
 read -rp 'ID del servidor de Discord: ' guild
 [[ $guild =~ ^[1-9][0-9]{0,19}$ ]] || fail 'Revisá el ID del servidor.'
 if [[ $mode == serve ]]; then
@@ -86,7 +93,13 @@ if [[ $mode == serve ]]; then
     printf 'DISCORD_PUBLIC_KEY=%s\n' "$public_key" >>"$env_file"
     # Una instalación anterior pudo guardar el token y los cumpleaños. Este modo no los usa.
     systemctl stop t-cum3.service 2>/dev/null || true
-    rm -f -- "$cred" "$data_key" "/var/lib/private/$state"/cumples-*
+    rm -f -- "$cred" "/var/lib/private/$state"/cumples-*
+    # El servicio HTTP no recibe la clave. Si hay casos, debe seguir siendo posible recuperarlos.
+    if compgen -G "/var/lib/private/$state/soporte-*.bin" >/dev/null; then
+        echo 'Se conservaron los casos y la clave cifrada. El modo HTTP no gestiona su vencimiento.' >&2
+    else
+        rm -f -- "$data_key"
+    fi
     # El proceso solo se comunica con el proxy local.
     printf '[Service]\nIPAddressDeny=any\nIPAddressAllow=localhost\n' >"$mode_file"
 else
@@ -96,7 +109,7 @@ else
     if [[ ! -e $data_key ]]; then
         od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | systemd-creds encrypt --name=data_key - "$data_key"
     elif ! systemd-creds decrypt --name=data_key "$data_key" - >/dev/null; then
-        fail "No se pudo abrir la clave de los cumpleaños en $data_key. Si la borrás, las fechas guardadas se pierden."
+        fail "No se pudo abrir la clave en $data_key. Si la borrás, los datos cifrados se pierden."
     fi
     printf '[Service]\nLoadCredentialEncrypted=discord_token:%s\nLoadCredentialEncrypted=data_key:%s\nStateDirectory=%s\nStateDirectoryMode=0700\n' \
         "$cred" "$data_key" "$state" >"$mode_file"
