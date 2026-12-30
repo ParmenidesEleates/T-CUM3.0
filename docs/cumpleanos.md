@@ -24,7 +24,7 @@ El bot saluda una vez por día. Si estaba apagado a esa hora, saluda al volver, 
 
 ## Cómo se protegen las fechas
 
-El bot guarda el identificador de cada cuenta con su día y mes en `cumples-ID.bin`, en la [misma carpeta que los ajustes](bienvenida.md#dónde-se-guardan-los-ajustes). El archivo está cifrado con una clave propia. La rama de desarrollo añade la fecha del último saludo reservado para cada persona. Al borrar el cumpleaños se elimina también esa marca.
+El bot guarda el identificador de cada cuenta con su día y mes en `cumples-ID.bin`, en la [misma carpeta que los ajustes](bienvenida.md#dónde-se-guardan-los-ajustes). El archivo está cifrado con una clave propia. Desde la versión 0.5.0 también guarda la fecha del último saludo reservado para cada persona. Al borrar el cumpleaños se elimina también esa marca.
 
 Antes de enviar el saludo se guarda la reserva. Si el bot se detiene entre ambos pasos, puede faltar un saludo. La reserva ayuda a evitar repeticiones tras un reinicio o al desactivar y reactivar los avisos el mismo día. El archivo acepta fechas guardadas por la versión 0.4.0. Ejecutá una sola instancia por carpeta de datos.
 

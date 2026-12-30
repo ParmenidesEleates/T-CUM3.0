@@ -4,11 +4,11 @@
 
 **Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.4.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.5.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
-La tabla describe el catálogo de la rama de desarrollo `0.5.0-dev`. La [versión publicada 0.4.0](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.4.0) es anterior a la ayuda por permisos, los módulos, las encuestas, los sorteos, la agenda y el soporte privado. Para probar los comandos nuevos usá una instalación de prueba y registrá su catálogo.
+La tabla describe el catálogo de la versión 0.5.0. Si actualizás desde otra versión, abrí `iniciar.cmd` o volvé a ejecutar el instalador de Linux para registrar los comandos nuevos.
 
 | Comando | Acceso en modo servidor | Resultado |
 | --- | --- | --- |
@@ -50,18 +50,18 @@ cargo run --locked -p bot-local -- --operador ayuda ping reanudar estado
 
 La segunda ejecución simula una reanudación y permite ver los contadores. Sin `--operador`, la consola deniega el diagnóstico.
 
-En la rama de desarrollo, `cargo run --locked -q -p bot-discord -- catalog` muestra el catálogo de Discord en JSON. Podés revisar nombres, permisos predeterminados y opciones antes de registrar comandos. Funciona sin token y no modifica el servidor.
+`cargo run --locked -q -p bot-discord -- catalog` muestra el catálogo de Discord en JSON. Podés revisar nombres, permisos predeterminados y opciones antes de registrar comandos. Funciona sin token y no modifica el servidor.
 
 ## Iniciar en Discord
 
 1. Instalá la aplicación en un servidor de prueba siguiendo la [guía de Discord](docs/discord.md). No concedas administrador al bot.
 2. Compilá con `cargo build --release --locked -p bot-discord`.
-3. En Windows, probá la rama de desarrollo con [prueba.cmd](prueba.cmd) y la cuenta propietaria. Para servir una versión oficial, usá [iniciar.cmd](iniciar.cmd) de la publicación correspondiente. Usá una sola instancia a la vez.
+3. En Windows, abrí [iniciar.cmd](iniciar.cmd) para habilitar el uso en el servidor. Para probar solo con la cuenta propietaria o con una compilación de desarrollo, usá [prueba.cmd](prueba.cmd). Usá una sola instancia a la vez.
 4. Introducí el ID del servidor y el token en la terminal local. Esperá el mensaje de sesión iniciada y probá `/ping`.
 
 En Linux, después de los pasos 1 y 2, seguí la [guía de instalación como servicio](docs/linux.md). Si otra persona aloja tu copia, el [modo HTTP](docs/http.md) funciona sin darle el token.
 
-En el lanzador de esta rama, `.\iniciar.cmd -MostrarFuente` indica qué ZIP ofrecería el ejecutable instalado. Para copias modificadas o independientes, seguí el [procedimiento manual](docs/discord.md#configuración-en-powershell) con las fuentes de tus cambios. Nunca compartas el token en GitHub ni por chat.
+`.\iniciar.cmd -MostrarFuente` indica qué ZIP ofrecería el ejecutable instalado. Para copias modificadas o independientes, seguí el [procedimiento manual](docs/discord.md#configuración-en-powershell) con las fuentes de tus cambios. Nunca compartas el token en GitHub ni por chat.
 
 ## Arquitectura
 

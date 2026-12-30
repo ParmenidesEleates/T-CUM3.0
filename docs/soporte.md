@@ -1,6 +1,6 @@
 # Soporte privado
 
-Función en desarrollo para el Gateway en modo público. Empieza desactivada. La instalación necesita almacenamiento local y una clave de datos válida. La prueba privada y el modo HTTP no atienden casos.
+Disponible en el Gateway en modo público desde la versión 0.5.0. Empieza desactivada. La instalación necesita almacenamiento local y una clave de datos válida. La prueba privada y el modo HTTP no atienden casos.
 
 ## Si necesitás ayuda
 

@@ -1,6 +1,6 @@
 # Módulos y actividad del servidor
 
-Esta guía corresponde al Gateway de la rama `0.5.0-dev`. Para cambiar la configuración necesitás **Gestionar servidor**. La ayuda de cada miembro depende de las funciones disponibles y sus permisos. Los comandos registrados en Discord pueden seguir apareciendo en el menú aunque estén en pausa.
+Esta guía corresponde al Gateway de la versión 0.5.0. Para cambiar la configuración necesitás **Gestionar servidor**. La ayuda de cada miembro depende de las funciones disponibles y sus permisos. Los comandos registrados en Discord pueden seguir apareciendo en el menú aunque estén en pausa.
 
 ## Pausar una función
 

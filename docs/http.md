@@ -14,7 +14,7 @@ Quien controla un equipo puede leer su memoria. Elegí a alguien de confianza pa
 
 - Usá una aplicación de Discord propia. Al configurar la dirección HTTP, los comandos dejan de llegar a las instancias que usan el token.
 - El bot aparece desconectado en la lista de miembros, aunque responda. Este modo no recibe mensajes, ingresos ni otros eventos, y no puede moderar, dar la bienvenida, repartir roles ni saludar cumpleaños.
-- En la rama de desarrollo, `/ayuda` muestra los comandos disponibles sin token. Incluye `/estado` solo si tenés acceso al diagnóstico.
+- `/ayuda` muestra los comandos disponibles sin token. Incluye `/estado` solo si tenés acceso al diagnóstico.
 - Necesitás un dominio con HTTPS que apunte al equipo.
 
 ## 1. Registrar los comandos
@@ -31,9 +31,9 @@ Copiá la **Public Key** de **General Information** en el [portal de Discord](ht
 sudo bash deploy/linux/instalar.sh --http target/release/bot-discord
 ```
 
-El servicio escucha en `127.0.0.1:8787` y systemd le bloquea las conexiones con otros equipos. Si una instalación anterior guardó el token o fechas de cumpleaños, el instalador los borra. En la rama de desarrollo, si hay casos de soporte conserva el archivo de casos y la clave cifrada del equipo. El servicio HTTP no recibe esa clave ni procesa los vencimientos. Antes de cambiar de modo, resolvé los casos pendientes y planificá su eliminación.
+El servicio escucha en `127.0.0.1:8787` y systemd le bloquea las conexiones con otros equipos. Si una instalación anterior guardó el token o fechas de cumpleaños, el instalador los borra. Si hay casos de soporte, conserva el archivo de casos y la clave cifrada del equipo. El servicio HTTP no recibe esa clave ni procesa los vencimientos. Antes de cambiar de modo, resolvé los casos pendientes y planificá su eliminación.
 
-En Windows y otros sistemas, definí las variables y ejecutá `serve`. El bot no arranca si encuentra un token. A partir de `0.5.0-dev`, `bot-discord check http` comprueba la configuración del modo HTTP sin abrir un puerto ni conectarse.
+En Windows y otros sistemas, definí las variables y ejecutá `serve`. El bot no arranca si encuentra un token. A partir de la versión 0.5.0, `bot-discord check http` comprueba la configuración del modo HTTP sin abrir un puerto ni conectarse.
 
 ```powershell
 $env:DISCORD_PUBLIC_KEY = Read-Host 'Clave pública'
