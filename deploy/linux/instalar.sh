@@ -9,6 +9,8 @@ readonly bin=/usr/local/bin/bot-discord
 readonly unit=/etc/systemd/system/t-cum3.service
 readonly mode_file=$unit.d/modo.conf
 readonly env_file=/etc/t-cum3.env
+# Carpeta del servicio. systemd la crea y le da acceso solo al bot.
+readonly state=t-cum3
 readonly cred=/etc/credstore.encrypted/t-cum3.discord_token
 readonly usage='Uso: instalar.sh [--http] [--sin-iniciar] [ejecutable] | --desinstalar'
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -29,6 +31,7 @@ run_bot() {
 uninstall() {
     systemctl disable --now t-cum3.service 2>/dev/null || true
     rm -f -- "$unit" "$mode_file" "$env_file" "$cred" "$bin"
+    rm -rf -- "/var/lib/private/$state" "/var/lib/$state"
     if [[ -d $unit.d ]]; then rmdir --ignore-fail-on-non-empty -- "$unit.d"; fi
     systemctl daemon-reload
 }
@@ -40,7 +43,7 @@ while [[ ${1:-} == --* ]]; do
     --desinstalar)
         [[ $EUID -eq 0 ]] || fail 'Ejecutá el instalador con sudo.'
         uninstall
-        echo 'T-CUM3.0 y su credencial se eliminaron de este equipo.'
+        echo 'T-CUM3.0, su credencial y sus ajustes se eliminaron de este equipo.'
         exit 0 ;;
     --http) mode=serve ;;
     --sin-iniciar) start=no ;;
@@ -86,7 +89,8 @@ else
     install -dm700 -- "$(dirname -- "$cred")"
     printf '%s' "$token" | systemd-creds encrypt --name=discord_token - "$cred"
     unset token
-    printf '[Service]\nLoadCredentialEncrypted=discord_token:%s\n' "$cred" >"$mode_file"
+    printf '[Service]\nLoadCredentialEncrypted=discord_token:%s\nStateDirectory=%s\nStateDirectoryMode=0700\n' \
+        "$cred" "$state" >"$mode_file"
 fi
 chmod 644 -- "$mode_file"
 systemctl daemon-reload

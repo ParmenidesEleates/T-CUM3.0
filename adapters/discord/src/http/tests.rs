@@ -126,5 +126,5 @@ fn diagnostics_keep_permissions_and_omit_gateway_sessions() {
     ban["id"] = json!("202");
     ban["member"]["permissions"] = json!("4");
     let unavailable = send(&endpoint, &ban, NOW).unwrap().to_string();
-    assert!(unavailable.contains("no puede moderar"));
+    assert!(unavailable.contains("no puede actuar"));
 }

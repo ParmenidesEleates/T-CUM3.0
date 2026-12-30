@@ -2,7 +2,7 @@
 
 <img src="assets/logo.png" width="108" align="right" alt="Mancha de leche blanca sobre fondo negro">
 
-**Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y mantiene el diagnóstico en memoria. La versión 0.2.0 funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
+**Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y no guarda datos de los miembros. La versión 0.2.0 funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
 [Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.2.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
@@ -16,9 +16,11 @@
 | `/expulsar` | Expulsar miembros | Saca a una persona del servidor |
 | `/banear`, `/desbanear` | Banear miembros | Impide que una persona vuelva a entrar, o lo revierte |
 | `/limpiar` | Gestionar mensajes | Borra hasta 100 mensajes recientes del canal |
+| `/bienvenida`, `/despedida`, `/ajustes` | Gestionar servidor | Publica un mensaje cuando alguien entra o sale, y muestra la configuración |
+| `/rol-automatico`, `/panel-roles` | Gestionar roles | Da un rol a cada persona nueva y ofrece roles con botones |
 | `/fuente` | Miembros con acceso a comandos | Código de la versión, licencia, privacidad, términos y contacto |
 
-Solo quien ejecuta el comando ve su respuesta. El bot no lee las conversaciones de los canales, salvo la lista de mensajes recientes que consulta al ejecutar `/limpiar`. La [guía de moderación](docs/moderacion.md) explica los permisos y límites. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
+Solo quien ejecuta el comando ve su respuesta. El bot no lee las conversaciones de los canales, salvo la lista de mensajes recientes que consulta al ejecutar `/limpiar`. La [guía de moderación](docs/moderacion.md) explica los permisos y límites. La [guía de bienvenida y roles](docs/bienvenida.md) indica qué activar en Discord. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
 
 ## Probar sin Discord
 
@@ -55,9 +57,9 @@ flowchart LR
 
 - El [núcleo](crates/core/src/lib.rs) mide actividad con reloj monotónico y contadores atómicos. No tiene dependencias externas.
 - La [aplicación](crates/application/src/lib.rs) evalúa capacidades en cada solicitud y devuelve resultados tipados.
-- El [traductor de Discord](adapters/discord/src/translate.rs) interpreta comandos y permisos efectivos. El [cliente](adapters/discord/src/main.rs) gestiona la red y los eventos de sesión. La [consola](adapters/local/src/main.rs) mantiene su propio estado.
+- El [traductor de Discord](adapters/discord/src/translate.rs) interpreta comandos y permisos efectivos. El [cliente](adapters/discord/src/gateway.rs) gestiona la conexión y los eventos. La [consola](adapters/local/src/main.rs) mantiene su propio estado.
 
-La configuración persistente por comunidad y la integración con Backspace quedan para próximas versiones. No hay IA local ni base de datos de usuarios.
+La integración con Backspace queda para próximas versiones. Los ajustes del servidor se guardan en un archivo local. No hay IA local ni base de datos de usuarios.
 
 ## Colaborar
 

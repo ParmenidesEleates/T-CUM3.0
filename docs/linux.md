@@ -24,7 +24,7 @@ El instalador pide los datos, oculta el token y registra los comandos. El bot ar
 
 [systemd cifra el token](https://systemd.io/CREDENTIALS/) con una clave del equipo y se lo entrega solo al servicio. El archivo cifrado no sirve en otro equipo. Si cambiás el arranque seguro o el módulo TPM, puede que tengas que instalarlo de nuevo.
 
-El servicio corre con un usuario temporal sin privilegios, ve el sistema en modo de solo lectura y no genera volcados de memoria ni usa swap.
+El servicio corre con un usuario temporal sin privilegios, ve el sistema en modo de solo lectura y no genera volcados de memoria ni usa swap. Los [ajustes del servidor](bienvenida.md#dónde-se-guardan-los-ajustes) quedan en una carpeta privada del servicio.
 
 | Acción | Comando |
 | --- | --- |
@@ -32,7 +32,7 @@ El servicio corre con un usuario temporal sin privilegios, ve el sistema en modo
 | Ver los mensajes | `sudo journalctl -u t-cum3` |
 | Detenerlo | `sudo systemctl stop t-cum3` |
 | Cambiar el token o actualizar | Volvé a ejecutar el instalador |
-| Eliminar el bot y la credencial | `sudo bash deploy/linux/instalar.sh --desinstalar` |
+| Eliminar el bot, la credencial y los ajustes | `sudo bash deploy/linux/instalar.sh --desinstalar` |
 
 ## Sin systemd
 
@@ -45,5 +45,7 @@ export DISCORD_GUILD_ID DISCORD_TOKEN
 ./target/release/bot-discord register && ./target/release/bot-discord run
 unset DISCORD_TOKEN
 ```
+
+Para guardar la configuración de la [bienvenida y los roles](bienvenida.md), exportá `BOT_DATA_DIR` con la ruta de una carpeta antes de ejecutar `run`.
 
 Para que arranque con el equipo, configurá el gestor de servicios de tu sistema. El bot acepta el token en `DISCORD_TOKEN` o en un archivo `discord_token` dentro de `$CREDENTIALS_DIRECTORY`.

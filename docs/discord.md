@@ -4,7 +4,7 @@ El adaptador usa [Serenity](https://docs.rs/serenity/0.12.5/serenity/) y una con
 
 ## Preparación
 
-1. Creá una aplicación de pruebas en el [portal de Discord](https://discord.com/developers/applications) e instalala en el servidor elegido con los alcances `bot` y `applications.commands`. No le concedas administrador. Para esta versión dejá desactivados los intents privilegiados y no configures una URL de recepción de interacciones.
+1. Creá una aplicación de pruebas en el [portal de Discord](https://discord.com/developers/applications) e instalala en el servidor elegido con los alcances `bot` y `applications.commands`. No le concedas administrador. Activá **Server Members Intent** solo si vas a usar la [bienvenida o el rol automático](bienvenida.md). Dejá desactivados los demás intents privilegiados y no configures una URL de recepción de interacciones.
 2. Copiá el ID del servidor usando el modo desarrollador de Discord. Guardá el token del bot de forma privada. No lo envíes al chat, al repositorio ni al historial de comandos.
 3. Para habilitar el uso por otras personas, prepará y revisá la [oferta de fuentes](licencia.md). Usá una URL HTTPS pública estable de la versión exacta, sin credenciales, parámetros ni fragmentos. Para probar en privado dejá la URL vacía.
 4. Compilá el ejecutable antes de cargar el token.
@@ -27,7 +27,7 @@ Si operás una instalación propia, verificá la información publicada y que la
 
 ## Modo servidor en Windows
 
-Detené la prueba anterior con Ctrl+C. Para la versión oficial 0.2.0, abrí [iniciar.cmd](../iniciar.cmd). El lanzador usa el [ZIP de fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.2.0/T-CUM3.0-0.2.0-sources.zip) de esta versión, registra los comandos del servidor y arranca el proceso. Comprobá el enlace antes de habilitarlo. No hace falta una nueva invitación si ya está instalado. Para moderar, dale al rol del bot los [permisos necesarios](moderacion.md#preparar-el-bot). El equipo debe seguir encendido.
+Detené la prueba anterior con Ctrl+C. Para la versión oficial 0.2.0, abrí [iniciar.cmd](../iniciar.cmd). El lanzador usa el [ZIP de fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.2.0/T-CUM3.0-0.2.0-sources.zip) de esta versión, registra los comandos del servidor y arranca el proceso. Comprobá el enlace antes de habilitarlo. No hace falta una nueva invitación si ya está instalado. Para moderar, dale al rol del bot los [permisos necesarios](moderacion.md#preparar-el-bot). Para recibir gente y repartir roles, seguí la [guía de bienvenida](bienvenida.md#preparar-el-bot). El equipo debe seguir encendido.
 
 [iniciar.cmd](../iniciar.cmd) omite la política de ejecución de scripts de PowerShell solo para ese proceso y no cambia la configuración de Windows. Si una directiva de tu organización bloquea los scripts, sigue vigente.
 

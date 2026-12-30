@@ -4,6 +4,7 @@ setlocal
 cd /d "%~dp0" || exit /b 1
 set "BOT_SOURCE_URL="
 set "DISCORD_TOKEN="
+set "BOT_DATA_DIR=%CD%\.local"
 if not exist "target\release\bot-discord.exe" (
     echo Falta compilar el bot. Consulta docs\discord.md
     pause

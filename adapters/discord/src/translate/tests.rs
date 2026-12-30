@@ -38,7 +38,8 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         let required = match op {
             Operation::ReadDiagnostics => json!("32"),
             Operation::Moderate(action) => json!(permission(action)),
-            Operation::CheckHealth | Operation::GetSource => Value::Null,
+            Operation::Configure(setting) => json!(setting_permission(setting)),
+            Operation::CheckHealth | Operation::GetSource | Operation::ChooseRole => Value::Null,
         };
         assert_eq!(definition["default_member_permissions"], required);
         names.push(name.to_owned());
@@ -47,14 +48,19 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
     assert_eq!(
         names,
         [
+            "ajustes",
             "banear",
+            "bienvenida",
             "desbanear",
             "desilenciar",
+            "despedida",
             "estado",
             "expulsar",
             "fuente",
             "limpiar",
+            "panel-roles",
             "ping",
+            "rol-automatico",
             "silenciar"
         ]
     );

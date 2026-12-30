@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Ejecuta acciones ya autorizadas por la aplicación. No guarda datos ni registra a quién afectan.
 //! Discord limita al bot según sus roles, pero no a quien lo usa: esa jerarquía se comprueba acá.
-use std::time::Duration;
-
 use hyper::header::{HeaderMap, HeaderValue};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
 use serenity::all::{
-    ChannelId, CommandInteraction, CommandOptionType, CreateAllowedMentions, CreateCommandOption,
-    EditInteractionResponse, EditMember, GetMessages, GuildId, Http, MessageId, PartialGuild,
-    ResolvedValue, RoleId, StatusCode, Timestamp, UserId,
+    ChannelId, CommandInteraction, CommandOptionType, CreateCommandOption, EditMember, GetMessages,
+    GuildId, Http, MessageId, PartialGuild, ResolvedValue, RoleId, StatusCode, Timestamp, UserId,
 };
 use serenity::http::{LightMethod, Request, Route};
-use tokio::time::timeout;
-
-use crate::{Mode, report, translate};
 
 #[cfg(test)]
 mod tests;
@@ -318,34 +312,13 @@ async fn carry_out(http: &Http, guild: GuildId, order: &Order) -> serenity::Resu
     })
 }
 
-fn explain(error: serenity::Error) -> String {
-    let forbidden = matches!(&error, serenity::Error::Http(http)
-        if http.status_code() == Some(StatusCode::FORBIDDEN));
-    report("moderar", error);
-    if forbidden {
-        "Discord no me lo permitió. Revisá que mi rol tenga el permiso y esté por encima del rol de esa persona."
-    } else {
-        "No pude confirmar la acción. Revisá el registro de auditoría antes de repetirla."
-    }
-    .into()
-}
-
-pub async fn handle(http: &Http, command: &CommandInteraction, guild: GuildId, mode: &Mode) {
-    // Sin este aviso Discord muestra un error a los tres segundos. Si falla, no se actúa.
-    let deferred = command.defer_ephemeral(http);
-    match timeout(Duration::from_millis(2500), deferred).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => return report("responder a la interacción", error),
-        Err(_) => return eprintln!("Se agotó el plazo local de respuesta."),
-    }
-    let text = match parse(command) {
-        Some(order) => carry_out(http, guild, &order).await.unwrap_or_else(explain),
-        None => "Revisá los datos del comando.".into(),
-    };
-    let edit = EditInteractionResponse::new()
-        .content(translate::with_footer(text, mode))
-        .allowed_mentions(CreateAllowedMentions::new());
-    if let Err(error) = command.edit_response(http, edit).await {
-        report("informar el resultado", error);
+pub async fn run(
+    http: &Http,
+    command: &CommandInteraction,
+    guild: GuildId,
+) -> serenity::Result<String> {
+    match parse(command) {
+        Some(order) => carry_out(http, guild, &order).await,
+        None => Ok("Revisá los datos del comando.".into()),
     }
 }

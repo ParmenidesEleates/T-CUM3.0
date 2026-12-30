@@ -1,0 +1,48 @@
+# Bienvenida y roles
+
+| Comando | Opciones | Permiso de Discord |
+| --- | --- | --- |
+| `/bienvenida activar` | canal, texto | Gestionar servidor |
+| `/despedida activar` | canal, texto | Gestionar servidor |
+| `/rol-automatico activar` | rol | Gestionar roles |
+| `/panel-roles` | texto, de 1 a 10 roles | Gestionar roles |
+| `/ajustes` | | Gestionar servidor |
+
+Para apagar una función usá `desactivar` en lugar de `activar`. Para quitar un panel de roles, borrá el mensaje.
+
+## Preparar el bot
+
+1. En el [portal de Discord](https://discord.com/developers/applications), abrí tu aplicación, entrá en **Bot** y activá **Server Members Intent**. Sin ese permiso Discord no avisa quién entra o sale. El panel de roles y el resto de los comandos funcionan igual.
+2. En **Ajustes del servidor → Roles**, activá **Gestionar roles** en el rol del bot y arrastralo por encima de los roles que va a repartir. No le des administrador.
+3. Dale permiso para ver el canal elegido y enviar mensajes.
+4. Volvé a registrar los comandos. En Windows, cerrá el bot y abrí `iniciar.cmd`. En Linux, ejecutá de nuevo el instalador.
+
+La [prueba privada](discord.md#prueba-privada-en-windows) permite configurar los mensajes, pero no los publica cuando entra o sale gente.
+
+## Textos
+
+En los mensajes de bienvenida y despedida, `{persona}` y `{servidor}` se reemplazan por sus nombres. Para saltar de línea escribí `\n`. Si no elegís un texto, el bot usa uno inicial. Al cambiar solo el canal, conserva el texto anterior.
+
+La bienvenida menciona a quien entra. La despedida muestra su nombre de usuario sin mencionarlo. Ningún texto notifica a `@everyone` ni a un rol, aunque lo incluya.
+
+## Roles
+
+El bot no reparte roles con permisos de moderación o administración, roles de integraciones ni roles iguales o superiores al suyo o al de quien configura. La persona dueña del servidor puede ofrecer cualquier rol que esté por debajo del bot. Los permisos se revisan otra vez en cada entrega, por si el rol cambió. El bot no revisa los permisos especiales que un rol tenga en cada canal.
+
+Si el servidor pide aceptar las reglas al entrar, el rol automático se entrega después de aceptarlas. Si el bot se reinicia mientras alguien no las aceptó, esa persona no recibe el rol y hay que dárselo a mano. Tampoco lo recibe quien entra mientras el bot está apagado.
+
+En el panel, cada botón agrega el rol o lo quita si la persona ya lo tiene.
+
+## Dónde se guardan los ajustes
+
+El bot guarda canales, roles y textos en `ajustes-ID.json`, donde `ID` es el del servidor. No guarda datos de quienes entran o salen.
+
+| Instalación | Carpeta |
+| --- | --- |
+| Windows, con los lanzadores | `.local` en la carpeta del proyecto |
+| Linux, como servicio | `/var/lib/t-cum3`, que se borra al desinstalar |
+| Otra | La que indiques en la variable `BOT_DATA_DIR` |
+
+Si el archivo está dañado, el bot no arranca ni lo reemplaza. Corregilo o movelo para empezar de nuevo.
+
+El [modo HTTP](http.md) no ofrece estas funciones, porque no tiene el token.
