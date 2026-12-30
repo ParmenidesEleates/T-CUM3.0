@@ -2,16 +2,29 @@
 
 <img src="assets/logo.png" width="108" align="right" alt="Mancha de leche blanca sobre fondo negro">
 
-**Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y el único dato que guarda de los miembros es el cumpleaños de quien quiera cargarlo, cifrado. La versión 0.4.0 funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
+**Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
 [Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.4.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
+La tabla describe el catálogo de la rama de desarrollo `0.5.0-dev`. La [versión publicada 0.4.0](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.4.0) es anterior a la ayuda por permisos, los módulos, las encuestas, los sorteos, la agenda y el soporte privado. Para probar los comandos nuevos usá una instalación de prueba y registrá su catálogo.
+
 | Comando | Acceso en modo servidor | Resultado |
 | --- | --- | --- |
+| `/ayuda` | Miembros con acceso a comandos | Lista privada según los permisos de la persona y las funciones de la instancia |
 | `/ping` | Miembros con acceso a comandos | Confirma que el bot responde |
 | `/estado` | Gestión del servidor o administración | Tiempo activo, solicitudes aceptadas y denegadas, sesiones y reanudaciones |
+| `/modulos` | Gestionar servidor | Consulta, activa o pausa funciones de la comunidad sin perder su configuración |
+| `/proteccion` | Gestionar servidor | Muestra ráfagas de comandos e ingresos sin aplicar sanciones |
+| `/encuesta` | Gestionar servidor | Publica una encuesta en el canal actual |
+| `/sorteo` | Gestionar servidor | Elige ganadores distintos de una lista y los anuncia en el canal |
+| `/equipos` | Miembros con acceso a comandos | Reparte una lista en equipos equilibrados y te muestra el resultado en privado |
+| `/recordatorio` | Gestionar servidor | Programa un aviso en el canal actual |
+| `/agenda` | Gestionar servidor | Consulta o cancela avisos pendientes del canal, incluso en pausa |
+| `/ticket` | Miembros con acceso a comandos | Abre, consulta, responde, cierra o borra tus propios casos de [soporte privado](docs/soporte.md) |
+| `/soporte` | Gestionar servidor | Activa o pausa el soporte y atiende las consultas de la comunidad |
+| `/dado`, `/moneda`, `/elegir` | Miembros con acceso a comandos | Tira dados o una moneda, o elige entre varias opciones |
 | `/silenciar`, `/desilenciar` | Aislar temporalmente a miembros | Impide que una persona escriba o hable durante el tiempo elegido, o lo revierte |
 | `/expulsar` | Expulsar miembros | Saca a una persona del servidor |
 | `/banear`, `/desbanear` | Banear miembros | Impide que una persona vuelva a entrar, o lo revierte |
@@ -22,29 +35,33 @@
 | `/cumple-avisos` | Gestionar servidor | Elige dónde y cuándo saludar a quienes cumplen años |
 | `/fuente` | Miembros con acceso a comandos | Código de la versión, licencia, privacidad, términos y contacto |
 
-Solo quien ejecuta el comando ve su respuesta. El bot no lee las conversaciones de los canales, salvo la lista de mensajes recientes que consulta al ejecutar `/limpiar`. La [guía de moderación](docs/moderacion.md) explica los permisos y límites. La [guía de bienvenida y roles](docs/bienvenida.md) indica qué activar en Discord. La [guía de cumpleaños](docs/cumpleanos.md) explica cómo se protegen las fechas. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
+Las confirmaciones son privadas. Las encuestas, los ganadores, los recordatorios, los paneles y los saludos se publican en sus canales. La [guía de módulos](docs/modulos.md) explica cómo pausar funciones, [hacer un sorteo](docs/modulos.md#sorteos-y-equipos), [programar avisos](docs/modulos.md#recordatorios-del-canal) y leer los recuentos de actividad.
+
+El bot no lee las conversaciones de los canales, salvo la lista de mensajes recientes que consulta al ejecutar `/limpiar`. La [guía de moderación](docs/moderacion.md) explica los permisos y límites. La [guía de bienvenida y roles](docs/bienvenida.md) indica qué activar en Discord. La [guía de cumpleaños](docs/cumpleanos.md) explica cómo se protegen las fechas. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
 
 ## Probar sin Discord
 
 Instalá [Rust](https://rustup.rs/) 1.88 o posterior y el enlazador de tu plataforma. Desde la raíz ejecutá la versión de consola.
 
 ```sh
-cargo run --locked -p bot-local -- ping fuente
-cargo run --locked -p bot-local -- --operador ping reanudar estado
+cargo run --locked -p bot-local -- ayuda ping fuente
+cargo run --locked -p bot-local -- --operador ayuda ping reanudar estado
 ```
 
 La segunda ejecución simula una reanudación y permite ver los contadores. Sin `--operador`, la consola deniega el diagnóstico.
+
+En la rama de desarrollo, `cargo run --locked -q -p bot-discord -- catalog` muestra el catálogo de Discord en JSON. Podés revisar nombres, permisos predeterminados y opciones antes de registrar comandos. Funciona sin token y no modifica el servidor.
 
 ## Iniciar en Discord
 
 1. Instalá la aplicación en un servidor de prueba siguiendo la [guía de Discord](docs/discord.md). No concedas administrador al bot.
 2. Compilá con `cargo build --release --locked -p bot-discord`.
-3. En Windows, abrí [iniciar.cmd](iniciar.cmd) para habilitar el uso en el servidor. Para probar solo con la cuenta propietaria usá [prueba.cmd](prueba.cmd). Usá una sola instancia a la vez.
+3. En Windows, probá la rama de desarrollo con [prueba.cmd](prueba.cmd) y la cuenta propietaria. Para servir una versión oficial, usá [iniciar.cmd](iniciar.cmd) de la publicación correspondiente. Usá una sola instancia a la vez.
 4. Introducí el ID del servidor y el token en la terminal local. Esperá el mensaje de sesión iniciada y probá `/ping`.
 
 En Linux, después de los pasos 1 y 2, seguí la [guía de instalación como servicio](docs/linux.md). Si otra persona aloja tu copia, el [modo HTTP](docs/http.md) funciona sin darle el token.
 
-El inicio para el servidor apunta a las fuentes oficiales de la versión 0.4.0. Si cambiaste el código o administrás una instalación independiente, revisá [las fuentes y políticas](docs/discord.md) antes de habilitar el bot. Nunca compartas el token en GitHub ni por chat.
+En el lanzador de esta rama, `.\iniciar.cmd -MostrarFuente` indica qué ZIP ofrecería el ejecutable instalado. Para copias modificadas o independientes, seguí el [procedimiento manual](docs/discord.md#configuración-en-powershell) con las fuentes de tus cambios. Nunca compartas el token en GitHub ni por chat.
 
 ## Arquitectura
 
@@ -57,7 +74,7 @@ flowchart LR
     A --> C["Núcleo Rust"]
 ```
 
-- El [núcleo](crates/core/src/lib.rs) mide actividad con reloj monotónico y contadores atómicos. No tiene dependencias externas.
+- El [núcleo](crates/core/src/lib.rs) mide [actividad](crates/core/src/activity.rs) con reloj monotónico y contiene las reglas de [calendario](crates/core/src/calendar.rs), [módulos](crates/core/src/modules.rs) y [participación](crates/core/src/community.rs). No tiene dependencias externas.
 - La [aplicación](crates/application/src/lib.rs) evalúa capacidades en cada solicitud y devuelve resultados tipados.
 - El [traductor de Discord](adapters/discord/src/translate.rs) interpreta comandos y permisos efectivos. El [cliente](adapters/discord/src/gateway.rs) gestiona la conexión y los eventos. La [consola](adapters/local/src/main.rs) mantiene su propio estado.
 

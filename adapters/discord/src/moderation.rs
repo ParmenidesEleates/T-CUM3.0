@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Ejecuta acciones ya autorizadas por la aplicación. No guarda datos ni registra a quién afectan.
 //! Discord limita al bot según sus roles, pero no a quien lo usa: esa jerarquía se comprueba acá.
+use std::ops::RangeInclusive;
+
 use hyper::header::{HeaderMap, HeaderValue};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
 use serenity::all::{
-    ChannelId, CommandInteraction, CommandOptionType, CreateCommandOption, EditMember, GetMessages,
-    GuildId, Http, MessageId, PartialGuild, ResolvedValue, RoleId, StatusCode, Timestamp, UserId,
+    ChannelId, CommandDataOptionValue, CommandInteraction, CommandOptionType, CreateCommandOption,
+    EditMember, GetMessages, GuildId, Http, HttpError, MessageId, PartialGuild, Role, RoleId,
+    StatusCode, Timestamp, UserId,
 };
 use serenity::http::{LightMethod, Request, Route};
 
@@ -14,33 +17,31 @@ use serenity::http::{LightMethod, Request, Route};
 mod tests;
 
 const MAX_REASON: u16 = 300;
-const MAX_MINUTES: i64 = 28 * 24 * 60;
+/// Valores que se ofrecen al registrar cada comando. Son también los únicos que se aceptan.
+const TIMEOUT_MINUTES: &[(&str, i32)] = &[
+    ("5 minutos", 5),
+    ("10 minutos", 10),
+    ("1 hora", 60),
+    ("1 día", 24 * 60),
+    ("1 semana", 7 * 24 * 60),
+    ("28 días", 28 * 24 * 60),
+];
+const BAN_DELETE_DAYS: &[(&str, i32)] = &[("Ninguno", 0), ("Último día", 1), ("Última semana", 7)];
+const PURGE_AMOUNT: RangeInclusive<u8> = 1..=100;
 /// Discord no borra en lote mensajes de 14 días o más. Se deja una hora de margen.
 const MAX_AGE: i64 = (14 * 24 - 1) * 60 * 60;
+// Códigos de Discord. Un 404 con otro código no dice nada sobre la persona.
+const UNKNOWN_MEMBER: isize = 10007;
+const UNKNOWN_BAN: isize = 10026;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
-    Timeout {
-        user: UserId,
-        minutes: i64,
-    },
-    EndTimeout {
-        user: UserId,
-    },
-    Kick {
-        user: UserId,
-    },
-    Ban {
-        user: UserId,
-        delete_days: u8,
-    },
-    Unban {
-        user: UserId,
-    },
-    Purge {
-        amount: usize,
-        author: Option<UserId>,
-    },
+    Timeout { user: UserId, minutes: i64 },
+    EndTimeout { user: UserId },
+    Kick { user: UserId },
+    Ban { user: UserId, delete_days: i64 },
+    Unban { user: UserId },
+    Purge { amount: u8, author: Option<UserId> },
 }
 
 struct Order {
@@ -48,11 +49,22 @@ struct Order {
     /// Texto para el registro de auditoría de Discord.
     audit: String,
     moderator: UserId,
-    moderator_roles: Vec<RoleId>,
     bot: UserId,
     channel: ChannelId,
     /// Los identificadores crecen con el tiempo. Limita la limpieza a mensajes anteriores.
     before: MessageId,
+}
+
+fn with_choices(option: CreateCommandOption, choices: &[(&str, i32)]) -> CreateCommandOption {
+    choices.iter().fold(option, |option, (label, value)| {
+        option.add_int_choice(*label, *value)
+    })
+}
+
+fn offered(choices: &[(&str, i32)], value: i64) -> bool {
+    choices
+        .iter()
+        .any(|(_, choice)| i64::from(*choice) == value)
 }
 
 pub fn options(command: &str) -> Vec<CreateCommandOption> {
@@ -68,14 +80,11 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
     match command {
         "silenciar" => vec![
             user("A quién silenciar."),
-            CreateCommandOption::new(CommandOptionType::Integer, "tiempo", "Duración.")
-                .required(true)
-                .add_int_choice("5 minutos", 5)
-                .add_int_choice("10 minutos", 10)
-                .add_int_choice("1 hora", 60)
-                .add_int_choice("1 día", 24 * 60)
-                .add_int_choice("1 semana", 7 * 24 * 60)
-                .add_int_choice("28 días", 28 * 24 * 60),
+            with_choices(
+                CreateCommandOption::new(CommandOptionType::Integer, "tiempo", "Duración.")
+                    .required(true),
+                TIMEOUT_MINUTES,
+            ),
             reason,
         ],
         "desilenciar" => vec![user("A quién quitarle el silencio."), reason],
@@ -83,14 +92,14 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
         "banear" => vec![
             user("A quién banear. También acepta un ID."),
             reason,
-            CreateCommandOption::new(
-                CommandOptionType::Integer,
-                "borrar",
-                "Mensajes recientes de esa persona que se borran.",
-            )
-            .add_int_choice("Ninguno", 0)
-            .add_int_choice("Último día", 1)
-            .add_int_choice("Última semana", 7),
+            with_choices(
+                CreateCommandOption::new(
+                    CommandOptionType::Integer,
+                    "borrar",
+                    "Mensajes recientes de esa persona que se borran.",
+                ),
+                BAN_DELETE_DAYS,
+            ),
         ],
         "desbanear" => vec![user("ID de la persona baneada."), reason],
         "limpiar" => vec![
@@ -100,8 +109,8 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
                 "Cuántos mensajes borrar, de 1 a 100.",
             )
             .required(true)
-            .min_int_value(1)
-            .max_int_value(100),
+            .min_int_value((*PURGE_AMOUNT.start()).into())
+            .max_int_value((*PURGE_AMOUNT.end()).into()),
             CreateCommandOption::new(
                 CommandOptionType::User,
                 "persona",
@@ -113,44 +122,52 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
     }
 }
 
+/// Guarda el valor de una opción. Falla si ya se había recibido.
+fn set_once<T>(slot: &mut Option<T>, value: T) -> Option<()> {
+    slot.replace(value).is_none().then_some(())
+}
+
+/// Acepta solo lo que ofrece el registro. Una opción repetida, ajena o de otro tipo anula todo.
 fn parse(command: &CommandInteraction) -> Option<Order> {
-    let (mut user, mut number, mut reason) = (None, None, "");
-    for option in command.data.options() {
-        match (option.name, option.value) {
-            ("persona", ResolvedValue::User(target, _)) => user = Some(target.id),
-            ("tiempo" | "borrar" | "cantidad", ResolvedValue::Integer(value)) => {
-                number = Some(value);
+    use CommandDataOptionValue::{Integer, String, User};
+    let (mut user, mut reason) = (None, None);
+    let (mut minutes, mut days, mut amount) = (None, None, None);
+    // Se leen los tipos originales porque serenity presenta una mención genérica como persona.
+    for option in &command.data.options {
+        match (option.name.as_str(), &option.value) {
+            ("persona", User(id)) if command.data.resolved.users.contains_key(id) => {
+                set_once(&mut user, *id)?;
             }
-            ("motivo", ResolvedValue::String(text)) => reason = text,
+            ("motivo", String(text)) if text.chars().count() <= MAX_REASON.into() => {
+                set_once(&mut reason, text.as_str())?;
+            }
+            ("tiempo", Integer(value)) if offered(TIMEOUT_MINUTES, *value) => {
+                set_once(&mut minutes, *value)?;
+            }
+            ("borrar", Integer(value)) if offered(BAN_DELETE_DAYS, *value) => {
+                set_once(&mut days, *value)?;
+            }
+            ("cantidad", Integer(value)) => {
+                let value = u8::try_from(*value).ok();
+                set_once(&mut amount, value.filter(|n| PURGE_AMOUNT.contains(n))?)?;
+            }
             _ => return None,
         }
     }
-    if reason.chars().count() > MAX_REASON.into() {
-        return None;
-    }
-    let action = match command.data.name.as_str() {
-        "silenciar" => Action::Timeout {
-            user: user?,
-            minutes: number.filter(|value| (1..=MAX_MINUTES).contains(value))?,
+    // Cada comando enumera todas las opciones, también las que no admite.
+    let action = match (command.data.name.as_str(), user, minutes, days, amount) {
+        ("silenciar", Some(user), Some(minutes), None, None) => Action::Timeout { user, minutes },
+        ("desilenciar", Some(user), None, None, None) => Action::EndTimeout { user },
+        ("expulsar", Some(user), None, None, None) => Action::Kick { user },
+        ("banear", Some(user), None, days, None) => Action::Ban {
+            user,
+            delete_days: days.unwrap_or(0),
         },
-        "desilenciar" => Action::EndTimeout { user: user? },
-        "expulsar" => Action::Kick { user: user? },
-        "banear" => Action::Ban {
-            user: user?,
-            delete_days: u8::try_from(number.unwrap_or(0))
-                .ok()
-                .filter(|days| *days <= 7)?,
-        },
-        "desbanear" => Action::Unban { user: user? },
-        "limpiar" => Action::Purge {
-            amount: usize::try_from(number?)
-                .ok()
-                .filter(|amount| (1..=100).contains(amount))?,
-            author: user,
-        },
+        ("desbanear", Some(user), None, None, None) => Action::Unban { user },
+        ("limpiar", author, None, None, Some(amount)) => Action::Purge { amount, author },
         _ => return None,
     };
-    let reason = match reason.trim() {
+    let reason = match reason.unwrap_or_default().trim() {
         "" => "sin motivo",
         text => text,
     };
@@ -158,27 +175,39 @@ fn parse(command: &CommandInteraction) -> Option<Order> {
         action,
         audit: format!("{} ({}): {reason}", command.user.name, command.user.id),
         moderator: command.user.id,
-        moderator_roles: command.member.as_ref()?.roles.clone(),
         bot: UserId::new(command.application_id.get()),
         channel: command.channel_id,
         before: MessageId::new(command.id.get()),
     })
 }
 
+/// Rol más alto, o ninguno si la persona no tiene roles. Falla si el servidor no informó alguno.
+fn highest<'a>(guild: &'a PartialGuild, roles: &[RoleId]) -> Option<Option<&'a Role>> {
+    let roles: Option<Vec<&Role>> = roles.iter().map(|id| guild.roles.get(id)).collect();
+    Some(roles?.into_iter().max())
+}
+
+/// Ante roles desconocidos responde que no, porque cualquiera podría ser el más alto.
 fn outranks(
     guild: &PartialGuild,
     (actor, actor_roles): (UserId, &[RoleId]),
     (target, target_roles): (UserId, &[RoleId]),
 ) -> bool {
-    let highest = |roles: &[RoleId]| roles.iter().filter_map(|id| guild.roles.get(id)).max();
     if target == guild.owner_id || target == actor {
         return false;
     }
-    actor == guild.owner_id || highest(actor_roles) > highest(target_roles)
+    if actor == guild.owner_id {
+        return true;
+    }
+    match (highest(guild, actor_roles), highest(guild, target_roles)) {
+        (Some(actor), Some(target)) => actor > target,
+        _ => false,
+    }
 }
 
-fn is_not_found(error: &serenity::Error) -> bool {
-    matches!(error, serenity::Error::Http(http) if http.status_code() == Some(StatusCode::NOT_FOUND))
+fn is_not_found(error: &serenity::Error, code: isize) -> bool {
+    matches!(error, serenity::Error::Http(HttpError::UnsuccessfulRequest(response))
+        if response.status_code == StatusCode::NOT_FOUND && response.error.code == code)
 }
 
 /// Devuelve un impedimento para actuar sobre la persona, si existe.
@@ -191,11 +220,17 @@ async fn obstacle(
     if target == order.bot {
         return Ok(Some("No puedo aplicarme esa acción."));
     }
+    let refusal = "No podés moderar a esa persona. Su rol más alto iguala o supera al tuyo, o no pude comprobarlo.";
+    // Se consulta a Discord porque los roles pueden haber cambiado desde que se envió el comando.
     let details = http.get_guild(guild).await?;
-    // Se consulta a Discord para no depender de los datos que trae el comando.
+    // No dependen de los roles ni de que Discord encuentre a la persona.
+    if target == details.owner_id || target == order.moderator {
+        return Ok(Some(refusal));
+    }
+    let moderator = http.get_member(guild, order.moderator).await?;
     let roles = match http.get_member(guild, target).await {
         Ok(member) => member.roles,
-        Err(error) if is_not_found(&error) => {
+        Err(error) if is_not_found(&error, UNKNOWN_MEMBER) => {
             // Se puede banear de forma preventiva a quien no está en el servidor.
             return Ok((!matches!(order.action, Action::Ban { .. }))
                 .then_some("Esa persona no está en el servidor."));
@@ -204,17 +239,16 @@ async fn obstacle(
     };
     let allowed = outranks(
         &details,
-        (order.moderator, &order.moderator_roles),
+        (order.moderator, &moderator.roles),
         (target, &roles),
     );
-    Ok((!allowed)
-        .then_some("No podés moderar a esa persona. Su rol más alto iguala o supera al tuyo."))
+    Ok((!allowed).then_some(refusal))
 }
 
 async fn purge(
     http: &Http,
     order: &Order,
-    amount: usize,
+    amount: u8,
     author: Option<UserId>,
 ) -> serenity::Result<usize> {
     let oldest = Timestamp::now().unix_timestamp() - MAX_AGE;
@@ -230,7 +264,7 @@ async fn purge(
                 && author.is_none_or(|author| message.author.id == author)
         })
         .map(|message| message.id)
-        .take(amount)
+        .take(amount.into())
         .collect();
     let audit = Some(order.audit.as_str());
     match ids.as_slice() {
@@ -250,10 +284,10 @@ async fn ban(
     http: &Http,
     guild_id: GuildId,
     user_id: UserId,
-    delete_days: u8,
+    delete_days: i64,
     audit: &str,
 ) -> serenity::Result<()> {
-    let body = json!({ "delete_message_seconds": u32::from(delete_days) * 24 * 60 * 60 });
+    let body = json!({ "delete_message_seconds": delete_days * 24 * 60 * 60 });
     let reason = utf8_percent_encode(audit, NON_ALPHANUMERIC).to_string();
     let reason =
         HeaderValue::try_from(reason).map_err(|_| serenity::Error::Other("Motivo inválido."))?;
@@ -298,7 +332,9 @@ async fn carry_out(http: &Http, guild: GuildId, order: &Order) -> serenity::Resu
             format!("Baneaste a <@{user}>.")
         }
         Action::Unban { user } => match http.remove_ban(guild, user, audit).await {
-            Err(error) if is_not_found(&error) => "Esa persona no está baneada.".into(),
+            Err(error) if is_not_found(&error, UNKNOWN_BAN) => {
+                "Esa persona no está baneada.".into()
+            }
             result => {
                 result?;
                 format!("<@{user}> ya puede volver a entrar.")

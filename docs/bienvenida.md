@@ -27,6 +27,8 @@ La bienvenida menciona a quien entra. La despedida muestra su nombre de usuario 
 
 ## Roles
 
+Para configurar el rol automático o publicar un panel necesitás el permiso **Gestionar roles** al enviar el comando. Antes de guardar o publicar, el bot vuelve a consultar tus roles para comprobar la jerarquía. Si Discord no responde, la operación se cancela. Volvé a intentarlo cuando se restablezca la conexión.
+
 El bot no reparte roles con permisos de moderación o administración, roles de integraciones ni roles iguales o superiores al suyo o al de quien configura. La persona dueña del servidor puede ofrecer cualquier rol que esté por debajo del bot. Los permisos se revisan otra vez en cada entrega, por si el rol cambió. El bot no revisa los permisos especiales que un rol tenga en cada canal.
 
 Si el servidor pide aceptar las reglas al entrar, el rol automático se entrega después de aceptarlas. Si el bot se reinicia mientras alguien no las aceptó, esa persona no recibe el rol y hay que dárselo a mano. Tampoco lo recibe quien entra mientras el bot está apagado.

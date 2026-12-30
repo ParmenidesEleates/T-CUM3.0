@@ -9,7 +9,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use bot_application::Application;
+use bot_application::{Access, Application, modules::Modules};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,
@@ -30,7 +30,11 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use crate::{Mode, config::HttpConfig, translate};
+use crate::{
+    Mode,
+    config::HttpConfig,
+    translate::{self, Features},
+};
 
 #[cfg(test)]
 mod tests;
@@ -86,8 +90,13 @@ impl Endpoint {
                 }
                 let (operation, capabilities) =
                     translate::request(&command, self.guild).ok_or(StatusCode::BAD_REQUEST)?;
-                let reply = self.app.execute(operation, capabilities);
-                serde_json::to_value(translate::response(reply, &self.mode))
+                // Sin token no hay ajustes. Los comandos opcionales tampoco pueden actuar.
+                let access = Access {
+                    capabilities,
+                    modules: Modules::ALL_ENABLED,
+                };
+                let reply = self.app.execute(operation, access);
+                serde_json::to_value(translate::response(reply, &self.mode, &Features::default()))
                     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
             }
             _ => Err(StatusCode::BAD_REQUEST),

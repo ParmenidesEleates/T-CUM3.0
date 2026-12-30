@@ -2,11 +2,15 @@
 //! Las acciones se prueban contra un Discord simulado en un puerto local.
 use super::*;
 use crate::{
-    fake::{self, Discord, member, role},
+    fake::{self, Discord, Respond, member, role},
     gateway::explain,
     translate::tests::GUILD,
 };
 use serde_json::Value;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 const OWNER: &str = "1";
 const MODERATOR: &str = "104";
@@ -74,6 +78,10 @@ fn respond(method: &str, path: &str) -> (u16, Value) {
 
 /// Ejecuta el comando y devuelve la respuesta y los pedidos que modifican algo.
 async fn run(command: CommandInteraction) -> (String, Vec<String>) {
+    run_against(respond, command).await
+}
+
+async fn run_against(respond: impl Respond, command: CommandInteraction) -> (String, Vec<String>) {
     let discord = Discord::start(respond).await;
     let text = super::run(&discord.http, &command, GUILD).await;
     (text.unwrap_or_else(explain), discord.changes())
@@ -177,30 +185,225 @@ async fn failures_are_explained() {
     }
 }
 
-#[test]
-fn invalid_values_are_rejected_even_if_discord_sends_them() {
-    let long = json!({"name": "motivo", "type": 3, "value": "x".repeat(301)});
-    for (name, options) in [
-        ("silenciar", json!([person(MEMBER)])),
-        ("silenciar", json!([person(MEMBER), number("tiempo", 0)])),
+/// Cambia una sola respuesta del servidor simulado.
+fn except(path: &'static str, status: u16, answer: Value) -> impl Respond {
+    move |method, requested| {
+        if method == "GET" && requested == path {
+            (status, answer.clone())
+        } else {
+            respond(method, requested)
+        }
+    }
+}
+
+#[tokio::test]
+async fn hierarchy_uses_the_current_roles_of_the_moderator() {
+    // El comando todavía trae el rol 20, pero la persona ya no lo tiene.
+    let demoted = member(MODERATOR, "10");
+    let respond = except("/guilds/42/members/104", 200, demoted);
+    let (text, changes) = run_against(respond, command("banear", json!([person(MEMBER)]))).await;
+    assert!(text.starts_with("No podés moderar"), "{text}");
+    assert!(changes.is_empty(), "{changes:?}");
+}
+
+#[tokio::test]
+async fn a_moderator_who_left_cannot_act() {
+    for target in [MEMBER, ABSENT] {
+        let gone = json!({"code": 10007, "message": "x"});
+        let respond = except("/guilds/42/members/104", 404, gone);
+        let (text, changes) =
+            run_against(respond, command("banear", json!([person(target)]))).await;
+        assert!(text.starts_with("No pude confirmar"), "{target}: {text}");
+        assert!(changes.is_empty(), "{target}: {changes:?}");
+    }
+}
+
+#[tokio::test]
+async fn unknown_roles_block_the_action() {
+    let unknown = member(MEMBER, "999");
+    let respond = except("/guilds/42/members/300", 200, unknown);
+    let (text, changes) = run_against(respond, command("banear", json!([person(MEMBER)]))).await;
+    assert!(text.starts_with("No podés moderar"), "{text}");
+    assert!(changes.is_empty(), "{changes:?}");
+}
+
+#[tokio::test]
+async fn only_an_unknown_member_counts_as_absent() {
+    // Hacen falta el 404 y ese código para saber que la persona está fuera del servidor.
+    let absent = json!({"code": 10007, "message": "x"});
+    for (status, answer) in [
+        (404, json!({"code": 10004, "message": "x"})),
+        (404, json!({"code": 0, "message": "404: Not Found"})),
+        (404, Value::Null),
+        (400, absent.clone()),
+        (403, absent.clone()),
+        (500, absent),
+    ] {
+        let respond = except("/guilds/42/members/300", status, answer.clone());
+        let (text, changes) =
+            run_against(respond, command("banear", json!([person(MEMBER)]))).await;
+        let expected = if status == 403 {
+            "Discord no me lo permitió"
+        } else {
+            "No pude confirmar"
+        };
+        assert!(text.starts_with(expected), "{status} {answer}: {text}");
+        assert!(changes.is_empty(), "{status} {answer}: {changes:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_owner_is_protected_even_if_reported_absent() {
+    let absent = json!({"code": 10007, "message": "x"});
+    let respond = except("/guilds/42/members/1", 404, absent);
+    let (text, changes) = run_against(respond, command("banear", json!([person(OWNER)]))).await;
+    assert!(text.starts_with("No podés moderar"), "{text}");
+    assert!(changes.is_empty(), "{changes:?}");
+}
+
+#[tokio::test]
+async fn only_an_unknown_ban_counts_as_not_banned() {
+    for (status, code, expected) in [
+        (404, 10004, "No pude confirmar"),
+        (400, 10026, "No pude confirmar"),
+        (403, 10026, "Discord no me lo permitió"),
+        (500, 10026, "No pude confirmar"),
+    ] {
+        let respond = move |method: &str, path: &str| match (method, path) {
+            ("DELETE", "/guilds/42/bans/300") => (status, json!({"code": code, "message": "x"})),
+            _ => respond(method, path),
+        };
+        let (text, _) = run_against(respond, command("desbanear", json!([person(MEMBER)]))).await;
+        assert!(text.starts_with(expected), "{status} {code}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn invalid_options_are_rejected_before_contacting_discord() {
+    let text = |name: &str, value: &str| json!({"name": name, "type": 3, "value": value});
+    let long = text("motivo", &"x".repeat(301));
+    let (user, minutes) = (person(MEMBER), number("tiempo", 5));
+    let (days, amount) = (number("borrar", 1), number("cantidad", 5));
+    let mut cases = vec![
+        // Faltan datos obligatorios.
+        ("silenciar", json!([user])),
+        ("silenciar", json!([minutes])),
+        ("banear", json!([])),
+        ("limpiar", json!([])),
+        // Valores que el registro no ofrece.
+        ("silenciar", json!([user, number("tiempo", 0)])),
+        ("silenciar", json!([user, number("tiempo", 7)])),
         (
             "silenciar",
-            json!([person(MEMBER), number("tiempo", MAX_MINUTES + 1)]),
+            json!([user, number("tiempo", 28 * 24 * 60 + 1)]),
         ),
-        ("banear", json!([])),
-        ("banear", json!([person(MEMBER), number("borrar", 8)])),
-        ("banear", json!([person(MEMBER), number("borrar", -1)])),
-        ("limpiar", json!([])),
+        ("banear", json!([user, number("borrar", -1)])),
+        ("banear", json!([user, number("borrar", 2)])),
+        ("banear", json!([user, number("borrar", 8)])),
         ("limpiar", json!([number("cantidad", 0)])),
         ("limpiar", json!([number("cantidad", 101)])),
-        ("expulsar", json!([person(MEMBER), long])),
-        ("expulsar", json!([person(MEMBER), number("otro", 1)])),
+        ("limpiar", json!([number("cantidad", i64::MIN)])),
+        // Un tipo distinto del registrado, aunque el valor parezca válido.
+        ("silenciar", json!([user, text("tiempo", "5")])),
+        (
+            "silenciar",
+            json!([user, {"name": "tiempo", "type": 10, "value": 5.0}]),
+        ),
+        ("expulsar", json!([text("persona", MEMBER)])),
+        (
+            "expulsar",
+            json!([{"name": "persona", "type": 9, "value": MEMBER}]),
+        ),
+        ("expulsar", json!([user, number("motivo", 1)])),
+        (
+            "expulsar",
+            json!([{"name": "persona", "type": 1, "options": [user]}]),
+        ),
+        // Discord no envió los datos de esa persona.
+        ("banear", json!([person("999")])),
+        // Un comando que este módulo no ofrece.
+        ("ping", json!([])),
+    ];
+    for (name, valid) in [
+        ("silenciar", vec![&user, &minutes]),
+        ("desilenciar", vec![&user]),
+        ("expulsar", vec![&user]),
+        ("banear", vec![&user, &days]),
+        ("desbanear", vec![&user]),
+        ("limpiar", vec![&amount, &user]),
     ] {
-        assert!(
-            parse(&command(name, options.clone())).is_none(),
+        let with = |extra: &Value| {
+            let mut options = valid.clone();
+            options.push(extra);
+            json!(options)
+        };
+        // Opciones desconocidas o que pertenecen a otro comando.
+        for extra in [&minutes, &days, &amount, &number("otro", 1)] {
+            if !valid.contains(&extra) {
+                cases.push((name, with(extra)));
+            }
+        }
+        // Opciones repetidas, con el mismo valor o con otro.
+        for option in &valid {
+            cases.push((name, with(option)));
+        }
+        cases.push((name, with(&person(PEER))));
+        let mut reasons = valid.clone();
+        let (first, second) = (text("motivo", "a"), text("motivo", "b"));
+        reasons.extend([&first, &second]);
+        cases.push((name, json!(reasons)));
+        cases.push((name, with(&long)));
+    }
+
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counter = requests.clone();
+    let discord = Discord::start(move |method: &str, path: &str| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        respond(method, path)
+    })
+    .await;
+    for (name, options) in cases {
+        let command = command(name, options.clone());
+        let text = super::run(&discord.http, &command, GUILD).await;
+        assert_eq!(
+            text.unwrap_or_else(explain),
+            "Revisá los datos del comando.",
             "{name} {options}"
         );
+        assert_eq!(requests.load(Ordering::SeqCst), 0, "{name} {options}");
     }
+}
+
+#[test]
+fn every_registered_choice_is_accepted() {
+    for (name, option, others) in [
+        ("silenciar", "tiempo", vec![person(MEMBER)]),
+        ("banear", "borrar", vec![person(MEMBER)]),
+    ] {
+        let registered = json!(options(name));
+        let choices = registered
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|registered| registered["name"] == option)
+            .and_then(|option| option["choices"].as_array())
+            .unwrap();
+        assert!(!choices.is_empty());
+        for choice in choices {
+            let mut sent = others.clone();
+            sent.push(number(option, choice["value"].as_i64().unwrap()));
+            assert!(
+                parse(&command(name, json!(sent))).is_some(),
+                "{name} {choice}"
+            );
+        }
+    }
+    for amount in [1, 100] {
+        let sent = json!([number("cantidad", amount), person(MEMBER)]);
+        assert!(parse(&command("limpiar", sent)).is_some(), "{amount}");
+    }
+    let longest = json!({"name": "motivo", "type": 3, "value": "ñ".repeat(300)});
+    assert!(parse(&command("expulsar", json!([longest, person(MEMBER)]))).is_some());
 }
 
 #[test]
@@ -215,4 +418,20 @@ fn only_a_higher_role_or_the_owner_can_act() {
     assert!(!outranks(&guild, (a, &high), (b, &high)));
     assert!(!outranks(&guild, (a, &[]), (b, &[])));
     assert!(!outranks(&guild, (a, &high), (owner, &[])));
+    assert!(!outranks(&guild, (owner, &high), (owner, &[])));
+    // Un rol desconocido puede ser el más alto. No alcanza con ignorarlo.
+    let unknown = [RoleId::new(10), RoleId::new(999)];
+    assert!(!outranks(&guild, (a, &high), (b, &unknown)));
+    assert!(!outranks(&guild, (a, &unknown), (b, &[])));
+    assert!(outranks(&guild, (owner, &[]), (b, &unknown)));
+}
+
+#[test]
+fn discord_orders_roles_in_the_same_position_by_id() {
+    let answer = fake::guild(&[role("42", 0, 0), role("10", 3, 0), role("20", 3, 0)]);
+    let guild: PartialGuild = serde_json::from_value(answer).unwrap();
+    let (older, newer) = ([RoleId::new(10)], [RoleId::new(20)]);
+    let (a, b) = (UserId::new(104), UserId::new(300));
+    assert!(outranks(&guild, (a, &older), (b, &newer)));
+    assert!(!outranks(&guild, (a, &newer), (b, &older)));
 }
