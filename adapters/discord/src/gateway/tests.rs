@@ -62,6 +62,7 @@ fn gateway(auto_role: u64) -> Gateway {
         cases: None,
         sees_members: true,
         screening: Mutex::default(),
+        safety: Safety::default(),
     }
 }
 
@@ -328,6 +329,9 @@ async fn next_changes(discord: &Discord) -> Vec<String> {
     }
 }
 
+/// Avisos de mensajes. No incluye el permiso para leer su contenido.
+const MESSAGES: u64 = 1 << 9;
+
 const PATIENCE: Duration = Duration::from_secs(10);
 
 fn rejected(result: &serenity::Result<()>) -> bool {
@@ -368,7 +372,7 @@ async fn retrying_without_the_members_intent_keeps_the_same_instance() {
         protection["member"]["permissions"] = json!("32");
         dispatch(&mut socket, 90, "INTERACTION_CREATE", protection).await;
         let mut report = String::new();
-        while !report.contains("Protección") {
+        while !report.contains("Ingresos ·") {
             report = next_changes(&discord).await.concat();
         }
         // Sin los avisos de ingresos no se informa un cero engañoso.
@@ -389,7 +393,7 @@ async fn retrying_without_the_members_intent_keeps_the_same_instance() {
     let both = async { tokio::join!(connection, server) };
     let (result, intents) = timeout(PATIENCE, both).await.unwrap();
     assert!(rejected(&result));
-    assert_eq!(intents, [2, 0]);
+    assert_eq!(intents, [2 | MESSAGES, MESSAGES]);
 }
 
 fn only(vault: Arc<Vault>) -> Private {
@@ -557,7 +561,16 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
     assert_eq!(
         listed(&text),
         [
-            "ayuda", "fuente", "ping", "cumple", "dado", "moneda", "elegir", "equipos", "ticket"
+            "mis-avisos",
+            "ayuda",
+            "fuente",
+            "ping",
+            "cumple",
+            "dado",
+            "moneda",
+            "elegir",
+            "equipos",
+            "ticket"
         ]
     );
     assert!(text.contains("activar antes los saludos"), "{text}");
@@ -867,7 +880,14 @@ async fn pausing_a_module_survives_a_restart_and_keeps_its_settings() {
     for (key, commands) in [
         (
             "moderacion",
-            &["silenciar", "expulsar", "banear", "limpiar"][..],
+            &[
+                "silenciar",
+                "expulsar",
+                "banear",
+                "limpiar",
+                "antispam",
+                "advertencias",
+            ][..],
         ),
         ("avisos", &["bienvenida", "despedida"]),
         ("roles", &["rol-automatico", "panel-roles"]),
@@ -1678,7 +1698,7 @@ async fn retrying_without_the_intent_keeps_the_current_send_and_the_next_ones() 
         hang_up(socket, 4014).await;
         drop(release);
         let (socket, intents) = identified(&listener).await;
-        assert_eq!(intents, 0);
+        assert_eq!(intents, MESSAGES);
         arrivals.recv().await.unwrap();
         while !waiting(&dir).await.is_empty() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1693,4 +1713,271 @@ async fn retrying_without_the_intent_keeps_the_current_send_and_the_next_ones() 
     assert!(rejected(&result));
     let changes = discord.changes();
     assert_eq!(changes.len(), 2, "{changes:?}");
+}
+
+/// Quien modera es 104, con el rol 30, igual que el bot. La persona 300 tiene el rol 20.
+fn moderated(method: &str, path: &str) -> (u16, Value) {
+    match (method, path) {
+        ("GET", "/guilds/42") => {
+            let admin = Permissions::ADMINISTRATOR.bits();
+            (
+                200,
+                fake::guild(&[role("42", 0, 0), role("20", 1, 0), role("30", 3, admin)]),
+            )
+        }
+        ("GET", "/channels/102") => (
+            200,
+            json!({
+                "id": "102", "type": 0, "name": "canal", "position": 0,
+                "guild_id": "42", "permission_overwrites": []
+            }),
+        ),
+        ("GET", "/guilds/42/members/300") => (200, fake::member("300", "20")),
+        ("GET", "/guilds/42/members/101") => (200, fake::member("101", "30")),
+        ("GET", "/guilds/42/members/104") => (200, fake::member("104", "30")),
+        _ => respond(method, path),
+    }
+}
+
+/// Pedido de quien modera, con todos los permisos.
+fn moderator(id: u64, name: &str, action: &str, options: Value) -> Value {
+    let mut input = payload(name);
+    input["id"] = json!(id.to_string());
+    input["member"]["permissions"] = json!("8");
+    input["data"]["options"] = json!([{"name": action, "type": 1, "options": options}]);
+    input["data"]["resolved"] = json!({"users": {"300": {"id": "300", "username": "sample"}}});
+    input
+}
+
+fn warn(id: u64) -> Value {
+    let user = json!({"name": "usuario", "type": 6, "value": "300"});
+    moderator(
+        id,
+        "advertencias",
+        "agregar",
+        json!([user, typed("motivo", "spam")]),
+    )
+}
+
+fn own_warnings(person: &str) -> Value {
+    let mut input = payload("mis-avisos");
+    input["id"] = json!("290");
+    input["member"]["user"]["id"] = json!(person);
+    input
+}
+
+fn confirmation() -> Value {
+    json!([{"name": "confirmar", "type": 5, "value": true}])
+}
+
+fn posted(id: u64) -> Value {
+    let mut message = fake::message();
+    message["id"] = json!(id.to_string());
+    message["guild_id"] = json!("42");
+    message["author"] = json!({"id": "300", "username": "sample"});
+    message
+}
+
+/// Envía un comando por el Gateway y espera su respuesta editada.
+async fn asked(discord: &Discord, socket: &mut Socket, sequence: u64, command: Value) -> String {
+    dispatch(socket, sequence, "INTERACTION_CREATE", command).await;
+    loop {
+        let changes = next_changes(discord).await;
+        let edited = changes.iter().find(|change| change.starts_with("PATCH"));
+        if let Some(answer) = edited {
+            return answer.clone();
+        }
+    }
+}
+
+#[tokio::test]
+async fn retrying_without_members_keeps_the_protection_and_the_warnings() {
+    let (discord, listener) = online_with(moderated).await;
+    let server = async {
+        let (mut socket, first) = identified(&listener).await;
+        start_session(&mut socket).await;
+        let observe = moderator(200, "antispam", "observar", json!([]));
+        let text = asked(&discord, &mut socket, 2, observe).await;
+        assert!(text.contains("Observación activada"), "{text}");
+        let protect = moderator(201, "antispam", "proteger", confirmation());
+        let text = asked(&discord, &mut socket, 3, protect).await;
+        assert!(text.contains("Protección activada"), "{text}");
+        let text = asked(&discord, &mut socket, 4, warn(202)).await;
+        assert!(text.contains("`202`"), "{text}");
+        for step in 0..8 {
+            dispatch(&mut socket, 5 + step, "MESSAGE_CREATE", posted(1000 + step)).await;
+        }
+        for attempt in 0.. {
+            let status = moderator(203 + attempt, "antispam", "estado", json!([]));
+            let text = asked(&discord, &mut socket, 13 + attempt, status).await;
+            if text.contains("medidos · 8") {
+                break;
+            }
+        }
+        hang_up(socket, 4014).await;
+
+        let (mut socket, second) = identified(&listener).await;
+        start_session(&mut socket).await;
+        dispatch(&mut socket, 2, "MESSAGE_CREATE", posted(1008)).await;
+        let changes = next_changes(&discord).await;
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        let deleted = "DELETE /api/v10/channels/102/messages/1008 ";
+        assert!(changes[0].starts_with(deleted), "{changes:?}");
+        let text = asked(&discord, &mut socket, 3, own_warnings("300")).await;
+        assert!(text.contains("`202`"), "{text}");
+        hang_up(socket, 4004).await;
+        [first, second]
+    };
+    let (mode, store) = (public(), Store::fixed(Settings::default()));
+    let (private, stop) = (Private::default(), std::future::pending());
+    let connection = stay_connected(|| discord.client(), GUILD, &mode, &store, private, stop);
+    let both = async { tokio::join!(connection, server) };
+    let (result, intents) = timeout(PATIENCE, both).await.unwrap();
+    assert!(rejected(&result));
+    assert_eq!(intents, [2 | MESSAGES, MESSAGES]);
+}
+
+#[test]
+fn only_the_public_mode_asks_for_messages_and_never_for_their_text() {
+    let private = Mode::Private(UserId::new(104));
+    for (mode, members, expected) in [
+        (&public(), true, 2 | MESSAGES),
+        (&public(), false, MESSAGES),
+        (&private, true, 2),
+        (&private, false, 0),
+    ] {
+        let intents = intents(mode, members);
+        assert_eq!(intents.bits(), expected);
+        assert!(!intents.contains(GatewayIntents::MESSAGE_CONTENT));
+    }
+}
+
+#[tokio::test]
+async fn private_mode_does_not_touch_the_moderation_state() {
+    let discord = Discord::start(moderated).await;
+    discord.http.set_application_id(101.into());
+    let mut gateway = gateway(10);
+    gateway.mode = Mode::Private(UserId::new(104));
+    for input in [
+        moderator(200, "antispam", "observar", json!([])),
+        moderator(201, "antispam", "proteger", confirmation()),
+        warn(202),
+        own_warnings("300"),
+    ] {
+        let command = serde_json::from_value(input).unwrap();
+        let (text, changes) = deferred(&gateway, &command).await;
+        assert!(text.contains(PRIVATE_SAFETY), "{text}");
+        assert!(changes.is_empty(), "{changes:?}");
+    }
+    crate::antispam::tests::arm(&gateway.safety.antispam);
+    for step in 0..12 {
+        let message = serde_json::from_value(posted(1000 + step)).unwrap();
+        gateway.on_message(&discord.http, &message).await;
+    }
+    assert!(discord.changes().is_empty());
+
+    gateway.mode = public();
+    let status = moderator(203, "antispam", "estado", json!([]));
+    let (text, _) = deferred(&gateway, &serde_json::from_value(status).unwrap()).await;
+    assert!(text.contains("medidos · 0"), "{text}");
+    let own = serde_json::from_value(own_warnings("300")).unwrap();
+    let (text, _) = deferred(&gateway, &own).await;
+    assert!(text.contains("No tenés advertencias"), "{text}");
+}
+
+#[tokio::test]
+async fn new_commands_need_their_permissions_and_respect_the_pause() {
+    let discord = Discord::start(moderated).await;
+    let open = gateway(10);
+    // Gestionar servidor o gestionar mensajes por separado no alcanzan para el antispam.
+    for (name, permissions) in [
+        ("antispam", "32"),
+        ("antispam", "8192"),
+        ("advertencias", "8224"),
+    ] {
+        let text = answer(&open, &discord, name, permissions).await;
+        assert!(text.contains("No tenés el permiso"), "{name}: {text}");
+    }
+    let paused = paused(Module::Moderation);
+    for name in ["antispam", "advertencias"] {
+        let text = answer(&paused, &discord, name, "8").await;
+        assert!(text.contains(PAUSED_REPLY), "{name}: {text}");
+    }
+    let own = serde_json::from_value(own_warnings("300")).unwrap();
+    let (text, _) = deferred(&paused, &own).await;
+    assert!(text.contains("No tenés advertencias"), "{text}");
+}
+
+#[tokio::test]
+async fn leaving_the_server_forgets_messages_and_warnings_of_this_community() {
+    let discord = Discord::start(moderated).await;
+    discord.http.set_application_id(101.into());
+    let mut gateway = gateway(10);
+    gateway.store = Store::fixed(Settings::default());
+    crate::antispam::tests::arm(&gateway.safety.antispam);
+    let command = serde_json::from_value(warn(202)).unwrap();
+    gateway.on_command(&discord.http, &command).await;
+    for step in 0..8 {
+        let message = serde_json::from_value(posted(1000 + step)).unwrap();
+        gateway.on_message(&discord.http, &message).await;
+    }
+    discord.changes();
+    let own: CommandInteraction = serde_json::from_value(own_warnings("300")).unwrap();
+    let user = joining(false, false).user;
+    gateway
+        .on_leave(&discord.http, GuildId::new(43), &user)
+        .await;
+    let (text, _) = deferred(&gateway, &own).await;
+    assert!(text.contains("`202`"), "{text}");
+    gateway.on_leave(&discord.http, GUILD, &user).await;
+    let (text, _) = deferred(&gateway, &own).await;
+    assert!(text.contains("No tenés advertencias"), "{text}");
+    let message = serde_json::from_value(posted(1008)).unwrap();
+    gateway.on_message(&discord.http, &message).await;
+    assert!(discord.changes().is_empty());
+}
+
+#[tokio::test]
+async fn expired_messages_are_removed_without_a_session() {
+    use crate::antispam::tests::{arm, fill, is_clean, timed};
+    let discord = Discord::start(moderated).await;
+    let (antispam, time) = timed();
+    let safety = Safety {
+        antispam: Arc::new(antispam),
+        warnings: Arc::default(),
+    };
+    arm(&safety.antispam);
+    fill(&safety.antispam, &discord.http).await;
+    time.store(20_000, std::sync::atomic::Ordering::SeqCst);
+    let upkeep = safety.tidy(Duration::from_millis(5));
+    assert!(
+        timeout(Duration::from_millis(100), upkeep).await.is_err(),
+        "La limpieza no debe terminar"
+    );
+    assert!(is_clean(&safety.antispam, &discord.http).await);
+}
+
+#[tokio::test]
+async fn expired_warnings_are_removed_without_a_session() {
+    use std::sync::atomic::Ordering;
+    let discord = Discord::start(moderated).await;
+    let mut gateway = gateway(10);
+    gateway.store = Store::fixed(Settings::default());
+    let (warnings, seconds) = crate::warnings::tests::controlled();
+    gateway.safety.warnings = warnings;
+    let command = serde_json::from_value(warn(202)).unwrap();
+    gateway.on_command(&discord.http, &command).await;
+    let own: CommandInteraction = serde_json::from_value(own_warnings("300")).unwrap();
+    let (text, _) = deferred(&gateway, &own).await;
+    assert!(text.contains("`202`"), "{text}");
+    seconds.store(24 * 60 * 60, Ordering::SeqCst);
+    let upkeep = gateway.safety.tidy(Duration::from_millis(5));
+    assert!(
+        timeout(Duration::from_millis(100), upkeep).await.is_err(),
+        "La limpieza no debe terminar"
+    );
+    // Con la hora anterior volvería a verse si todavía estuviera en memoria.
+    seconds.store(0, Ordering::SeqCst);
+    let (text, _) = deferred(&gateway, &own).await;
+    assert!(text.contains("No tenés advertencias"), "{text}");
 }

@@ -3,7 +3,10 @@
 //! efectivos a capacidades antes de llamar a la aplicación.
 
 use bot_core::Diagnostics;
-pub use bot_core::{Snapshot, activity, calendar, community, drawing, modules, schedule, support};
+pub use bot_core::{
+    Snapshot, activity, antispam, calendar, community, drawing, modules, schedule, support,
+    warnings,
+};
 use community::CommunityAction;
 use drawing::DrawAction;
 use modules::{Module, Modules};
@@ -28,6 +31,12 @@ pub enum Operation {
     ManageModules,
     /// Recuentos agregados de actividad, sin personas.
     ReadProtection,
+    /// Configura la vigilancia de mensajes en un canal.
+    AntiSpam,
+    /// Solo el equipo de moderación puede gestionar advertencias ajenas.
+    ReviewWarnings,
+    /// Leer las propias sigue disponible durante las pausas de moderación.
+    MyWarnings,
     Community(CommunityAction),
     Schedule(ScheduleAction),
     Draw(DrawAction),
@@ -39,7 +48,7 @@ impl Operation {
     /// Función opcional a la que pertenece. `None` si siempre está disponible.
     pub const fn module(self) -> Option<Module> {
         match self {
-            Self::Moderate(_) => Some(Module::Moderation),
+            Self::Moderate(_) | Self::AntiSpam | Self::ReviewWarnings => Some(Module::Moderation),
             Self::Configure(Setting::Notices) => Some(Module::Notices),
             Self::Configure(Setting::Roles) | Self::ChooseRole => Some(Module::Roles),
             Self::Community(action) => Some(action.module()),
@@ -53,6 +62,7 @@ impl Operation {
             | Self::OwnBirthday
             | Self::ManageModules
             | Self::ReadProtection
+            | Self::MyWarnings
             // Durante una pausa hay que poder revisar y cancelar lo pendiente.
             | Self::Schedule(ScheduleAction::Agenda)
             // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
@@ -99,6 +109,7 @@ impl Capabilities {
             | Operation::GetSource
             | Operation::ChooseRole
             | Operation::OwnBirthday
+            | Operation::MyWarnings
             | Operation::Community(
                 CommunityAction::Dice | CommunityAction::Coin | CommunityAction::Pick,
             )
@@ -113,6 +124,8 @@ impl Capabilities {
             Operation::Configure(Setting::Messages | Setting::Notices) => self.configure_messages,
             Operation::Configure(Setting::Roles) => self.configure_roles,
             Operation::ReadDiagnostics => self.inspect_runtime,
+            Operation::AntiSpam => self.manage_community && self.manage_messages,
+            Operation::ReviewWarnings => self.timeout_members,
             Operation::Moderate(Moderation::Timeout) => self.timeout_members,
             Operation::Moderate(Moderation::Kick) => self.kick_members,
             Operation::Moderate(Moderation::Ban) => self.ban_members,
@@ -200,7 +213,10 @@ impl Application {
             | Operation::Community(_)
             | Operation::Schedule(_)
             | Operation::Draw(_)
-            | Operation::Support(_) => Reply::Authorized,
+            | Operation::Support(_)
+            | Operation::AntiSpam
+            | Operation::ReviewWarnings
+            | Operation::MyWarnings => Reply::Authorized,
         }
     }
 }
@@ -231,7 +247,10 @@ mod tests {
         manage_community: true,
     };
 
-    const OPERATIONS: [Operation; 25] = [
+    const OPERATIONS: [Operation; 28] = [
+        AntiSpam,
+        ReviewWarnings,
+        MyWarnings,
         GetHelp,
         CheckHealth,
         ReadDiagnostics,
@@ -258,6 +277,31 @@ mod tests {
         Support(Scope::Personal),
         Support(Scope::Staff),
     ];
+
+    #[test]
+    fn antispam_requires_both_permissions_and_a_pause_preserves_personal_access() {
+        for mask in 0..8 {
+            let mut access = with(Capabilities {
+                manage_community: mask & 1 != 0,
+                manage_messages: mask & 2 != 0,
+                timeout_members: mask & 4 != 0,
+                ..Capabilities::default()
+            });
+            assert_eq!(access.check(AntiSpam).is_ok(), mask & 3 == 3);
+            assert_eq!(access.check(ReviewWarnings).is_ok(), mask & 4 != 0);
+            assert!(access.check(MyWarnings).is_ok());
+            access.modules.set(Module::Moderation, false);
+            for (action, allowed) in [(AntiSpam, mask & 3 == 3), (ReviewWarnings, mask & 4 != 0)] {
+                let why = if allowed {
+                    Denial::Paused(Module::Moderation)
+                } else {
+                    Denial::Forbidden
+                };
+                assert_eq!(access.check(action), Err(why));
+            }
+            assert!(access.check(MyWarnings).is_ok());
+        }
+    }
 
     #[test]
     fn source_and_health_need_no_privileges() {
@@ -455,6 +499,8 @@ mod tests {
             };
             let paused: &[Operation] = match module {
                 Module::Moderation => &[
+                    AntiSpam,
+                    ReviewWarnings,
                     Moderate(Moderation::Timeout),
                     Moderate(Moderation::Kick),
                     Moderate(Moderation::Ban),

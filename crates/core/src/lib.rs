@@ -2,12 +2,14 @@
 //! Reglas compartidas y diagnóstico, sin E/S ni protocolos de plataforma.
 
 pub mod activity;
+pub mod antispam;
 pub mod calendar;
 pub mod community;
 pub mod drawing;
 pub mod modules;
 pub mod schedule;
 pub mod support;
+pub mod warnings;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};

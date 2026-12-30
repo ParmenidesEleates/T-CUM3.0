@@ -4,7 +4,7 @@ El adaptador usa [Serenity](https://docs.rs/serenity/0.12.5/serenity/) y una con
 
 ## Preparación
 
-1. Creá una aplicación de pruebas en el [portal de Discord](https://discord.com/developers/applications) e instalala en el servidor elegido con los alcances `bot` y `applications.commands`. No le concedas administrador. Activá **Server Members Intent** solo si vas a usar la [bienvenida o el rol automático](bienvenida.md). Dejá desactivados los demás intents privilegiados y no configures una URL de recepción de interacciones.
+1. Creá una aplicación de pruebas en el [portal de Discord](https://discord.com/developers/applications) e instalala en el servidor elegido con los alcances `bot` y `applications.commands`. No le concedas administrador. Activá **Server Members Intent** para recibir ingresos y salidas, incluidos los que permiten [dar roles](bienvenida.md) y retirar advertencias, cumpleaños y casos de quienes se van. Dejá desactivados los demás intents privilegiados. El [antispam](moderacion.md#antispam-y-advertencias) usa eventos de mensajes en modo servidor sin pedir **Message Content Intent**. No configures una URL de recepción de interacciones.
 2. Copiá el ID del servidor usando el modo desarrollador de Discord. Guardá el token del bot de forma privada. No lo envíes al chat, al repositorio ni al historial de comandos.
 3. Para habilitar el uso por otras personas, prepará y revisá la [oferta de fuentes](licencia.md). Usá una URL HTTPS pública estable de la versión exacta, sin credenciales, parámetros ni fragmentos. Para probar en privado dejá la URL vacía.
 4. Compilá el ejecutable antes de cargar el token.

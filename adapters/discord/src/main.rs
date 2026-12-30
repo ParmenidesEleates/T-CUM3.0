@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod admin;
 mod agenda;
+mod antispam;
 mod birthdays;
 mod cases;
 mod community;
@@ -21,6 +22,7 @@ mod settings;
 mod tickets;
 mod translate;
 mod vault;
+mod warnings;
 
 use std::{env, ffi::OsString, io::Write, process::ExitCode};
 

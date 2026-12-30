@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
-    Mode, admin, birthdays, community, configure, drawing, moderation, reminders, tickets,
+    Mode, admin, antispam, birthdays, community, configure, drawing, moderation, reminders,
+    tickets, warnings,
 };
 use bot_application::{
     Capabilities, Denial, Moderation, Operation, Reply, Setting, community::CommunityAction,
@@ -32,6 +33,24 @@ struct Command {
 }
 
 const COMMANDS: &[Command] = &[
+    Command {
+        name: "antispam",
+        description: "Observá o frená ráfagas en este canal.",
+        operation: Operation::AntiSpam,
+        needs: Needs::PublicGateway,
+    },
+    Command {
+        name: "advertencias",
+        description: "Gestioná advertencias temporales.",
+        operation: Operation::ReviewWarnings,
+        needs: Needs::PublicGateway,
+    },
+    Command {
+        name: "mis-avisos",
+        description: "Consultá tus advertencias en privado.",
+        operation: Operation::MyWarnings,
+        needs: Needs::PublicGateway,
+    },
     Command {
         name: "ayuda",
         description: "Consultá los comandos que podés usar.",
@@ -218,6 +237,9 @@ fn setting_permission(setting: Setting) -> Permissions {
 /// Permiso que Discord exige para mostrar el comando. `None` si es para todas las personas.
 fn required(operation: Operation) -> Option<Permissions> {
     match operation {
+        Operation::AntiSpam => Some(Permissions::MANAGE_GUILD | Permissions::MANAGE_MESSAGES),
+        Operation::ReviewWarnings => Some(Permissions::MODERATE_MEMBERS),
+        Operation::MyWarnings => None,
         Operation::ReadDiagnostics
         | Operation::ManageModules
         | Operation::ReadProtection
@@ -256,6 +278,8 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
             .kind(CommandType::ChatInput)
             .description(command.description)
             .set_options(match command.operation {
+                Operation::AntiSpam => antispam::options(),
+                Operation::ReviewWarnings => warnings::options(),
                 Operation::Moderate(_) => moderation::options(command.name),
                 Operation::Configure(_) => configure::options(command.name),
                 Operation::OwnBirthday => birthdays::options(),
@@ -289,7 +313,9 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
     // Los datos de una acción se validan por separado, después de autorizarla.
     if !matches!(
         spec.operation,
-        Operation::Moderate(_)
+        Operation::AntiSpam
+            | Operation::ReviewWarnings
+            | Operation::Moderate(_)
             | Operation::Configure(_)
             | Operation::OwnBirthday
             | Operation::ManageModules

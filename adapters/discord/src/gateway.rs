@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Conexión permanente con Discord. Recibe comandos, botones e ingresos de miembros.
+//! Conexión permanente con Discord. Recibe comandos, botones, ingresos y avisos de mensajes.
 use std::{collections::HashSet, convert::Infallible, io, sync::Arc, time::Duration};
 
 use bot_application::{
@@ -10,8 +10,8 @@ use bot_application::{
 use serenity::all::{
     ClientBuilder, CommandInteraction, ComponentInteraction, Context, CreateAllowedMentions,
     EditInteractionResponse, EventHandler, GatewayError, GatewayIntents, GuildId,
-    GuildMemberUpdateEvent, Http, Interaction, Member, Ready, ResumedEvent, StatusCode, Timestamp,
-    User, UserId,
+    GuildMemberUpdateEvent, Http, Interaction, Member, Message, Ready, ResumedEvent, StatusCode,
+    Timestamp, User, UserId,
 };
 use serenity::async_trait;
 use tokio::{
@@ -20,8 +20,9 @@ use tokio::{
 };
 
 use crate::{
-    Mode, admin, birthdays, cases::CaseStore, community, config, config::Config, configure,
-    drawing, members, moderation, reminders, report, roles, settings::Store,
+    Mode, admin, antispam::AntiSpam, birthdays, cases::CaseStore, community, config,
+    config::Config, configure, drawing, members, moderation, reminders, report, roles,
+    settings::Store,
 };
 use crate::{
     dispatch::Dispatches,
@@ -30,6 +31,7 @@ use crate::{
     tickets,
     translate::{self, Features},
     vault::Vault,
+    warnings::Warnings,
 };
 
 #[cfg(test)]
@@ -39,10 +41,12 @@ pub const NEEDS_INTENT: &str = "\n⚠️ Todavía no va a funcionar. Activá **S
 
 const PAUSED: &str = "\n⏸️ Bienvenida, despedida o roles están en pausa. Consultá `/modulos ver`.";
 
+const PRIVATE_SAFETY: &str = "El antispam y las advertencias no funcionan en la prueba privada.";
+
 /// Margen para despedirse de Discord y terminar los envíos antes de guardar lo pendiente.
 const CLOSING: Duration = Duration::from_secs(3);
 
-/// Pausa entre dos limpiezas de los casos vencidos.
+/// Pausa entre dos limpiezas de los datos vencidos.
 const UPKEEP: Duration = Duration::from_secs(60);
 
 struct Gateway {
@@ -62,6 +66,41 @@ struct Gateway {
     sees_members: bool,
     /// Personas que todavía no aceptaron las reglas. Reciben el rol automático al hacerlo.
     screening: Mutex<HashSet<UserId>>,
+    safety: Safety,
+}
+
+/// Estado temporal de moderación. Se conserva al reconectar y nunca se escribe en el disco.
+#[derive(Clone, Default)]
+struct Safety {
+    antispam: Arc<AntiSpam>,
+    warnings: Arc<Warnings>,
+}
+
+impl Safety {
+    async fn depart(&self, user: UserId) {
+        self.antispam.depart(user);
+        self.warnings.depart(user).await;
+    }
+
+    /// Retira los datos vencidos de forma periódica. No necesita una sesión.
+    async fn tidy(&self, every: Duration) -> Infallible {
+        loop {
+            sleep(every).await;
+            self.antispam.cleanup();
+            self.warnings.cleanup().await;
+        }
+    }
+}
+
+/// Los mensajes llegan sin su texto. La prueba privada no los pide.
+fn intents(mode: &Mode, sees_members: bool) -> GatewayIntents {
+    let mut intents = GatewayIntents::empty();
+    intents.set(GatewayIntents::GUILD_MEMBERS, sees_members);
+    intents.set(
+        GatewayIntents::GUILD_MESSAGES,
+        matches!(mode, Mode::Public(_)),
+    );
+    intents
 }
 
 /// La prueba privada no lee, modifica ni publica la agenda.
@@ -180,6 +219,19 @@ impl Gateway {
                 Some(cases) => tickets::run(command, scope, cases).await,
                 None => translate::without_support(&self.mode).into(),
             }),
+            Operation::AntiSpam | Operation::ReviewWarnings | Operation::MyWarnings
+                if matches!(self.mode, Mode::Private(_)) =>
+            {
+                Ok(PRIVATE_SAFETY.into())
+            }
+            Operation::AntiSpam => {
+                let antispam = &self.safety.antispam;
+                antispam.run(http, command, self.guild, &self.store).await
+            }
+            Operation::ReviewWarnings | Operation::MyWarnings => {
+                let warnings = &self.safety.warnings;
+                warnings.run(http, command, self.guild, &self.store).await
+            }
             _ => {
                 let birthdays = self.vault.is_some();
                 let modules = self.store.status().modules;
@@ -264,11 +316,21 @@ impl Gateway {
         }
     }
 
+    async fn on_message(&self, http: &Http, message: &Message) {
+        if matches!(self.mode, Mode::Public(_)) {
+            let antispam = &self.safety.antispam;
+            antispam
+                .receive(http, message, self.guild, &self.store)
+                .await;
+        }
+    }
+
     async fn on_leave(&self, http: &Http, guild: GuildId, user: &User) {
         if guild != self.guild {
             return;
         }
         self.screening.lock().await.remove(&user.id);
+        self.safety.depart(user.id).await;
         if let Some(vault) = &self.vault
             && let Err(error) = vault.remove_departed(user.id).await
         {
@@ -308,6 +370,10 @@ impl EventHandler for Gateway {
             }
             _ => {}
         }
+    }
+
+    async fn message(&self, ctx: Context, message: Message) {
+        self.on_message(&ctx.http, &message).await;
     }
 
     async fn guild_member_addition(&self, ctx: Context, member: Member) {
@@ -478,6 +544,7 @@ async fn connect(
     // Un reintento de conexión es la misma instancia. Conserva sus recuentos y sus tareas.
     let (app, activity) = (Arc::<Application>::default(), Arc::<Activity>::default());
     let ready = Arc::<Notify>::default();
+    let safety = Safety::default();
     let api = http();
     let dispatches = Dispatches::default();
     let publications = async {
@@ -496,20 +563,15 @@ async fn connect(
     };
     let tasks = async {
         let upkeep = tidy(private.cases.as_deref());
-        tokio::select! { never = publications => never, never = upkeep => never }
+        tokio::select! { never = publications => never, never = upkeep => never, never = safety.tidy(UPKEEP) => never }
     };
     tokio::pin!(tasks);
     let mut sees_members = true;
     // Toda salida definitiva pasa por el cierre de abajo. No usar `return` ni `?` acá.
     let (result, shards) = loop {
-        let intents = if sees_members {
-            GatewayIntents::GUILD_MEMBERS
-        } else {
-            GatewayIntents::empty()
-        };
         let mut shards = None;
         let session = async {
-            let mut client = ClientBuilder::new_with_http(http(), intents)
+            let mut client = ClientBuilder::new_with_http(http(), intents(mode, sees_members))
                 .event_handler(Gateway {
                     app: app.clone(),
                     activity: activity.clone(),
@@ -521,6 +583,7 @@ async fn connect(
                     cases: private.cases.clone(),
                     sees_members,
                     screening: Mutex::default(),
+                    safety: safety.clone(),
                 })
                 .await?;
             shards = Some(client.shard_manager.clone());

@@ -8,6 +8,7 @@ use crate::{Mode, birthdays, settings::UNSAVED};
 /// Lo que un comando necesita de la instancia, además del permiso de la persona.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Needs {
+    PublicGateway,
     Nothing,
     /// Actuar sobre el servidor o consultar sus ajustes.
     Token,
@@ -58,7 +59,7 @@ impl Features {
     fn offers(&self, needs: Needs) -> bool {
         match needs {
             Needs::Nothing => true,
-            Needs::Token => self.acts,
+            Needs::Token | Needs::PublicGateway => self.acts,
             Needs::Notices => self.acts && self.saves,
             Needs::Vault => self.acts && self.birthdays,
             Needs::Agenda => self.acts && self.agenda,
@@ -71,7 +72,11 @@ impl Features {
 pub fn text(access: Access, mode: &Mode, features: &Features) -> String {
     let commands: Vec<_> = COMMANDS
         .iter()
-        .filter(|command| access.check(command.operation).is_ok() && features.offers(command.needs))
+        .filter(|command| {
+            access.check(command.operation).is_ok()
+                && features.offers(command.needs)
+                && (command.needs != Needs::PublicGateway || matches!(mode, Mode::Public(_)))
+        })
         .collect();
     let notes = notes(access, &commands, mode, features);
     let mark = |command: &Command| {
@@ -122,9 +127,7 @@ fn notes(access: Access, commands: &[&Command], mode: &Mode, features: &Features
         .iter()
         .any(|command| matches!(command.operation, Operation::Moderate(_)))
     {
-        add(
-            "Para moderar necesito tu mismo permiso y, si actúo sobre una persona, un rol por encima del suyo.",
-        );
+        add("Para moderar necesito permisos y jerarquía.");
     }
     if !features.acts {
         add(

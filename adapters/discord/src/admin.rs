@@ -154,7 +154,7 @@ pub fn report(counts: Counts, sees_joins: bool) -> String {
         "sin datos de ingresos en esta instancia".into()
     };
     format!(
-        "**Protección en modo observación**\nComandos · {} en {COMMAND_WINDOW} s · umbral {COMMAND_THRESHOLD} · {}\nIngresos · {joins}\nEstos recuentos son temporales. No se aplican sanciones automáticas.",
+        "**Observación de comandos e ingresos**\nComandos · {} en {COMMAND_WINDOW} s · umbral {COMMAND_THRESHOLD} · {}\nIngresos · {joins}\nEstos recuentos son temporales y no generan sanciones. El filtro de mensajes se configura por separado en cada canal.",
         counts.commands,
         signal(counts.command_burst())
     )
