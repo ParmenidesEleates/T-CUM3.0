@@ -14,7 +14,7 @@ ALLOWED = {
     "Unicode-3.0",
 }
 # Alternativas conocidas. Solo se acepta la dependencia si hay otra vía permitida.
-ALTERNATIVE_ONLY = {"Unlicense", "0BSD", "BSL-1.0", "LGPL-2.1-or-later"}
+ALTERNATIVE_ONLY = {"Unlicense", "0BSD", "BSD-1-Clause", "BSL-1.0", "LGPL-2.1-or-later"}
 
 
 def choose(expression: str, package: str = "") -> str | None:

@@ -2,7 +2,7 @@
 
 El mismo ejecutable estático funciona en Debian, Arch Linux, Fedora, Alpine y sus derivados, en equipos x86_64 y ARM64. Con systemd 250 o posterior podés instalarlo como servicio. Debian 12 ya cumple ese requisito.
 
-En este modo el bot usa el token de tu aplicación. Instalalo solo en un equipo de confianza, porque quien administra el equipo puede acceder al token. No lo tengas activo en dos equipos a la vez.
+Esta guía instala el bot con el token de tu aplicación. Si otra persona administra el equipo, usá el [modo HTTP](http.md), que no lo necesita. Instalalo solo en un equipo de confianza, porque quien administra el equipo puede acceder al token. No lo tengas activo en dos equipos a la vez.
 
 ## Compilar
 

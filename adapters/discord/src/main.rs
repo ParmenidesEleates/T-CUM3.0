@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod config;
+mod http;
 mod translate;
 
 use std::{env, process::ExitCode, time::Duration};
@@ -13,7 +14,7 @@ use serenity::async_trait;
 use tokio::time::timeout;
 use url::Url;
 
-use config::Config;
+use config::{Config, HttpConfig};
 
 struct Gateway {
     app: Application,
@@ -131,13 +132,37 @@ async fn run(config: Config) -> serenity::Result<()> {
     }
 }
 
+async fn serve(mode: &str) -> ExitCode {
+    let config = match HttpConfig::load() {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(2);
+        }
+    };
+    if mode == "check" {
+        println!("Formato de configuración HTTP válido. Sin conexión ni verificación remota.");
+        return ExitCode::SUCCESS;
+    }
+    match http::serve(config).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => {
+            eprintln!("No se pudo abrir el puerto local. Revisá BOT_LISTEN y si ya está en uso.");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let mode = args.next().unwrap_or_default();
-    if !matches!(mode.as_str(), "check" | "register" | "run") || args.next().is_some() {
-        eprintln!("Uso: bot-discord <check|register|run>");
+    if !matches!(mode.as_str(), "check" | "register" | "run" | "serve") || args.next().is_some() {
+        eprintln!("Uso: bot-discord <check|register|run|serve>");
         return ExitCode::from(2);
+    }
+    if mode == "serve" || mode == "check" && HttpConfig::is_selected() {
+        return serve(&mode).await;
     }
     let config = match Config::load() {
         Ok(config) => config,

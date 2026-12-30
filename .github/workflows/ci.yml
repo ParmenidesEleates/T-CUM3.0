@@ -80,7 +80,7 @@ jobs:
         run: |
           cargo build --release --locked --target "$TARGET" -p bot-discord
           mkdir paquete
-          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md LICENSE paquete/
+          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md docs/http.md LICENSE paquete/
           chmod 755 paquete/bot-discord paquete/instalar.sh
           file paquete/bot-discord
           if readelf -d paquete/bot-discord | grep NEEDED; then exit 1; fi
@@ -113,11 +113,33 @@ jobs:
           grep -q 'HTTP 401' registro.txt
           if grep -q token-falso registro.txt; then exit 1; fi
 
+      - name: Probar el modo HTTP aislado y sin token
+        run: |
+          sudo systemctl stop t-cum3.service
+          openssl genpkey -algorithm ed25519 -out clave.pem
+          public_key=$(openssl pkey -in clave.pem -pubout -outform DER | tail -c 32 | xxd -p -c 64)
+          printf '42\nhttps://example.org/fuentes.zip\n%s\n' "$public_key" | sudo bash paquete/instalar.sh --http
+          if sudo test -e /etc/credstore.encrypted/t-cum3.discord_token; then echo 'Quedó el token'; exit 1; fi
+          systemd-analyze verify /etc/systemd/system/t-cum3.service
+          systemctl show t-cum3 -p IPAddressAllow -p IPAddressDeny
+          body='{"type":1,"id":"1","application_id":"2","token":"falso","version":1}'
+          time=$(date +%s)
+          printf '%s%s' "$time" "$body" > mensaje
+          signature=$(openssl pkeyutl -sign -rawin -inkey clave.pem -in mensaje | xxd -p -c 128)
+          send() {
+            curl -sS --retry 5 --retry-connrefused -w ' %{http_code}' -H "X-Signature-Ed25519: $1" \
+              -H "X-Signature-Timestamp: $time" -d "$body" http://127.0.0.1:8787/discord
+          }
+          test "$(send "$signature")" = '{"type":1} 200'
+          test "$(send "$(printf '0%.0s' $(seq 128))")" = ' 401'
+          sudo systemctl stop t-cum3.service
+          test "$(systemctl show t-cum3 -p Result --value)" = success
+
       - name: Desinstalar sin dejar la credencial
         if: always()
         run: |
           sudo bash paquete/instalar.sh --desinstalar
-          for path in /etc/t-cum3.env /etc/credstore.encrypted/t-cum3.discord_token /usr/local/bin/bot-discord /etc/systemd/system/t-cum3.service; do
+          for path in /etc/t-cum3.env /etc/credstore.encrypted/t-cum3.discord_token /usr/local/bin/bot-discord /etc/systemd/system/t-cum3.service /etc/systemd/system/t-cum3.service.d; do
             if sudo test -e "$path"; then echo "Quedó $path"; exit 1; fi
           done
 

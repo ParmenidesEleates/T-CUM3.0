@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use serenity::all::{Interaction, UserId};
 use url::Url;
 
-const GUILD: GuildId = GuildId::new(42);
+pub const GUILD: GuildId = GuildId::new(42);
 
-fn payload(name: &str) -> Value {
+pub fn payload(name: &str) -> Value {
     json!({
         "type": 2, "id": "100", "application_id": "101",
         "guild_id": "42", "channel_id": "102", "context": 0,

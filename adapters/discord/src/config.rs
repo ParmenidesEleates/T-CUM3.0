@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::{env, fs, num::NonZeroU64, path::Path};
+use std::{env, fs, net::SocketAddr, num::NonZeroU64, path::Path};
 
-use serenity::all::GuildId;
+use serenity::{all::GuildId, interactions_endpoint::Verifier};
 use url::Url;
 
 // No implementar Debug. Este objeto contiene las credenciales de la conexión.
@@ -22,14 +22,100 @@ fn find_token(from_env: String, credentials: Option<&Path>) -> String {
         .unwrap_or_default()
 }
 
+fn load_token() -> String {
+    let credentials = env::var_os("CREDENTIALS_DIRECTORY");
+    find_token(
+        env::var("DISCORD_TOKEN").unwrap_or_default(),
+        credentials.as_deref().map(Path::new),
+    )
+}
+
+fn parse_guild(guild: &str) -> Result<GuildId, &'static str> {
+    guild
+        .parse::<NonZeroU64>()
+        .map(GuildId::from)
+        .map_err(|_| "DISCORD_GUILD_ID debe ser un ID numérico positivo.")
+}
+
+fn parse_source(source: &str) -> Result<Url, &'static str> {
+    const BAD_URL: &str = "BOT_SOURCE_URL debe apuntar por HTTPS al código de esta versión, sin credenciales ni parámetros.";
+    let url = Url::parse(source).map_err(|_| BAD_URL)?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.as_str().len() > 1024
+        || source.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(BAD_URL);
+    }
+    Ok(url)
+}
+
+/// Configuración del modo HTTP. No contiene secretos.
+pub struct HttpConfig {
+    pub verifier: Verifier,
+    pub guild: GuildId,
+    pub source: Url,
+    pub listen: SocketAddr,
+}
+
+impl HttpConfig {
+    pub fn is_selected() -> bool {
+        env::var_os("DISCORD_PUBLIC_KEY").is_some_and(|key| !key.is_empty())
+    }
+
+    pub fn load() -> Result<Self, &'static str> {
+        Self::parse(
+            &load_token(),
+            &env::var("DISCORD_PUBLIC_KEY").unwrap_or_default(),
+            &env::var("DISCORD_GUILD_ID").unwrap_or_default(),
+            &env::var("BOT_SOURCE_URL").unwrap_or_default(),
+            &env::var("BOT_LISTEN").unwrap_or_default(),
+        )
+    }
+
+    fn parse(
+        token: &str,
+        key: &str,
+        guild: &str,
+        source: &str,
+        listen: &str,
+    ) -> Result<Self, &'static str> {
+        if !token.is_empty() {
+            return Err(
+                "El modo HTTP no usa el token. Quitá DISCORD_TOKEN y la credencial de este equipo.",
+            );
+        }
+        const BAD_KEY: &str = "DISCORD_PUBLIC_KEY debe ser la clave pública de la aplicación, de 64 dígitos hexadecimales.";
+        if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(BAD_KEY);
+        }
+        let mut bytes = [0; 32];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&key[2 * i..2 * i + 2], 16).map_err(|_| BAD_KEY)?;
+        }
+        let listen = if listen.is_empty() {
+            "127.0.0.1:8787"
+        } else {
+            listen
+        };
+        Ok(Self {
+            verifier: Verifier::try_new(bytes).map_err(|_| BAD_KEY)?,
+            guild: parse_guild(guild)?,
+            source: parse_source(source)?,
+            listen: listen.parse().map_err(
+                |_| "BOT_LISTEN debe ser una dirección y un puerto, como 127.0.0.1:8787.",
+            )?,
+        })
+    }
+}
+
 impl Config {
     pub fn load() -> Result<Self, &'static str> {
-        let credentials = env::var_os("CREDENTIALS_DIRECTORY");
         Self::parse(
-            find_token(
-                env::var("DISCORD_TOKEN").unwrap_or_default(),
-                credentials.as_deref().map(Path::new),
-            ),
+            load_token(),
             &env::var("DISCORD_GUILD_ID").unwrap_or_default(),
             &env::var("BOT_SOURCE_URL").unwrap_or_default(),
         )
@@ -41,33 +127,13 @@ impl Config {
                 "Falta DISCORD_TOKEN o la credencial discord_token, o contiene caracteres inválidos.",
             );
         }
-        let guild = guild
-            .parse::<NonZeroU64>()
-            .map(GuildId::from)
-            .map_err(|_| "DISCORD_GUILD_ID debe ser un ID numérico positivo.")?;
-        if source.is_empty() {
-            return Ok(Self {
-                token,
-                guild,
-                source: None,
-            });
-        }
-        const BAD_URL: &str = "BOT_SOURCE_URL debe apuntar por HTTPS al código de esta versión, sin credenciales ni parámetros.";
-        let url = Url::parse(source).map_err(|_| BAD_URL)?;
-        if url.scheme() != "https"
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.as_str().len() > 1024
-            || source.chars().any(|c| c.is_control() || c.is_whitespace())
-        {
-            return Err(BAD_URL);
-        }
         Ok(Self {
             token,
-            guild,
-            source: Some(url),
+            guild: parse_guild(guild)?,
+            source: match source {
+                "" => None,
+                source => Some(parse_source(source)?),
+            },
         })
     }
 }
@@ -82,6 +148,25 @@ mod tests {
         let cfg = Config::parse("test".into(), "42", SOURCE).unwrap();
         assert_eq!(cfg.guild.get(), 42);
         assert_eq!(cfg.source.unwrap().as_str(), SOURCE);
+    }
+
+    #[test]
+    fn http_mode_needs_a_public_key_and_rejects_a_token() {
+        let key = "67c6bd767ca099e79efac9fcce4d2022a63bf7dea780e7f3d813f694c1597089";
+        let cfg = HttpConfig::parse("", key, "42", SOURCE, "").unwrap();
+        assert_eq!(cfg.listen.to_string(), "127.0.0.1:8787");
+        let error = HttpConfig::parse("secreto", key, "42", SOURCE, "").err();
+        assert!(error.is_some_and(|text| text.contains("no usa el token")));
+        for (key, guild, source, listen) in [
+            ("", "42", SOURCE, ""),
+            (&key[1..], "42", SOURCE, ""),
+            (&key.replace("67", "+7"), "42", SOURCE, ""),
+            (key, "0", SOURCE, ""),
+            (key, "42", "", ""),
+            (key, "42", SOURCE, "8787"),
+        ] {
+            assert!(HttpConfig::parse("", key, guild, source, listen).is_err());
+        }
     }
 
     #[test]
