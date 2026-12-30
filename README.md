@@ -2,9 +2,9 @@
 
 <img src="assets/logo.png" width="108" align="right" alt="Mancha de leche blanca sobre fondo negro">
 
-**Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y mantiene el diagnóstico en memoria. La versión 0.1.1 funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
+**Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y mantiene el diagnóstico en memoria. La versión 0.2.0 funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.1.1) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.2.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
@@ -12,9 +12,13 @@
 | --- | --- | --- |
 | `/ping` | Miembros con acceso a comandos | Confirma que el bot responde |
 | `/estado` | Gestión del servidor o administración | Tiempo activo, solicitudes aceptadas y denegadas, sesiones y reanudaciones |
+| `/silenciar`, `/desilenciar` | Aislar temporalmente a miembros | Impide que una persona escriba o hable durante el tiempo elegido, o lo revierte |
+| `/expulsar` | Expulsar miembros | Saca a una persona del servidor |
+| `/banear`, `/desbanear` | Banear miembros | Impide que una persona vuelva a entrar, o lo revierte |
+| `/limpiar` | Gestionar mensajes | Borra hasta 100 mensajes recientes del canal |
 | `/fuente` | Miembros con acceso a comandos | Código de la versión, licencia, privacidad, términos y contacto |
 
-Solo quien ejecuta el comando ve su respuesta. El bot no lee las conversaciones de los canales. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
+Solo quien ejecuta el comando ve su respuesta. El bot no lee las conversaciones de los canales, salvo la lista de mensajes recientes que consulta al ejecutar `/limpiar`. La [guía de moderación](docs/moderacion.md) explica los permisos y límites. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
 
 ## Probar sin Discord
 
@@ -36,7 +40,7 @@ La segunda ejecución simula una reanudación y permite ver los contadores. Sin 
 
 En Linux, después de los pasos 1 y 2, seguí la [guía de instalación como servicio](docs/linux.md). Si otra persona aloja tu copia, el [modo HTTP](docs/http.md) funciona sin darle el token.
 
-El inicio para el servidor apunta a las fuentes oficiales de la versión 0.1.1. Si cambiaste el código o administrás una instalación independiente, revisá [las fuentes y políticas](docs/discord.md) antes de habilitar el bot. Nunca compartas el token en GitHub ni por chat.
+El inicio para el servidor apunta a las fuentes oficiales de la versión 0.2.0. Si cambiaste el código o administrás una instalación independiente, revisá [las fuentes y políticas](docs/discord.md) antes de habilitar el bot. Nunca compartas el token en GitHub ni por chat.
 
 ## Arquitectura
 
