@@ -13,7 +13,7 @@ Quien controla un equipo puede leer su memoria. Elegí a alguien de confianza pa
 ## Antes de empezar
 
 - Usá una aplicación de Discord propia. Al configurar la dirección HTTP, los comandos dejan de llegar a las instancias que usan el token.
-- El bot aparece desconectado en la lista de miembros, aunque responda. Este modo no recibe mensajes, ingresos ni otros eventos, y no puede moderar, dar la bienvenida ni repartir roles.
+- El bot aparece desconectado en la lista de miembros, aunque responda. Este modo no recibe mensajes, ingresos ni otros eventos, y no puede moderar, dar la bienvenida, repartir roles ni saludar cumpleaños.
 - Necesitás un dominio con HTTPS que apunte al equipo.
 
 ## 1. Registrar los comandos
@@ -30,7 +30,7 @@ Copiá la **Public Key** de **General Information** en el [portal de Discord](ht
 sudo bash deploy/linux/instalar.sh --http target/release/bot-discord
 ```
 
-El servicio escucha en `127.0.0.1:8787` y systemd le bloquea las conexiones con otros equipos. Si había un token guardado por una instalación anterior, el instalador lo borra.
+El servicio escucha en `127.0.0.1:8787` y systemd le bloquea las conexiones con otros equipos. Si una instalación anterior guardó el token o fechas de cumpleaños, el instalador los borra.
 
 En Windows y otros sistemas, definí las variables y ejecutá `serve`. El bot no arranca si encuentra un token.
 

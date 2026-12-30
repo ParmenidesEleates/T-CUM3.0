@@ -1,6 +1,6 @@
 # Cumpleaños
 
-Estado: propuesta, pendiente de aprobación · 30 de diciembre de 2026
+Estado: aprobado · 30 de diciembre de 2026
 
 ## Para qué
 
@@ -30,12 +30,12 @@ El saludo inicial es `🎂 ¡Feliz CUMpleaños, {personas}!`.
 - Nadie puede cargar, consultar ni listar la fecha de otra persona, tampoco la administración.
 - `/cumple guardar` se rechaza si los saludos están desactivados. Así no se juntan datos sin uso. `/cumple ver` y `/cumple borrar` funcionan siempre.
 - La fecha se borra cuando la persona sale del servidor. Si el bot estaba apagado o le falta **Server Members Intent**, se borra el día de su cumpleaños, al comprobar que ya no está. En ese caso puede quedar guardada hasta un año.
-- `hora` va de 0 a 23 y empieza en 9. `zona` es la diferencia en horas con UTC, de -12 a 14. Es obligatoria, porque el equipo puede estar en otro país. No sigue el horario de verano ni admite zonas con media hora.
+- `hora` va de 0 a 23 y empieza en 9. `zona` es la diferencia en horas con UTC, y se elige de una lista entre -11 y 13. Es obligatoria, porque el equipo puede estar en otro país. No sigue el horario de verano ni admite zonas con media hora.
 - El texto debe incluir `{personas}`, que se reemplaza por las menciones. También acepta `{servidor}` y `\n`.
 - El bot saluda una vez por día, a la hora elegida o después si estaba apagado, siempre que siga siendo el mismo día en esa zona.
 - Quien guarda la fecha de hoy después del saludo lo recibe el año siguiente. El bot lo aclara.
 - El 29 de febrero se saluda el 28 en los años no bisiestos.
-- El saludo solo notifica a quienes cumplen. Si son más de 50, se reparte en varios mensajes.
+- El saludo solo notifica a quienes cumplen. Si son más de 30, se reparte en varios mensajes.
 
 ## Formas de guardar las fechas
 
@@ -60,7 +60,7 @@ La fecha del último saludo se guarda en los ajustes. No es un dato personal.
 
 - **Aplicación:** una operación nueva para la fecha propia, permitida a cualquier miembro. `/cumple-avisos` usa el permiso de mensajes que ya existe.
 - **Adaptador de Discord:** un módulo para el archivo cifrado y otro para los comandos y el saludo. Una tarea revisa la hora cada minuto mientras el bot está conectado en modo servidor.
-- Antes de saludar se comprueba que cada persona siga en el servidor. Si Discord no responde, se reintenta al minuto siguiente. Cada mensaje lleva un identificador del día para que Discord descarte un reintento repetido.
+- Antes de saludar se comprueba que cada persona siga en el servidor. Si Discord no responde, se reintenta al minuto siguiente. Si rechaza el mensaje, por ejemplo por falta de permisos, se reintenta a la hora. Cada mensaje lleva un identificador del día para que Discord descarte un reintento repetido.
 - El modo HTTP y la prueba privada no ofrecen cumpleaños.
 
 ## Cómo se comprueba

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod birthdays;
 mod config;
 mod configure;
 #[cfg(test)]
@@ -10,6 +11,7 @@ mod moderation;
 mod roles;
 mod settings;
 mod translate;
+mod vault;
 
 use std::{env, process::ExitCode};
 
@@ -109,6 +111,9 @@ async fn main() -> ExitCode {
         "register" => ("registrar comandos", register(config).await),
         "run" => ("ejecutar el bot", gateway::run(config, store).await),
         _ => {
+            if config::data_key().is_ok() {
+                println!("Clave de los cumpleaños válida.");
+            }
             println!("Formato de configuración válido. Sin conexión ni verificación remota.");
             return ExitCode::SUCCESS;
         }

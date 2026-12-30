@@ -45,6 +45,15 @@ pub fn guild(roles: &[Value]) -> Value {
     })
 }
 
+pub fn message() -> Value {
+    json!({
+        "id": "500", "channel_id": "102", "content": "", "type": 0,
+        "author": {"id": "101", "username": "bot"}, "timestamp": "2026-01-01T00:00:00Z",
+        "edited_timestamp": null, "tts": false, "mention_everyone": false, "mentions": [],
+        "mention_roles": [], "attachments": [], "embeds": [], "pinned": false
+    })
+}
+
 pub fn member(id: &str, role: &str) -> Value {
     json!({
         "user": {"id": id, "username": "sample"}, "roles": [role],

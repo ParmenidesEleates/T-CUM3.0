@@ -53,7 +53,7 @@ fn respond(method: &str, path: &str) -> (u16, Value) {
                 }),
             )
         }
-        _ => (200, json!({"id": "500"})),
+        _ => (200, fake::message()),
     }
 }
 
@@ -111,6 +111,7 @@ async fn run(discord: &Discord, store: &Store, name: &str, options: Value) -> St
         GUILD,
         store,
         WARNING,
+        true,
     )
     .await
     .unwrap_or_else(explain)
@@ -146,6 +147,76 @@ async fn notices_are_saved_previewed_and_disabled() {
     assert_eq!(store.get().await, Settings::default());
     // Configurar no publica nada en el servidor.
     assert!(discord.changes().is_empty());
+}
+
+#[tokio::test]
+async fn birthday_greetings_keep_their_text_hour_and_last_day() {
+    let discord = Discord::start(respond).await;
+    let (_folder, store) = Folder::new("saludos");
+    let number = |name: &str, value: i64| json!({"name": name, "type": 4, "value": value});
+    let options = on(json!([channel("200"), number("zona", -3)]));
+    let text = run(&discord, &store, "cumple-avisos", options).await;
+    assert!(
+        text.starts_with(
+            "Listo. A las 9 h (UTC-3) voy a publicar en <#200>:\n🎂 ¡Feliz CUMpleaños, <@104>!"
+        ),
+        "{text}"
+    );
+    let options = on(json!([
+        channel("200"),
+        number("zona", -3),
+        number("hora", 0),
+        string("Hola {personas}")
+    ]));
+    run(&discord, &store, "cumple-avisos", options).await;
+    store
+        .change(|s| s.birthdays.as_mut().unwrap().greeted = Some("2026-12-30".into()))
+        .await
+        .unwrap();
+    let options = on(json!([channel("203"), number("zona", 13)]));
+    run(&discord, &store, "cumple-avisos", options).await;
+    let expected = Greeting {
+        channel: ChannelId::new(203),
+        text: "Hola {personas}".into(),
+        hour: 0,
+        offset: 13,
+        greeted: Some("2026-12-30".into()),
+    };
+    assert_eq!(store.get().await.birthdays, Some(expected.clone()));
+
+    for wrong in ["Hola", "{personas} {personas}"] {
+        let options = on(json!([channel("200"), number("zona", 0), string(wrong)]));
+        let text = run(&discord, &store, "cumple-avisos", options).await;
+        assert!(text.contains("una sola vez"), "{text}");
+    }
+    let options = on(json!([channel("201"), number("zona", 0)]));
+    let text = run(&discord, &store, "cumple-avisos", options).await;
+    assert!(text.starts_with("No puedo escribir"), "{text}");
+    assert_eq!(store.get().await.birthdays, Some(expected));
+
+    // Los cumpleaños no necesitan los avisos de ingreso.
+    let text = run(&discord, &store, "ajustes", json!([])).await;
+    assert!(
+        text.contains("**Cumpleaños** en <#203> a las 0 h (UTC+13)"),
+        "{text}"
+    );
+    assert!(!text.contains(WARNING));
+    run(&discord, &store, "cumple-avisos", off()).await;
+    assert_eq!(store.get().await, Settings::default());
+
+    for options in [
+        json!([channel("200")]),
+        json!([number("zona", 0)]),
+        json!([channel("200"), number("zona", 14)]),
+        json!([channel("200"), number("zona", 0), number("hora", 24)]),
+        json!([channel("200"), number("zona", 0), number("hora", -1)]),
+    ] {
+        assert_eq!(
+            parse(&command("cumple-avisos", on(options.clone()))),
+            None,
+            "{options}"
+        );
+    }
 }
 
 #[tokio::test]

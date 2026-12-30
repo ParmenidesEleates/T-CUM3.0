@@ -95,6 +95,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "percent-encoding",
+ "ring",
  "serde",
  "serde_json",
  "serenity",

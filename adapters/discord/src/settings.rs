@@ -17,12 +17,24 @@ pub struct Notice {
     pub text: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Greeting {
+    pub channel: ChannelId,
+    pub text: String,
+    pub hour: u8,
+    /// Horas de diferencia con UTC.
+    pub offset: i8,
+    /// Último día con saludo, para no repetirlo.
+    pub greeted: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub welcome: Option<Notice>,
     pub farewell: Option<Notice>,
     pub auto_role: Option<RoleId>,
+    pub birthdays: Option<Greeting>,
 }
 
 #[derive(Clone)]
@@ -31,13 +43,17 @@ pub struct Store {
     current: Arc<Mutex<Settings>>,
 }
 
+/// `STATE_DIRECTORY` es la carpeta privada que systemd asigna al servicio.
+pub fn directory() -> Option<PathBuf> {
+    ["BOT_DATA_DIR", "STATE_DIRECTORY"]
+        .into_iter()
+        .find_map(|name| env::var_os(name).filter(|value| !value.is_empty()))
+        .map(PathBuf::from)
+}
+
 impl Store {
-    /// `STATE_DIRECTORY` es la carpeta privada que systemd asigna al servicio.
     pub fn open(guild: GuildId) -> Result<Self, &'static str> {
-        let directory = ["BOT_DATA_DIR", "STATE_DIRECTORY"]
-            .into_iter()
-            .find_map(|name| env::var_os(name).filter(|value| !value.is_empty()));
-        Self::at(directory.as_deref().map(Path::new), guild)
+        Self::at(directory().as_deref(), guild)
     }
 
     pub fn at(directory: Option<&Path>, guild: GuildId) -> Result<Self, &'static str> {
@@ -77,20 +93,23 @@ impl Store {
         let mut current = self.current.lock().await;
         let mut next = current.clone();
         change(&mut next);
-        save(path, &next).map_err(|_| "No pude guardar los ajustes en el equipo del bot.")?;
+        serde_json::to_vec_pretty(&next)
+            .map_err(io::Error::from)
+            .and_then(|data| replace(path, &data))
+            .map_err(|_| "No pude guardar los ajustes en el equipo del bot.")?;
         *current = next;
         Ok(())
     }
 }
 
 /// Escribe una copia y la renombra, para no dejar un archivo a medias ante un corte.
-fn save(path: &Path, settings: &Settings) -> io::Result<()> {
+pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
     if let Some(directory) = path.parent() {
         fs::create_dir_all(directory)?;
     }
     let copy = path.with_extension("tmp");
     let mut file = fs::File::create(&copy)?;
-    file.write_all(&serde_json::to_vec_pretty(settings)?)?;
+    file.write_all(data)?;
     file.sync_all()?;
     drop(file);
     fs::rename(copy, path)
