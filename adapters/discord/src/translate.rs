@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
-use crate::Mode;
-use bot_application::{Capabilities, Operation, Reply};
+use crate::{Mode, moderation};
+use bot_application::{Capabilities, Moderation, Operation, Reply};
 use serenity::all::{
     CommandInteraction, CommandType, CreateAllowedMentions, CreateCommand,
     CreateInteractionResponse, CreateInteractionResponseMessage, GuildId, InteractionContext,
@@ -33,16 +33,60 @@ const COMMANDS: &[Command] = &[
         description: "Consultá el tiempo de actividad y las solicitudes de esta instancia.",
         operation: Operation::ReadDiagnostics,
     },
+    Command {
+        name: "silenciar",
+        description: "Impedí que una persona escriba o hable durante un tiempo.",
+        operation: Operation::Moderate(Moderation::Timeout),
+    },
+    Command {
+        name: "desilenciar",
+        description: "Quitá el silencio de una persona antes de tiempo.",
+        operation: Operation::Moderate(Moderation::Timeout),
+    },
+    Command {
+        name: "expulsar",
+        description: "Expulsá a una persona. Puede volver con una invitación.",
+        operation: Operation::Moderate(Moderation::Kick),
+    },
+    Command {
+        name: "banear",
+        description: "Impedí que una persona vuelva a entrar al servidor.",
+        operation: Operation::Moderate(Moderation::Ban),
+    },
+    Command {
+        name: "desbanear",
+        description: "Permití que una persona baneada vuelva a entrar.",
+        operation: Operation::Moderate(Moderation::Ban),
+    },
+    Command {
+        name: "limpiar",
+        description: "Borrá mensajes recientes de este canal.",
+        operation: Operation::Moderate(Moderation::ManageMessages),
+    },
 ];
+
+/// Permiso de Discord que habilita cada acción, tanto para la persona como para el bot.
+pub fn permission(action: Moderation) -> Permissions {
+    match action {
+        Moderation::Timeout => Permissions::MODERATE_MEMBERS,
+        Moderation::Kick => Permissions::KICK_MEMBERS,
+        Moderation::Ban => Permissions::BAN_MEMBERS,
+        Moderation::ManageMessages => Permissions::MANAGE_MESSAGES,
+    }
+}
 
 pub fn definitions() -> impl Iterator<Item = CreateCommand> {
     COMMANDS.iter().map(|command| {
         let definition = CreateCommand::new(command.name)
             .kind(CommandType::ChatInput)
-            .description(command.description);
+            .description(command.description)
+            .set_options(moderation::options(command.name));
         match command.operation {
             Operation::ReadDiagnostics => {
                 definition.default_member_permissions(Permissions::MANAGE_GUILD)
+            }
+            Operation::Moderate(action) => {
+                definition.default_member_permissions(permission(action))
             }
             Operation::CheckHealth | Operation::GetSource => definition,
         }
@@ -56,21 +100,41 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             .context
             .is_some_and(|ctx| ctx != InteractionContext::Guild)
         || command.data.kind != CommandType::ChatInput
-        || !command.data.options.is_empty()
     {
         return None;
     }
     let spec = COMMANDS
         .iter()
         .find(|spec| spec.name == command.data.name)?;
+    // Los datos de una moderación se validan por separado, después de autorizarla.
+    if !matches!(spec.operation, Operation::Moderate(_)) && !command.data.options.is_empty() {
+        return None;
+    }
     // Los permisos de la aplicación no describen a la persona que invocó el comando.
     let permissions = command
         .member
         .as_ref()
-        .and_then(|member| member.permissions);
-    let inspect_runtime = permissions
-        .is_some_and(|p| p.intersects(Permissions::MANAGE_GUILD | Permissions::ADMINISTRATOR));
-    Some((spec.operation, Capabilities { inspect_runtime }))
+        .and_then(|member| member.permissions)
+        .unwrap_or(Permissions::empty());
+    let has = |required| permissions.intersects(required | Permissions::ADMINISTRATOR);
+    Some((
+        spec.operation,
+        Capabilities {
+            inspect_runtime: has(Permissions::MANAGE_GUILD),
+            timeout_members: has(permission(Moderation::Timeout)),
+            kick_members: has(permission(Moderation::Kick)),
+            ban_members: has(permission(Moderation::Ban)),
+            manage_messages: has(permission(Moderation::ManageMessages)),
+        },
+    ))
+}
+
+/// Toda respuesta ofrece las fuentes.
+pub fn with_footer(content: String, mode: &Mode) -> String {
+    match mode {
+        Mode::Public(source) => format!("{content}\nCódigo fuente · AGPL-3.0-only · <{source}>"),
+        Mode::Private(_) => format!("{content}\nPrueba privada · AGPL-3.0-only"),
+    }
 }
 
 pub fn response(reply: Reply, mode: &Mode) -> CreateInteractionResponse {
@@ -100,14 +164,15 @@ pub fn response(reply: Reply, mode: &Mode) -> CreateInteractionResponse {
                 "Código local en crates/ y adapters/. Consultá LICENSE en el proyecto.".into()
             }
         },
+        // El Gateway ejecuta la acción. El modo HTTP no tiene el token necesario.
+        Reply::Authorized => {
+            "Esta instalación funciona sin token y no puede moderar el servidor.".into()
+        }
         Reply::Forbidden => {
-            "Necesitás el permiso de gestionar el servidor para consultar el estado.".into()
+            "No tenés el permiso de Discord que hace falta para usar este comando.".into()
         }
     };
-    let mut content = match mode {
-        Mode::Public(source) => format!("{content}\nCódigo fuente · AGPL-3.0-only · <{source}>"),
-        Mode::Private(_) => format!("{content}\nPrueba privada · AGPL-3.0-only"),
-    };
+    let mut content = with_footer(content, mode);
     if matches!(reply, Reply::Source) {
         content.push_str(concat!(
             "\n[Privacidad](https://github.com/ParmenidesEleates/T-CUM3.0/blob/main/PRIVACY.md)",

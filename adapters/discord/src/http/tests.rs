@@ -116,10 +116,15 @@ fn diagnostics_keep_permissions_and_omit_gateway_sessions() {
     let endpoint = endpoint();
     let mut input = payload("estado");
     let denied = send(&endpoint, &input, NOW).unwrap().to_string();
-    assert!(denied.contains("Necesitás"));
+    assert!(denied.contains("No tenés el permiso"));
     input["id"] = json!("201");
     input["member"]["permissions"] = json!("32");
     let allowed = send(&endpoint, &input, NOW).unwrap().to_string();
     assert!(allowed.contains("aceptadas: 1 · denegadas: 1"));
     assert!(!allowed.contains("Sesiones"));
+    let mut ban = payload("banear");
+    ban["id"] = json!("202");
+    ban["member"]["permissions"] = json!("4");
+    let unavailable = send(&endpoint, &ban, NOW).unwrap().to_string();
+    assert!(unavailable.contains("no puede moderar"));
 }

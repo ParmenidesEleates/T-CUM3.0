@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod config;
 mod http;
+mod moderation;
 mod translate;
 
 use std::{env, process::ExitCode, time::Duration};
 
-use bot_application::{Application, SessionEvent};
+use bot_application::{Application, Reply, SessionEvent};
 use serenity::all::{
     Client, Context, EventHandler, GatewayIntents, GuildId, Http, Interaction, Ready, ResumedEvent,
     UserId,
@@ -70,8 +71,12 @@ impl EventHandler for Gateway {
             return;
         };
         let reply = self.app.execute(operation, capabilities);
+        if reply == Reply::Authorized {
+            moderation::handle(&ctx.http, &command, self.guild, &self.mode).await;
+            return;
+        }
         let response = translate::response(reply, &self.mode);
-        // Estas operaciones son inmediatas. Una operación lenta futura debe diferir la respuesta.
+        // Estas operaciones son inmediatas. La moderación difiere la respuesta.
         match timeout(
             Duration::from_millis(2500),
             command.create_response(&ctx.http, response),

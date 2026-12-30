@@ -10,6 +10,7 @@ Para usar el bot tenés que cumplir la edad mínima que exige Discord en tu paí
 
 - Con `/ping` podés comprobar si el bot responde. Con `/fuente` podés consultar cómo acceder al código y a la licencia.
 - Para usar `/estado` necesitás permiso para gestionar el servidor o administrarlo.
+- Para usar los comandos de moderación necesitás el permiso de Discord que corresponde a cada acción y un rol superior al de la persona afectada.
 - En modo de prueba privado, el bot solo procesa comandos de la cuenta propietaria de la aplicación o de su equipo.
 
 Respetá los permisos de otras personas. No uses el bot para acosar, enviar spam, acceder a datos ajenos sin autorización, evadir restricciones ni interrumpir el servicio.

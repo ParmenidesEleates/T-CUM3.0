@@ -13,7 +13,7 @@ Quien controla un equipo puede leer su memoria. Elegí a alguien de confianza pa
 ## Antes de empezar
 
 - Usá una aplicación de Discord propia. Al configurar la dirección HTTP, los comandos dejan de llegar a las instancias que usan el token.
-- El bot aparece desconectado en la lista de miembros, aunque responda. Este modo no recibe mensajes, ingresos ni otros eventos.
+- El bot aparece desconectado en la lista de miembros, aunque responda. Este modo no recibe mensajes, ingresos ni otros eventos, y no puede moderar.
 - Necesitás un dominio con HTTPS que apunte al equipo.
 
 ## 1. Registrar los comandos

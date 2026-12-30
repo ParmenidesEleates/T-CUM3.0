@@ -15,7 +15,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let app = Application::default();
-    let access = Capabilities { inspect_runtime };
+    let access = Capabilities {
+        inspect_runtime,
+        ..Capabilities::default()
+    };
     app.observe(SessionEvent::Started);
     let mut code = ExitCode::SUCCESS;
     for arg in args {
@@ -45,7 +48,8 @@ fn main() -> ExitCode {
             Reply::Source => println!(
                 "AGPL-3.0-only | Código local en crates/ y adapters/ | Licencia en LICENSE"
             ),
-            Reply::Forbidden => {
+            // La consola no ofrece moderación. No hay personas sobre las que actuar.
+            Reply::Authorized | Reply::Forbidden => {
                 eprintln!("Acceso denegado al diagnóstico local.");
                 code = ExitCode::FAILURE;
             }

@@ -75,24 +75,25 @@ dependencies = [
 
 [[package]]
 name = "bot-application"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bot-core",
 ]
 
 [[package]]
 name = "bot-core"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "bot-discord"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bot-application",
  "ed25519-dalek",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "percent-encoding",
  "serde_json",
  "serenity",
  "tokio",
@@ -101,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "bot-local"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bot-application",
 ]

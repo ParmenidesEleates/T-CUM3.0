@@ -37,13 +37,27 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         let (op, _) = translate(payload(name)).unwrap();
         let required = match op {
             Operation::ReadDiagnostics => json!("32"),
+            Operation::Moderate(action) => json!(permission(action)),
             Operation::CheckHealth | Operation::GetSource => Value::Null,
         };
         assert_eq!(definition["default_member_permissions"], required);
         names.push(name.to_owned());
     }
     names.sort();
-    assert_eq!(names, ["estado", "fuente", "ping"]);
+    assert_eq!(
+        names,
+        [
+            "banear",
+            "desbanear",
+            "desilenciar",
+            "estado",
+            "expulsar",
+            "fuente",
+            "limpiar",
+            "ping",
+            "silenciar"
+        ]
+    );
 }
 
 #[test]
@@ -104,7 +118,8 @@ fn anonymous_diagnostics_are_private_and_all_replies_offer_source() {
     for (name, expected) in [
         ("ping", "Pong"),
         ("fuente", "Descargá"),
-        ("estado", "Necesitás"),
+        ("estado", "No tenés el permiso"),
+        ("banear", "No tenés el permiso"),
     ] {
         let (op, caps) = translate(payload(name)).unwrap();
         let reply = response(app.execute(op, caps), &Mode::Public(source.clone()));
