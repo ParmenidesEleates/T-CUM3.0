@@ -1,14 +1,34 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Windows PowerShell 5.1. Las credenciales nunca se pasan como argumentos.
-param([switch]$Reconfigurar, [switch]$SoloComprobar)
+param([switch]$Reconfigurar, [switch]$SoloComprobar, [switch]$Automatico,
+    [switch]$ActivarInicio, [switch]$DesactivarInicio)
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Este lanzador requiere Windows.' }
 $root = Split-Path -Parent $PSScriptRoot
 $bot = Join-Path $root 'target\release\bot-discord.exe'
 $local = Join-Path $root '.local'
 $file = Join-Path $local 'discord.credential.xml'
+$shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'T-CUM3.0.lnk'
+if ($DesactivarInicio) {
+    if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
+    Write-Host 'El bot ya no arranca al iniciar sesion en Windows.'
+    exit 0
+}
 if (-not (Test-Path -LiteralPath $bot -PathType Leaf)) {
     throw 'Primero ejecuta cargo build --release --locked -p bot-discord en la carpeta del proyecto.'
+}
+if (($Automatico -or $ActivarInicio) -and -not (Test-Path -LiteralPath $file -PathType Leaf)) {
+    throw 'Primero guarda la credencial con iniciar.cmd -Reconfigurar.'
+}
+if ($ActivarInicio) {
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    $link.TargetPath = Join-Path $root 'iniciar.cmd'
+    $link.Arguments = '-Automatico'
+    $link.WorkingDirectory = $root
+    $link.WindowStyle = 7 # Minimizada, para poder detener el bot con Ctrl+C.
+    $link.Save()
+    Write-Host 'El bot arrancara al iniciar sesion en Windows. Para quitarlo usa iniciar.cmd -DesactivarInicio.'
+    exit 0
 }
 if (-not $SoloComprobar -and (Get-Process -Name bot-discord -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -eq $bot })) {
@@ -40,6 +60,19 @@ try {
     & $bot check
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($SoloComprobar) { exit 0 }
+    if ($Automatico) {
+        # La red puede tardar en estar lista. Un cierre normal no se reintenta.
+        $wait = 5
+        while ($true) {
+            $started = Get-Date
+            & $bot run
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if (((Get-Date) - $started).TotalMinutes -ge 10) { $wait = 5 }
+            Write-Host "El bot se detuvo. Nuevo intento en $wait segundos."
+            Start-Sleep -Seconds $wait
+            $wait = [Math]::Min($wait * 2, 300)
+        }
+    }
     Write-Host "Modo servidor. Se registraran los comandos en $env:DISCORD_GUILD_ID."
     & $bot register
     if ($LASTEXITCODE -ne 0) { throw 'Registro fallido. Para cambiar la credencial usa iniciar.cmd -Reconfigurar.' }

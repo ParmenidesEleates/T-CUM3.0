@@ -35,6 +35,7 @@ Ingresá el ID del servidor y pegá el token en la entrada oculta. Si elegís re
 
 - Para validar el formato sin registrar comandos ni conectarte, ejecutá `.\iniciar.cmd -SoloComprobar`.
 - Para cambiar los datos, ejecutá `.\iniciar.cmd -Reconfigurar`. Elegí guardar para reemplazar la copia anterior. Si preferís que no quede ninguna, borrá el archivo de credenciales local.
+- Para que el bot arranque al iniciar sesión en Windows, guardá la credencial y ejecutá `.\iniciar.cmd -ActivarInicio`. Se abre minimizado y, si falla o todavía no hay red, reintenta con esperas de 5 segundos a 5 minutos. Para quitarlo, ejecutá `.\iniciar.cmd -DesactivarInicio`. El arranque automático no actualiza el registro de comandos.
 - Para una versión modificada, seguí el procedimiento manual y ofrecé las fuentes de tus cambios en tu propio enlace.
 
 ## Prueba privada en Windows

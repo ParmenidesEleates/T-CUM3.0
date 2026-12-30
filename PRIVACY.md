@@ -20,7 +20,7 @@ El bot no lee las conversaciones de los canales ni guarda un historial de comand
 
 El bot procesa cada interacción en memoria mientras la atiende. Mantiene los contadores y, en modo privado, el identificador de la cuenta propietaria hasta que se cierra el proceso. La consola muestra el estado de la conexión y errores generales. La aplicación no escribe en disco el contenido de las interacciones.
 
-La administración controla el equipo y la configuración local. Si opta por recordarlos, el lanzador de Windows guarda el ID del servidor y el token cifrado del bot en un archivo local hasta que la administración lo elimine o reemplace. La [guía de instalación](docs/discord.md) explica cómo borrarlo. Nunca tenés que enviar tu contraseña ni un token personal para usar el bot.
+La administración controla el equipo y la configuración local. Si opta por recordarlos, el lanzador de Windows guarda el ID del servidor y el token cifrado del bot en un archivo local hasta que la administración lo elimine o reemplace. En Linux, el instalador guarda el ID y el token cifrado con una clave del equipo hasta que se desinstala el bot. La [guía de instalación](docs/discord.md) explica cómo borrarlo. Nunca tenés que enviar tu contraseña ni un token personal para usar el bot.
 
 Discord procesa los comandos, las respuestas y los mensajes de soporte según su [política de privacidad](https://discord.com/privacy). El bot no transmite tus interacciones a GitHub. Si abrís los enlaces al código o a la documentación, GitHub procesa tu visita según su [política de privacidad](https://docs.github.com/es/site-policy/privacy-policies/github-general-privacy-statement).
 

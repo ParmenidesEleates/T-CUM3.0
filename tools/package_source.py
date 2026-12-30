@@ -18,7 +18,7 @@ PATTERNS = (
     ".github/CODEOWNERS", ".github/PULL_REQUEST_TEMPLATE.md",
     ".github/ISSUE_TEMPLATE/*.yml", ".github/workflows/*.yml",
     "adapters/*/Cargo.toml", "adapters/**/*.rs", "crates/*/Cargo.toml",
-    "crates/**/*.rs", "tools/*.py", "docs/*.md",
+    "crates/**/*.rs", "tools/*.py", "docs/*.md", "deploy/linux/*",
 )
 
 

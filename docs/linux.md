@@ -1,0 +1,49 @@
+# T-CUM3.0 en Linux
+
+El mismo ejecutable estático funciona en Debian, Arch Linux, Fedora, Alpine y sus derivados, en equipos x86_64 y ARM64. Con systemd 250 o posterior podés instalarlo como servicio. Debian 12 ya cumple ese requisito.
+
+En este modo el bot usa el token de tu aplicación. Instalalo solo en un equipo de confianza, porque quien administra el equipo puede acceder al token. No lo tengas activo en dos equipos a la vez.
+
+## Compilar
+
+Instalá Rust 1.88 o posterior y un compilador de C. Desde la raíz del proyecto ejecutá:
+
+```sh
+cargo build --release --locked -p bot-discord
+```
+
+## Instalar como servicio
+
+Prepará el ID del servidor y el token siguiendo la [guía de Discord](discord.md).
+
+```sh
+sudo bash deploy/linux/instalar.sh target/release/bot-discord
+```
+
+El instalador pide los datos, oculta el token y registra los comandos. El bot arranca con el equipo y se reinicia si falla. Indicá la URL de las fuentes de la versión que instalás. Si la dejás vacía, solo responde a la cuenta propietaria de la aplicación.
+
+[systemd cifra el token](https://systemd.io/CREDENTIALS/) con una clave del equipo y se lo entrega solo al servicio. El archivo cifrado no sirve en otro equipo. Si cambiás el arranque seguro o el módulo TPM, puede que tengas que instalarlo de nuevo.
+
+El servicio corre con un usuario temporal sin privilegios, ve el sistema en modo de solo lectura y no genera volcados de memoria ni usa swap.
+
+| Acción | Comando |
+| --- | --- |
+| Ver el estado | `systemctl status t-cum3` |
+| Ver los mensajes | `sudo journalctl -u t-cum3` |
+| Detenerlo | `sudo systemctl stop t-cum3` |
+| Cambiar el token o actualizar | Volvé a ejecutar el instalador |
+| Eliminar el bot y la credencial | `sudo bash deploy/linux/instalar.sh --desinstalar` |
+
+## Sin systemd
+
+En Alpine, Void y otros sistemas podés ejecutar el bot desde una terminal. El token queda en la memoria de esa sesión y no se guarda en disco.
+
+```sh
+printf 'ID del servidor: '; read -r DISCORD_GUILD_ID
+printf 'Token: '; stty -echo; read -r DISCORD_TOKEN; stty echo; echo
+export DISCORD_GUILD_ID DISCORD_TOKEN
+./target/release/bot-discord register && ./target/release/bot-discord run
+unset DISCORD_TOKEN
+```
+
+Para que arranque con el equipo, configurá el gestor de servicios de tu sistema. El bot acepta el token en `DISCORD_TOKEN` o en un archivo `discord_token` dentro de `$CREDENTIALS_DIRECTORY`.
