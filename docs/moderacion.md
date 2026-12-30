@@ -13,7 +13,7 @@ Para las acciones de esta tabla, tanto el bot como quien las usa necesitan el pe
 
 ## Antispam y advertencias
 
-Estas funciones de 0.7.0-dev requieren el Gateway en modo servidor. El modo HTTP y la prueba privada no las ofrecen. Las respuestas a los comandos son privadas.
+Disponibles desde la versión 0.7.0. Requieren el Gateway en modo servidor. El modo HTTP y la prueba privada no las ofrecen. Las respuestas a los comandos son privadas.
 
 ### Observar antes de proteger
 

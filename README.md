@@ -4,13 +4,13 @@
 
 **Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Versiones publicadas](https://github.com/ParmenidesEleates/T-CUM3.0/releases) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.7.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
-La tabla describe el catálogo de desarrollo de la versión 0.7.0-dev. Las funciones nuevas requieren el Gateway en modo servidor.
+La tabla describe el catálogo de la versión 0.7.0. Si actualizás desde una versión anterior, abrí `iniciar.cmd` o volvé a ejecutar el instalador de Linux para registrar los comandos nuevos.
 
-El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
+El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
 | Comando | Acceso en modo servidor | Resultado |
 | --- | --- | --- |
