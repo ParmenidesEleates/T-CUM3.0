@@ -29,6 +29,8 @@ Si operás una instalación propia, verificá la información publicada y que la
 
 Detené la prueba anterior con Ctrl+C. Para la versión oficial 0.1.1, abrí [iniciar.cmd](../iniciar.cmd). El lanzador usa el [ZIP de fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.1.1/T-CUM3.0-0.1.1-sources.zip) de esta versión, registra los comandos del servidor y arranca el proceso. Comprobá el enlace antes de habilitarlo. La cuenta del bot no requiere permisos extra ni una nueva invitación si ya está instalada. El equipo debe seguir encendido.
 
+[iniciar.cmd](../iniciar.cmd) omite la política de ejecución de scripts de PowerShell solo para ese proceso y no cambia la configuración de Windows. Si una directiva de tu organización bloquea los scripts, sigue vigente.
+
 Ingresá el ID del servidor y pegá el token en la entrada oculta. Si elegís recordar la configuración, el lanzador guarda el ID y el token en `.local/discord.credential.xml` después del registro. [Windows cifra la contraseña de la credencial](https://learn.microsoft.com/en-us/powershell/module/Microsoft.PowerShell.Utility/export-clixml?view=powershell-5.1) para tu usuario y equipo. El ID permanece legible y los procesos de tu cuenta pueden acceder a la credencial. No compartas el archivo. Git y el paquete de fuentes lo excluyen.
 
 - Para validar el formato sin registrar comandos ni conectarte, ejecutá `.\iniciar.cmd -SoloComprobar`.
