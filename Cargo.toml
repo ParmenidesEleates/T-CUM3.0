@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/application", "adapters/discord", "adapters/local"]
+members = ["crates/core", "crates/application", "crates/storage", "adapters/discord", "adapters/local"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0-dev"
 edition = "2024"
 rust-version = "1.88"
 license = "AGPL-3.0-only"
@@ -15,4 +15,5 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 bot-core = { path = "crates/core" }
 bot-application = { path = "crates/application" }
+bot-storage = { path = "crates/storage" }
 

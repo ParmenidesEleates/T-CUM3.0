@@ -70,15 +70,17 @@ Las flechas indican dependencias de compilación. Los dos adaptadores usan el mi
 ```mermaid
 flowchart LR
     D["Discord · Serenity"] --> A["Aplicación · autorización"]
+    D --> S["Almacenamiento local · archivos"]
     L["Consola local"] --> A
     A --> C["Núcleo Rust"]
 ```
 
 - El [núcleo](crates/core/src/lib.rs) mide [actividad](crates/core/src/activity.rs) con reloj monotónico y contiene las reglas de [calendario](crates/core/src/calendar.rs), [módulos](crates/core/src/modules.rs) y [participación](crates/core/src/community.rs). No tiene dependencias externas.
 - La [aplicación](crates/application/src/lib.rs) evalúa capacidades en cada solicitud y devuelve resultados tipados.
+- El [almacenamiento local](crates/storage/src/lib.rs) comparte las lecturas y escrituras de los tres almacenes. Solo depende de la biblioteca estándar de Rust. El adaptador determina el formato y separa los datos por comunidad.
 - El [traductor de Discord](adapters/discord/src/translate.rs) interpreta comandos y permisos efectivos. El [cliente](adapters/discord/src/gateway.rs) gestiona la conexión y los eventos. La [consola](adapters/local/src/main.rs) mantiene su propio estado.
 
-La integración con Backspace queda para próximas versiones. Los ajustes del servidor y los cumpleaños se guardan en archivos locales. No hay IA local ni base de datos de usuarios.
+La integración con Backspace queda para próximas versiones. La agenda se guarda con los ajustes. Los cumpleaños y los casos de soporte se guardan en archivos cifrados separados. La versión de desarrollo `0.6.0-dev` incorpora [copias verificables y recuperación en una carpeta nueva](docs/almacenamiento.md).
 
 ## Colaborar
 

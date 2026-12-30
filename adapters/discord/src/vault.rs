@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Fechas de cumpleaños cifradas en disco. Son el único dato personal que guarda el bot.
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+//! Fechas de cumpleaños cifradas en disco.
+use std::path::{Path, PathBuf};
 
 use ring::{
     aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
@@ -13,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serenity::all::{GuildId, UserId};
 use tokio::sync::Mutex;
 
-use crate::settings::replace;
+use bot_storage::{read_optional, replace};
 
 const VERSION: u8 = 1;
 const UNREADABLE: &str = "No se pudieron descifrar las fechas de cumpleaños. No las modifiqué.";
@@ -70,9 +67,11 @@ impl Vault {
             guild,
             state: Mutex::default(),
         };
-        match fs::read(&vault.path) {
-            Ok(data) => vault.state.get_mut().people = vault.decrypt(data).ok_or(UNREADABLE)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        match read_optional(&vault.path) {
+            Ok(Some(data)) => {
+                vault.state.get_mut().people = vault.decrypt(data).ok_or(UNREADABLE)?
+            }
+            Ok(None) => {}
             Err(_) => return Err("No se pudo leer el archivo de cumpleaños."),
         }
         Ok(vault)
@@ -269,6 +268,7 @@ impl Vault {
 mod tests {
     use super::*;
     use crate::fake::TestDir;
+    use std::fs;
 
     const GUILD: GuildId = GuildId::new(42);
     const KEY: [u8; 32] = [7; 32];

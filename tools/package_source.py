@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 PATTERNS = (
     "Cargo.toml", "Cargo.lock", "LICENSE", "README.md", "assets/logo.png", "prueba.cmd",
-    "iniciar.cmd", "tools/iniciar.ps1", "PRIVACY.md", "TERMS.md", "SECURITY.md",
+    "iniciar.cmd", "tools/iniciar.ps1", "tools/respaldo.ps1", "PRIVACY.md", "TERMS.md", "SECURITY.md",
     "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", ".gitignore", ".gitattributes",
     ".github/CODEOWNERS", ".github/PULL_REQUEST_TEMPLATE.md",
     ".github/ISSUE_TEMPLATE/*.yml", ".github/workflows/*.yml",

@@ -2,7 +2,6 @@
 //! Casos de soporte cifrados en disco. Cada comunidad tiene su propio archivo.
 use std::{
     borrow::Cow,
-    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -16,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serenity::all::{GuildId, InteractionId, UserId};
 use tokio::sync::Mutex;
 
-use crate::settings::replace;
+use bot_storage::{read_optional, replace};
 
 #[cfg(test)]
 mod tests;
@@ -135,10 +134,10 @@ impl CaseStore {
             guild,
             state: Mutex::default(),
         };
-        match fs::read(&store.path) {
+        match read_optional(&store.path) {
             // No reemplazar un archivo ilegible. Puede recuperarse con la clave original.
-            Ok(data) => store.state.get_mut().desk = store.decrypt(data).ok_or(UNREADABLE)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Ok(Some(data)) => store.state.get_mut().desk = store.decrypt(data).ok_or(UNREADABLE)?,
+            Ok(None) => {}
             Err(_) => return Err("No se pudo leer el archivo de soporte."),
         }
         Ok(store)

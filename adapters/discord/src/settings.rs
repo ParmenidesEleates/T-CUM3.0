@@ -1,24 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Ajustes del servidor. Contienen canales, roles y textos. Nunca datos de personas.
 use std::{
-    env, fs, io,
-    io::Write,
+    env, io,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use bot_application::modules::Modules;
-use serde::{Deserialize, Serialize};
+use bot_storage::{read_optional, replace};
+use serde::{Deserialize, Deserializer, Serialize};
 use serenity::all::{ChannelId, GuildId, RoleId};
 use tokio::sync::{Mutex, watch};
 
+#[cfg(test)]
+mod tests;
+
+const DAMAGED: &str = "El archivo de ajustes está dañado. Corregilo o movelo a otra carpeta.";
+const VERSIONED: &str =
+    "Los ajustes guardados usan un formato que esta versión no conoce. No los modifiqué.";
+const FOREIGN: &str = "Los ajustes guardados son de otra comunidad. No los modifiqué.";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Notice {
     pub channel: ChannelId,
     pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Greeting {
     pub channel: ChannelId,
     pub text: String,
@@ -29,17 +39,98 @@ pub struct Greeting {
     pub greeted: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
-    #[serde(with = "crate::admin::codec", rename = "disabled_modules")]
     pub modules: Modules,
-    #[serde(with = "crate::agenda")]
     pub reminders: Arc<crate::agenda::Agenda>,
     pub welcome: Option<Notice>,
     pub farewell: Option<Notice>,
     pub auto_role: Option<RoleId>,
     pub birthdays: Option<Greeting>,
+}
+
+const VERSION: u64 = 1;
+
+/// Se lee antes que el resto, para distinguir un formato posterior de un archivo dañado.
+#[derive(Deserialize)]
+struct Header {
+    #[serde(default, deserialize_with = "present")]
+    version: Option<u64>,
+}
+
+/// Contenido del archivo. Hasta la versión 0.5.0 no tenía `version` ni `guild`.
+/// Un campo desconocido se rechaza, porque el próximo guardado lo borraría.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Document {
+    #[serde(deserialize_with = "present")]
+    version: Option<u64>,
+    #[serde(deserialize_with = "present")]
+    guild: Option<GuildId>,
+    #[serde(with = "crate::admin::codec")]
+    disabled_modules: Modules,
+    #[serde(with = "crate::agenda")]
+    reminders: Arc<crate::agenda::Agenda>,
+    welcome: Option<Notice>,
+    farewell: Option<Notice>,
+    auto_role: Option<RoleId>,
+    birthdays: Option<Greeting>,
+}
+
+/// Un `null` explícito no equivale a un campo ausente.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
+fn decode(data: &[u8], guild: GuildId) -> Result<Settings, &'static str> {
+    // Serde también acepta una lista en lugar de un objeto.
+    if !data.trim_ascii_start().starts_with(b"{") {
+        return Err(DAMAGED);
+    }
+    let header: Header = serde_json::from_slice(data).map_err(|_| DAMAGED)?;
+    if header.version.is_some_and(|version| version != VERSION) {
+        return Err(VERSIONED);
+    }
+    let document: Document = serde_json::from_slice(data).map_err(|_| DAMAGED)?;
+    match (document.version, document.guild) {
+        // En el formato anterior, el nombre del archivo es la única referencia.
+        (None, None) => {}
+        (Some(_), Some(owner)) if owner == guild => {}
+        (Some(_), Some(_)) => return Err(FOREIGN),
+        _ => return Err(DAMAGED),
+    }
+    Ok(Settings {
+        modules: document.disabled_modules,
+        reminders: document.reminders,
+        welcome: document.welcome,
+        farewell: document.farewell,
+        auto_role: document.auto_role,
+        birthdays: document.birthdays,
+    })
+}
+
+fn encode(settings: &Settings, guild: GuildId) -> serde_json::Result<Vec<u8>> {
+    // Sin `..`, para que un ajuste nuevo no pueda quedar fuera del archivo.
+    let Settings {
+        modules,
+        reminders,
+        welcome,
+        farewell,
+        auto_role,
+        birthdays,
+    } = settings.clone();
+    serde_json::to_vec_pretty(&Document {
+        version: Some(VERSION),
+        guild: Some(guild),
+        disabled_modules: modules,
+        reminders,
+        welcome,
+        farewell,
+        auto_role,
+        birthdays,
+    })
 }
 
 pub const UNSAVED: &str = "Esta instalación no puede guardar ajustes. Definí BOT_DATA_DIR.";
@@ -63,7 +154,8 @@ impl From<&Settings> for Status {
 
 #[derive(Clone)]
 pub struct Store {
-    path: Option<PathBuf>,
+    /// Archivo y comunidad a la que pertenece.
+    file: Option<(PathBuf, GuildId)>,
     current: Arc<Mutex<Settings>>,
     /// Copia del último estado guardado. El disco nunca la retiene.
     status: Arc<watch::Sender<Status>>,
@@ -83,22 +175,19 @@ impl Store {
     }
 
     pub fn at(directory: Option<&Path>, guild: GuildId) -> Result<Self, &'static str> {
-        let path = directory.map(|directory| directory.join(format!("ajustes-{guild}.json")));
-        let current = match path.as_deref().map(fs::read) {
-            None => Settings::default(),
-            Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => Settings::default(),
+        let file = directory.map(|dir| (dir.join(format!("ajustes-{guild}.json")), guild));
+        let current = match file.as_ref().map(|(path, _)| read_optional(path)) {
+            None | Some(Ok(None)) => Settings::default(),
             Some(Err(_)) => return Err("No se pudieron leer los ajustes guardados."),
             // No reemplazar un archivo dañado. Puede recuperarse a mano.
-            Some(Ok(data)) => serde_json::from_slice(&data).map_err(
-                |_| "El archivo de ajustes está dañado. Corregilo o movelo a otra carpeta.",
-            )?,
+            Some(Ok(Some(data))) => decode(&data, guild)?,
         };
-        Ok(Self::new(path, current))
+        Ok(Self::new(file, current))
     }
 
-    fn new(path: Option<PathBuf>, settings: Settings) -> Self {
+    fn new(file: Option<(PathBuf, GuildId)>, settings: Settings) -> Self {
         Self {
-            path,
+            file,
             status: Arc::new(watch::Sender::new(Status::from(&settings))),
             current: Arc::new(Mutex::new(settings)),
         }
@@ -111,7 +200,7 @@ impl Store {
 
     /// Hay una carpeta configurada. No comprueba que se pueda escribir en ella.
     pub fn can_save(&self) -> bool {
-        self.path.is_some()
+        self.file.is_some()
     }
 
     /// Último estado guardado, sin esperar a un cambio en curso.
@@ -144,8 +233,8 @@ impl Store {
         let Some(next) = next else {
             return Ok(result);
         };
-        let path = self.path.as_ref().ok_or(UNSAVED)?;
-        serde_json::to_vec_pretty(&next)
+        let (path, guild) = self.file.as_ref().ok_or(UNSAVED)?;
+        encode(&next, *guild)
             .map_err(io::Error::from)
             .and_then(|data| replace(path, &data))
             .map_err(|_| "No pude guardar los ajustes en el equipo del bot.")?;
@@ -153,126 +242,5 @@ impl Store {
         self.status.send_replace(Status::from(&next));
         *current = next;
         Ok(result)
-    }
-}
-
-/// Escribe una copia y la renombra, para no dejar un archivo a medias ante un corte.
-pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory)?;
-    }
-    let copy = path.with_extension("tmp");
-    let mut file = fs::File::create(&copy)?;
-    file.write_all(data)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(copy, path)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::fake::TestDir;
-    use bot_application::modules::Module;
-
-    #[tokio::test]
-    async fn changes_survive_a_restart_and_damaged_files_are_kept() {
-        let guild = GuildId::new(42);
-        let dir = TestDir::new("ajustes");
-        let store = Store::at(Some(&dir), guild).unwrap();
-        assert_eq!(store.get().await, Settings::default());
-        for role in [7, 8] {
-            store
-                .change(|settings| settings.auto_role = Some(RoleId::new(role)))
-                .await
-                .unwrap();
-        }
-        let reopened = Store::at(Some(&dir), guild).unwrap().get().await;
-        let other = Store::at(Some(&dir), GuildId::new(43)).unwrap().get().await;
-        let path = dir.join("ajustes-42.json");
-        fs::write(&path, "{").unwrap();
-        let damaged = Store::at(Some(&dir), guild).err();
-        let content = fs::read_to_string(&path).unwrap();
-        assert_eq!(reopened.auto_role, Some(RoleId::new(8)));
-        assert_eq!(other, Settings::default());
-        assert!(damaged.is_some_and(|text| text.contains("dañado")));
-        assert_eq!(content, "{");
-    }
-
-    #[tokio::test]
-    async fn the_store_tells_whether_it_can_save_and_whether_greetings_are_on() {
-        let dir = TestDir::new("capacidad");
-        assert!(Store::at(Some(&dir), GuildId::new(42)).unwrap().can_save());
-        assert_eq!(
-            Store::fixed(Settings::default()).status(),
-            Status::default()
-        );
-        let greeting = Greeting {
-            channel: ChannelId::new(200),
-            text: "{personas}".into(),
-            hour: 9,
-            offset: -3,
-            greeted: None,
-        };
-        let store = Store::fixed(Settings {
-            birthdays: Some(greeting),
-            ..Settings::default()
-        });
-        assert!(store.status().greets);
-    }
-
-    #[tokio::test]
-    async fn the_status_only_reflects_saved_changes() {
-        let dir = TestDir::new("estado");
-        let store = Store::at(Some(&dir), GuildId::new(42)).unwrap();
-        let other = store.clone();
-        let pause = |settings: &mut Settings| settings.modules.set(Module::Roles, false);
-        // Una carpeta con el nombre de la copia impide guardar.
-        let blocker = dir.join("ajustes-42.tmp");
-        fs::create_dir(&blocker).unwrap();
-        assert!(store.change(pause).await.is_err());
-        assert_eq!(other.status(), Status::default());
-        fs::remove_dir(&blocker).unwrap();
-        store.change(pause).await.unwrap();
-        assert!(!other.status().modules.enabled(Module::Roles));
-        let reopened = Store::at(Some(&dir), GuildId::new(42)).unwrap();
-        assert_eq!(reopened.status(), other.status());
-    }
-
-    #[tokio::test]
-    async fn a_failed_save_changes_nothing() {
-        let store = Store::at(None, GuildId::new(42)).unwrap();
-        assert!(!store.can_save());
-        let result = store
-            .change(|settings| settings.auto_role = Some(RoleId::new(7)))
-            .await;
-        assert!(result.is_err());
-        assert_eq!(store.get().await, Settings::default());
-    }
-
-    #[tokio::test]
-    async fn an_update_only_writes_when_there_is_something_new() {
-        let dir = TestDir::new("condicional");
-        let store = Store::at(Some(&dir), GuildId::new(42)).unwrap();
-        let blocker = dir.join("ajustes-42.tmp");
-        fs::create_dir(&blocker).unwrap();
-        // Una consulta no necesita el disco.
-        assert_eq!(store.update(|_| (None, 1)).await, Ok(1));
-        let pause = |settings: &Settings| {
-            let mut next = settings.clone();
-            next.modules.set(Module::Roles, false);
-            (Some(next), 2)
-        };
-        assert!(store.update(pause).await.is_err());
-        assert_eq!(store.get().await, Settings::default());
-        assert_eq!(store.status(), Status::default());
-        fs::remove_dir(&blocker).unwrap();
-        assert_eq!(store.update(pause).await, Ok(2));
-        assert!(!store.status().modules.enabled(Module::Roles));
-        let reopened = Store::at(Some(&dir), GuildId::new(42)).unwrap();
-        assert_eq!(reopened.get().await, store.get().await);
-        let nowhere = Store::fixed(Settings::default());
-        assert_eq!(nowhere.update(|_| (None, 3)).await, Ok(3));
-        assert_eq!(nowhere.update(pause).await, Err(UNSAVED));
     }
 }

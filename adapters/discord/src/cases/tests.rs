@@ -2,7 +2,7 @@
 use super::*;
 use crate::fake::TestDir;
 use bot_application::support::{Error, MAX_CASES, MAX_NOTES, MAX_TEXT, RETENTION_SECONDS};
-use std::sync::Arc;
+use std::{fs, sync::Arc};
 
 const GUILD: GuildId = GuildId::new(42);
 const KEY: [u8; 32] = [7; 32];
