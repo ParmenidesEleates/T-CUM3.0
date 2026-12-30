@@ -15,6 +15,8 @@ class Expressions(unittest.TestCase):
         self.assertEqual(choose("MIT/Apache-2.0"), "MIT")
         self.assertEqual(choose("Apache-2.0 WITH LLVM-exception OR MIT"), "MIT")
         self.assertIsNone(choose("Apache-2.0 WITH LLVM-exception"))
+        self.assertEqual(choose("MIT OR Apache-2.0 OR BSD-1-Clause"), "MIT")
+        self.assertIsNone(choose("BSD-1-Clause"))
 
     def test_certificate_data_is_scoped(self):
         license_id = "CDLA-Permissive-2.0"

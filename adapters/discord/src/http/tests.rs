@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+use crate::translate::tests::{GUILD, payload};
+use ed25519_dalek::{Signer, SigningKey};
+
+const NOW: u64 = 1_800_000_000;
+
+fn key() -> SigningKey {
+    SigningKey::from_bytes(&[7; 32])
+}
+
+fn endpoint() -> Endpoint {
+    Endpoint::new(
+        Verifier::try_new(key().verifying_key().to_bytes()).unwrap(),
+        GUILD,
+        url::Url::parse("https://example.org/source.zip").unwrap(),
+    )
+}
+
+fn sign(timestamp: &str, body: &[u8]) -> String {
+    let signature = key().sign(&[timestamp.as_bytes(), body].concat());
+    signature
+        .to_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn send(endpoint: &Endpoint, body: &Value, signed_at: u64) -> Result<Value, StatusCode> {
+    let (time, body) = (signed_at.to_string(), body.to_string());
+    endpoint.answer(&sign(&time, body.as_bytes()), &time, body.as_bytes(), NOW)
+}
+
+#[test]
+fn signed_ping_and_commands_get_an_inline_answer() {
+    let endpoint = endpoint();
+    let ping = json!({"type": 1, "id": "1", "application_id": "101", "token": "t", "version": 1});
+    assert_eq!(send(&endpoint, &ping, NOW), Ok(json!({"type": 1})));
+    let answer = send(&endpoint, &payload("ping"), NOW).unwrap();
+    assert_eq!(answer["type"], 4);
+    assert_eq!(answer["data"]["flags"], 64);
+    assert!(answer["data"]["content"].as_str().unwrap().contains("Pong"));
+}
+
+#[test]
+fn altered_or_unsigned_requests_are_rejected() {
+    let endpoint = endpoint();
+    let (time, body) = (NOW.to_string(), payload("ping").to_string());
+    let valid = sign(&time, body.as_bytes());
+    let altered = body.replace("\"104\"", "\"105\"");
+    let later = (NOW + 1).to_string();
+    for (signature, time, body) in [
+        ("", &time, &body),
+        ("zz", &time, &body),
+        (valid.as_str(), &time, &altered),
+        (valid.as_str(), &later, &body),
+        (&"0".repeat(128), &time, &body),
+    ] {
+        assert_eq!(
+            endpoint.answer(signature, time, body.as_bytes(), NOW),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+    }
+}
+
+#[test]
+fn expired_and_repeated_requests_are_rejected() {
+    let endpoint = endpoint();
+    for signed_at in [NOW - WINDOW - 1, NOW + WINDOW + 1] {
+        assert_eq!(
+            send(&endpoint, &payload("ping"), signed_at),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+    }
+    let (time, body) = ((NOW - WINDOW).to_string(), payload("ping").to_string());
+    let signature = sign(&time, body.as_bytes());
+    assert!(
+        endpoint
+            .answer(&signature, &time, body.as_bytes(), NOW)
+            .is_ok()
+    );
+    // La misma firma escrita de otra forma también cuenta como repetida.
+    for copy in [signature.clone(), signature.to_uppercase()] {
+        assert_eq!(
+            endpoint.answer(&copy, &time, body.as_bytes(), NOW),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+    }
+}
+
+#[test]
+fn remembered_ids_are_dropped_after_the_window() {
+    let endpoint = endpoint();
+    assert!(endpoint.is_first(1, NOW, NOW));
+    assert!(endpoint.is_first(2, NOW + WINDOW + 1, NOW + WINDOW + 1));
+    assert_eq!(endpoint.seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn signed_requests_outside_the_catalog_or_server_are_rejected() {
+    let endpoint = endpoint();
+    let mut foreign = payload("ping");
+    foreign["guild_id"] = json!("43");
+    foreign["id"] = json!("200");
+    for body in [payload("otro"), foreign, json!({"type": 99}), json!([])] {
+        assert_eq!(
+            send(&endpoint, &body, NOW),
+            Err(StatusCode::BAD_REQUEST),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn diagnostics_keep_permissions_and_omit_gateway_sessions() {
+    let endpoint = endpoint();
+    let mut input = payload("estado");
+    let denied = send(&endpoint, &input, NOW).unwrap().to_string();
+    assert!(denied.contains("Necesitás"));
+    input["id"] = json!("201");
+    input["member"]["permissions"] = json!("32");
+    let allowed = send(&endpoint, &input, NOW).unwrap().to_string();
+    assert!(allowed.contains("aceptadas: 1 · denegadas: 1"));
+    assert!(!allowed.contains("Sesiones"));
+}

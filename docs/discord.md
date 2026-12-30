@@ -1,6 +1,6 @@
 # Puesta en marcha en Discord
 
-El adaptador usa [Serenity](https://docs.rs/serenity/0.12.5/serenity/) y una conexión saliente al [Gateway](https://docs.discord.com/developers/events/gateway). No necesita un servidor web entrante. El equipo debe permanecer encendido y conectado para operar.
+El adaptador usa [Serenity](https://docs.rs/serenity/0.12.5/serenity/) y una conexión saliente al [Gateway](https://docs.discord.com/developers/events/gateway). No necesita un servidor web entrante. Para alojar el bot en un equipo ajeno sin entregarle el token, consultá el [modo HTTP](http.md). El equipo debe permanecer encendido y conectado para operar.
 
 ## Preparación
 

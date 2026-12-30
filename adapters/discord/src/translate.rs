@@ -9,7 +9,7 @@ use serenity::all::{
 };
 
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 struct Command {
     name: &'static str,
@@ -76,14 +76,22 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
 pub fn response(reply: Reply, mode: &Mode) -> CreateInteractionResponse {
     let content = match reply {
         Reply::Alive => "Pong. El bot está activo.".into(),
-        Reply::Diagnostics(stats) => format!(
-            "**Estado de la instancia**\nActividad: {} s\nSolicitudes aceptadas: {} · denegadas: {}\nSesiones: {} · reanudaciones: {}",
-            stats.uptime.as_secs(),
-            stats.accepted,
-            stats.denied,
-            stats.sessions,
-            stats.recoveries
-        ),
+        Reply::Diagnostics(stats) => {
+            let mut text = format!(
+                "**Estado de la instancia**\nActividad: {} s\nSolicitudes aceptadas: {} · denegadas: {}",
+                stats.uptime.as_secs(),
+                stats.accepted,
+                stats.denied,
+            );
+            // El modo HTTP no abre sesiones del Gateway.
+            if stats.sessions > 0 {
+                text.push_str(&format!(
+                    "\nSesiones: {} · reanudaciones: {}",
+                    stats.sessions, stats.recoveries
+                ));
+            }
+            text
+        }
         Reply::Source => match mode {
             Mode::Public(_) => {
                 "Descargá gratis el código fuente de esta versión, bajo GNU AGPL v3.".into()

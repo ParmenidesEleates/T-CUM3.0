@@ -8,9 +8,9 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
-ExecStart=/usr/local/bin/bot-discord run
+# El instalador define BOT_MODE y agrega los ajustes de cada modo en t-cum3.service.d.
 EnvironmentFile=/etc/t-cum3.env
-LoadCredentialEncrypted=discord_token:/etc/credstore.encrypted/t-cum3.discord_token
+ExecStart=/usr/local/bin/bot-discord ${BOT_MODE}
 Restart=on-failure
 RestartSec=15
 # El código 2 indica una configuración inválida. Reintentar no la corrige.
