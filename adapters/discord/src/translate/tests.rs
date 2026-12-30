@@ -39,7 +39,10 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
             Operation::ReadDiagnostics => json!("32"),
             Operation::Moderate(action) => json!(permission(action)),
             Operation::Configure(setting) => json!(setting_permission(setting)),
-            Operation::CheckHealth | Operation::GetSource | Operation::ChooseRole => Value::Null,
+            Operation::CheckHealth
+            | Operation::GetSource
+            | Operation::ChooseRole
+            | Operation::OwnBirthday => Value::Null,
         };
         assert_eq!(definition["default_member_permissions"], required);
         names.push(name.to_owned());
@@ -51,6 +54,8 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
             "ajustes",
             "banear",
             "bienvenida",
+            "cumple",
+            "cumple-avisos",
             "desbanear",
             "desilenciar",
             "despedida",

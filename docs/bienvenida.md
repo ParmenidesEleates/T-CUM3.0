@@ -35,7 +35,7 @@ En el panel, cada botón agrega el rol o lo quita si la persona ya lo tiene.
 
 ## Dónde se guardan los ajustes
 
-El bot guarda canales, roles y textos en `ajustes-ID.json`, donde `ID` es el del servidor. No guarda datos de quienes entran o salen.
+El bot guarda canales, roles y textos en `ajustes-ID.json`, donde `ID` es el del servidor. No guarda datos de quienes entran o salen. Las fechas de [cumpleaños](cumpleanos.md) van en otro archivo, cifrado.
 
 | Instalación | Carpeta |
 | --- | --- |

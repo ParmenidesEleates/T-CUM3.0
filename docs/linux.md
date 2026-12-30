@@ -32,7 +32,7 @@ El servicio corre con un usuario temporal sin privilegios, ve el sistema en modo
 | Ver los mensajes | `sudo journalctl -u t-cum3` |
 | Detenerlo | `sudo systemctl stop t-cum3` |
 | Cambiar el token o actualizar | Volvé a ejecutar el instalador |
-| Eliminar el bot, la credencial y los ajustes | `sudo bash deploy/linux/instalar.sh --desinstalar` |
+| Eliminar el bot, la credencial, los ajustes y los cumpleaños | `sudo bash deploy/linux/instalar.sh --desinstalar` |
 
 ## Sin systemd
 
@@ -46,6 +46,6 @@ export DISCORD_GUILD_ID DISCORD_TOKEN
 unset DISCORD_TOKEN
 ```
 
-Para guardar la configuración de la [bienvenida y los roles](bienvenida.md), exportá `BOT_DATA_DIR` con la ruta de una carpeta antes de ejecutar `run`.
+Para guardar la configuración de la [bienvenida y los roles](bienvenida.md), exportá `BOT_DATA_DIR` con la ruta de una carpeta antes de ejecutar `run`. Los [cumpleaños](cumpleanos.md) también necesitan `BOT_DATA_KEY`.
 
 Para que arranque con el equipo, configurá el gestor de servicios de tu sistema. El bot acepta el token en `DISCORD_TOKEN` o en un archivo `discord_token` dentro de `$CREDENTIALS_DIRECTORY`.

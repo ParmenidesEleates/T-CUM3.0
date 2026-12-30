@@ -12,6 +12,8 @@ readonly env_file=/etc/t-cum3.env
 # Carpeta del servicio. systemd la crea y le da acceso solo al bot.
 readonly state=t-cum3
 readonly cred=/etc/credstore.encrypted/t-cum3.discord_token
+# Cifra los cumpleaños. Se conserva al actualizar.
+readonly data_key=/etc/credstore.encrypted/t-cum3.data_key
 readonly usage='Uso: instalar.sh [--http] [--sin-iniciar] [ejecutable] | --desinstalar'
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
@@ -21,7 +23,8 @@ fail() { echo "$1" >&2; exit 1; }
 run_bot() {
     local credential=()
     if [[ $mode == run ]]; then
-        credential=(-p "LoadCredentialEncrypted=discord_token:$cred")
+        credential=(-p "LoadCredentialEncrypted=discord_token:$cred"
+            -p "LoadCredentialEncrypted=data_key:$data_key")
     fi
     systemd-run --quiet --wait --pipe --collect \
         -p DynamicUser=yes -p LimitCORE=0 -p "EnvironmentFile=$env_file" \
@@ -30,7 +33,7 @@ run_bot() {
 
 uninstall() {
     systemctl disable --now t-cum3.service 2>/dev/null || true
-    rm -f -- "$unit" "$mode_file" "$env_file" "$cred" "$bin"
+    rm -f -- "$unit" "$mode_file" "$env_file" "$cred" "$data_key" "$bin"
     rm -rf -- "/var/lib/private/$state" "/var/lib/$state"
     if [[ -d $unit.d ]]; then rmdir --ignore-fail-on-non-empty -- "$unit.d"; fi
     systemctl daemon-reload
@@ -81,16 +84,22 @@ install -dm755 -- "$unit.d"
 printf 'BOT_MODE=%s\nDISCORD_GUILD_ID=%s\nBOT_SOURCE_URL=%s\n' "$mode" "$guild" "$source_url" >"$env_file"
 if [[ $mode == serve ]]; then
     printf 'DISCORD_PUBLIC_KEY=%s\n' "$public_key" >>"$env_file"
-    # Una instalación anterior pudo guardar el token. Este modo no lo necesita.
-    rm -f -- "$cred"
+    # Una instalación anterior pudo guardar el token y los cumpleaños. Este modo no los usa.
+    systemctl stop t-cum3.service 2>/dev/null || true
+    rm -f -- "$cred" "$data_key" "/var/lib/private/$state"/cumples-*
     # El proceso solo se comunica con el proxy local.
     printf '[Service]\nIPAddressDeny=any\nIPAddressAllow=localhost\n' >"$mode_file"
 else
     install -dm700 -- "$(dirname -- "$cred")"
     printf '%s' "$token" | systemd-creds encrypt --name=discord_token - "$cred"
     unset token
-    printf '[Service]\nLoadCredentialEncrypted=discord_token:%s\nStateDirectory=%s\nStateDirectoryMode=0700\n' \
-        "$cred" "$state" >"$mode_file"
+    if [[ ! -e $data_key ]]; then
+        od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | systemd-creds encrypt --name=data_key - "$data_key"
+    elif ! systemd-creds decrypt --name=data_key "$data_key" - >/dev/null; then
+        fail "No se pudo abrir la clave de los cumpleaños en $data_key. Si la borrás, las fechas guardadas se pierden."
+    fi
+    printf '[Service]\nLoadCredentialEncrypted=discord_token:%s\nLoadCredentialEncrypted=data_key:%s\nStateDirectory=%s\nStateDirectoryMode=0700\n' \
+        "$cred" "$data_key" "$state" >"$mode_file"
 fi
 chmod 644 -- "$mode_file"
 systemctl daemon-reload

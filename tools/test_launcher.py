@@ -19,6 +19,7 @@ public class Stub {
         bool first = !File.Exists(log) || !File.ReadAllText(log).Contains("run");
         File.AppendAllText(log, args[0] + "\\n");
         File.WriteAllText("datos.txt", System.Environment.GetEnvironmentVariable("BOT_DATA_DIR"));
+        File.WriteAllText("clave.txt", System.Environment.GetEnvironmentVariable("BOT_DATA_KEY"));
         return args[0] == "run" && first ? 1 : 0;
     }
 }
@@ -82,6 +83,25 @@ class Launcher(unittest.TestCase):
         self.assertEqual(modes, ["check", "run", "run"])
         data = Path((self.copy / "datos.txt").read_text(encoding="utf-8"))
         self.assertTrue(data.samefile(self.copy / ".local"))
+
+    def test_birthday_key_is_random_protected_and_kept(self):
+        self.install_stub()
+        launch(self.copy, "-Automatico")
+        key = (self.copy / "clave.txt").read_text()
+        self.assertRegex(key, r"\A[0-9a-f]{64}\Z")
+        self.assertGreater(len(set(key)), 4)
+        stored = self.copy / ".local/datos.credential.xml"
+        self.assertNotIn(key.encode(), stored.read_bytes().replace(b"\0", b""))
+        launch(self.copy, "-Automatico")
+        self.assertEqual((self.copy / "clave.txt").read_text(), key)
+        # Una clave ilegible no se reemplaza, porque se perderían las fechas.
+        stored.write_text("otra cosa")
+        (self.copy / "modos.txt").unlink()
+        result = launch(self.copy, "-Automatico")
+        self.assertIn(b"No se pudo abrir la clave", result.stdout)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(stored.read_text(), "otra cosa")
+        self.assertFalse((self.copy / "modos.txt").exists())
 
     def test_automatic_start_never_asks_for_credentials(self):
         self.install_stub()

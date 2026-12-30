@@ -30,7 +30,7 @@ fn respond(method: &str, path: &str) -> (u16, Value) {
         ("PUT" | "DELETE", _) | ("POST", "/interactions/100/test-only/callback") => {
             (204, Value::Null)
         }
-        _ => (200, json!({"id": "500"})),
+        _ => (200, fake::message()),
     }
 }
 
@@ -45,12 +45,14 @@ fn gateway(auto_role: u64) -> Gateway {
         welcome: notice("Hola {persona}, esto es {servidor} @everyone"),
         farewell: notice("Chau {persona}"),
         auto_role: Some(RoleId::new(auto_role)),
+        birthdays: None,
     };
     Gateway {
         app: Application::default(),
         guild: GUILD,
         mode: Mode::Public("https://example.org/fuentes.zip".parse().unwrap()),
         store: Store::fixed(settings),
+        vault: None,
         sees_members: true,
         screening: Mutex::default(),
     }
@@ -122,6 +124,27 @@ async fn the_role_waits_until_the_rules_are_accepted() {
 }
 
 #[tokio::test]
+async fn leaving_the_server_deletes_the_birthday() {
+    let discord = Discord::start(respond).await;
+    let folder = std::env::temp_dir().join(format!("bot-salida-{}", std::process::id()));
+    let vault = Arc::new(Vault::open(&folder, GUILD, [7; 32]).unwrap());
+    let user = joining(false, false).user;
+    let date = crate::vault::Birthday { day: 5, month: 3 };
+    vault.set(user.id, date).await.unwrap();
+    let mut gateway = gateway(10);
+    gateway.vault = Some(vault.clone());
+    // Salir de otro servidor no afecta la fecha guardada para este.
+    gateway
+        .on_leave(&discord.http, GuildId::new(43), &user)
+        .await;
+    assert_eq!(vault.get(user.id).await, Some(date));
+    gateway.on_leave(&discord.http, GUILD, &user).await;
+    let reopened = Vault::open(&folder, GUILD, [7; 32]).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(reopened.get(user.id).await, None);
+}
+
+#[tokio::test]
 async fn a_role_that_became_powerful_is_not_given() {
     let discord = Discord::start(respond).await;
     let gateway = gateway(11);
@@ -181,12 +204,7 @@ fn button(custom_id: &str, roles: &[&str]) -> ComponentInteraction {
     serde_json::from_value(json!({
         "type": 3, "id": "100", "application_id": "101", "guild_id": "42", "channel_id": "102",
         "data": {"custom_id": custom_id, "component_type": 2}, "member": member,
-        "message": {
-            "id": "500", "channel_id": "102", "content": "", "type": 0,
-            "author": {"id": "101", "username": "bot"}, "timestamp": "2026-01-01T00:00:00Z",
-            "edited_timestamp": null, "tts": false, "mention_everyone": false, "mentions": [],
-            "mention_roles": [], "attachments": [], "embeds": [], "pinned": false
-        },
+        "message": fake::message(),
         "app_permissions": "8", "token": "test-only", "version": 1, "locale": "es-ES",
         "entitlements": [], "attachment_size_limit": 10485760
     }))
@@ -266,7 +284,7 @@ async fn without_the_members_intent_the_bot_reconnects_without_it() {
     let server = tokio::spawn(requested_intents(listener, [4014, 4004]));
     let mode = Mode::Public("https://example.org/fuentes.zip".parse().unwrap());
     let store = Store::fixed(Settings::default());
-    let connection = stay_connected(|| discord.client(), GUILD, &mode, &store);
+    let connection = stay_connected(|| discord.client(), GUILD, &mode, &store, None);
     let result = timeout(Duration::from_secs(30), connection).await.unwrap();
     assert!(matches!(
         result,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
-use crate::{Mode, configure, moderation};
+use crate::{Mode, birthdays, configure, moderation};
 use bot_application::{Capabilities, Moderation, Operation, Reply, Setting};
 use serenity::all::{
     CommandInteraction, CommandType, CreateAllowedMentions, CreateCommand,
@@ -74,8 +74,18 @@ const COMMANDS: &[Command] = &[
         operation: Operation::Configure(Setting::Messages),
     },
     Command {
+        name: "cumple",
+        description: "Guardá, consultá o borrá tu cumpleaños.",
+        operation: Operation::OwnBirthday,
+    },
+    Command {
+        name: "cumple-avisos",
+        description: "Configurá el saludo de cumpleaños.",
+        operation: Operation::Configure(Setting::Messages),
+    },
+    Command {
         name: "ajustes",
-        description: "Consultá los mensajes y el rol automático configurados.",
+        description: "Consultá los mensajes, los saludos y el rol automático configurados.",
         operation: Operation::Configure(Setting::Messages),
     },
     Command {
@@ -115,6 +125,7 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
             .set_options(match command.operation {
                 Operation::Moderate(_) => moderation::options(command.name),
                 Operation::Configure(_) => configure::options(command.name),
+                Operation::OwnBirthday => birthdays::options(),
                 _ => Vec::new(),
             });
         match command.operation {
@@ -127,7 +138,10 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
             Operation::Configure(setting) => {
                 definition.default_member_permissions(setting_permission(setting))
             }
-            Operation::CheckHealth | Operation::GetSource | Operation::ChooseRole => definition,
+            Operation::CheckHealth
+            | Operation::GetSource
+            | Operation::ChooseRole
+            | Operation::OwnBirthday => definition,
         }
     })
 }
@@ -148,7 +162,7 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
     // Los datos de una acción se validan por separado, después de autorizarla.
     if !matches!(
         spec.operation,
-        Operation::Moderate(_) | Operation::Configure(_)
+        Operation::Moderate(_) | Operation::Configure(_) | Operation::OwnBirthday
     ) && !command.data.options.is_empty()
     {
         return None;

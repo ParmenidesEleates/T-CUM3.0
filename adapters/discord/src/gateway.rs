@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Conexión permanente con Discord. Recibe comandos, botones e ingresos de miembros.
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use bot_application::{Application, Capabilities, Operation, Reply, SessionEvent};
 use serenity::all::{
@@ -12,8 +12,11 @@ use serenity::all::{
 use serenity::async_trait;
 use tokio::{sync::Mutex, time::timeout};
 
-use crate::{Mode, config::Config, configure, members, moderation, report, roles, settings::Store};
-use crate::{settings::Settings, translate};
+use crate::{
+    Mode, birthdays, config, config::Config, configure, members, moderation, report, roles,
+    settings::Store,
+};
+use crate::{settings, settings::Settings, translate, vault::Vault};
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +26,8 @@ struct Gateway {
     guild: GuildId,
     mode: Mode,
     store: Store,
+    /// Solo existe en modo servidor y con una clave.
+    vault: Option<Arc<Vault>>,
     /// Discord solo avisa quién entra y sale si la aplicación tiene habilitado ese permiso.
     sees_members: bool,
     /// Personas que todavía no aceptaron las reglas. Reciben el rol automático al hacerlo.
@@ -86,7 +91,14 @@ impl Gateway {
         }
         let result = match operation {
             Operation::Moderate(_) => moderation::run(http, command, self.guild).await,
-            _ => configure::run(http, command, self.guild, &self.store, self.warning()).await,
+            Operation::OwnBirthday => {
+                Ok(birthdays::run(command, &self.store, self.vault.as_deref()).await)
+            }
+            _ => {
+                let birthdays = self.vault.is_some();
+                let (store, warning) = (&self.store, self.warning());
+                configure::run(http, command, self.guild, store, warning, birthdays).await
+            }
         };
         if let Err(error) = command.edit_response(http, self.edit(result)).await {
             report("informar el resultado", error);
@@ -142,7 +154,15 @@ impl Gateway {
     }
 
     async fn on_leave(&self, http: &Http, guild: GuildId, user: &User) {
+        if guild != self.guild {
+            return;
+        }
         self.screening.lock().await.remove(&user.id);
+        if let Some(vault) = &self.vault
+            && let Err(error) = vault.remove(user.id).await
+        {
+            eprintln!("{error}");
+        }
         if let Some(settings) = self.member_settings(guild, user).await {
             members::left(http, &settings, guild, user).await;
         }
@@ -213,7 +233,19 @@ pub async fn run(config: Config, store: Store) -> serenity::Result<()> {
         Some(url) => Mode::Public(url),
         None => Mode::Private(private_owner(&config.token).await?),
     };
-    stay_connected(|| Http::new(&config.token), config.guild, &mode, &store).await
+    let vault = match mode {
+        Mode::Public(_) => open_vault(config.guild)
+            .inspect_err(|reason| eprintln!("{reason} Continúo sin los cumpleaños."))
+            .ok(),
+        Mode::Private(_) => None,
+    };
+    let http = || Http::new(&config.token);
+    stay_connected(http, config.guild, &mode, &store, vault).await
+}
+
+fn open_vault(guild: GuildId) -> Result<Arc<Vault>, &'static str> {
+    let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
+    Vault::open(&directory, guild, config::data_key()?).map(Arc::new)
 }
 
 async fn stay_connected(
@@ -221,6 +253,7 @@ async fn stay_connected(
     guild: GuildId,
     mode: &Mode,
     store: &Store,
+    vault: Option<Arc<Vault>>,
 ) -> serenity::Result<()> {
     let stop = tokio::signal::ctrl_c();
     tokio::pin!(stop);
@@ -237,13 +270,16 @@ async fn stay_connected(
                 guild,
                 mode: mode.clone(),
                 store: store.clone(),
+                vault: vault.clone(),
                 sees_members,
                 screening: Mutex::default(),
             })
             .await?;
         let shards = client.shard_manager.clone();
+        let http = client.http.clone();
         let result = tokio::select! {
             result = client.start() => result,
+            never = birthdays::greet_daily(&http, guild, store, vault.as_deref()) => match never {},
             signal = &mut stop => {
                 signal?;
                 shards.shutdown_all().await;

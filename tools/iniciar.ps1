@@ -8,6 +8,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $bot = Join-Path $root 'target\release\bot-discord.exe'
 $local = Join-Path $root '.local'
 $file = Join-Path $local 'discord.credential.xml'
+$keyFile = Join-Path $local 'datos.credential.xml'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'T-CUM3.0.lnk'
 if ($DesactivarInicio) {
     if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
@@ -35,7 +36,7 @@ if (-not $SoloComprobar -and (Get-Process -Name bot-discord -ErrorAction Silentl
     throw 'Ya hay una instancia activa. Detenela con Ctrl+C antes de iniciar otra.'
 }
 
-$env:BOT_SOURCE_URL = 'https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.3.0/T-CUM3.0-0.3.0-sources.zip'
+$env:BOT_SOURCE_URL = 'https://github.com/ParmenidesEleates/T-CUM3.0/releases/download/v0.4.0/T-CUM3.0-0.4.0-sources.zip'
 $env:BOT_DATA_DIR = $local
 $save = $false
 if (-not $Reconfigurar -and (Test-Path -LiteralPath $file -PathType Leaf)) {
@@ -52,6 +53,26 @@ if (-not $Reconfigurar -and (Test-Path -LiteralPath $file -PathType Leaf)) {
     $credential = [PSCredential]::new($guild, $secret)
     if (-not $SoloComprobar) {
         $save = (Read-Host 'Recordar el ID y guardar el token cifrado para este usuario de Windows [s/N]') -eq 's'
+    }
+}
+
+# Clave que cifra los cumpleanos. Se crea una sola vez.
+if (-not $SoloComprobar) {
+    if (Test-Path -LiteralPath $keyFile -PathType Leaf) {
+        try {
+            $env:BOT_DATA_KEY = (Import-Clixml -LiteralPath $keyFile).GetNetworkCredential().Password
+        } catch {
+            throw 'No se pudo abrir la clave de los cumpleanos en .local\datos.credential.xml. Si la borras, las fechas guardadas se pierden.'
+        }
+    } else {
+        $bytes = New-Object byte[] 32
+        $random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        $random.GetBytes($bytes)
+        $random.Dispose()
+        $env:BOT_DATA_KEY = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+        [void][System.IO.Directory]::CreateDirectory($local)
+        [PSCredential]::new('datos', (ConvertTo-SecureString $env:BOT_DATA_KEY -AsPlainText -Force)) |
+            Export-Clixml -LiteralPath $keyFile
     }
 }
 
@@ -85,5 +106,6 @@ try {
     exit $LASTEXITCODE
 } finally {
     $env:DISCORD_TOKEN = $null
+    $env:BOT_DATA_KEY = $null
     $credential.Password.Dispose()
 }

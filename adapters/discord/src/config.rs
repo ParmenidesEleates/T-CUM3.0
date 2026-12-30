@@ -11,23 +11,47 @@ pub struct Config {
     pub source: Option<Url>,
 }
 
-// systemd entrega la credencial descifrada en un directorio privado del servicio.
-fn find_token(from_env: String, credentials: Option<&Path>) -> String {
+// systemd entrega las credenciales descifradas en un directorio privado del servicio.
+fn find_secret(from_env: String, name: &str, credentials: Option<&Path>) -> String {
     if !from_env.is_empty() {
         return from_env;
     }
     credentials
-        .and_then(|dir| fs::read_to_string(dir.join("discord_token")).ok())
-        .map(|token| token.trim_end().to_owned())
+        .and_then(|dir| fs::read_to_string(dir.join(name)).ok())
+        .map(|secret| secret.trim_end().to_owned())
         .unwrap_or_default()
 }
 
-fn load_token() -> String {
+fn load_secret(variable: &str, name: &str) -> String {
     let credentials = env::var_os("CREDENTIALS_DIRECTORY");
-    find_token(
-        env::var("DISCORD_TOKEN").unwrap_or_default(),
+    find_secret(
+        env::var(variable).unwrap_or_default(),
+        name,
         credentials.as_deref().map(Path::new),
     )
+}
+
+fn load_token() -> String {
+    load_secret("DISCORD_TOKEN", "discord_token")
+}
+
+/// Clave que cifra las fechas de cumpleaños. Sin ella, esa función no está disponible.
+pub fn data_key() -> Result<[u8; 32], &'static str> {
+    match load_secret("BOT_DATA_KEY", "data_key").as_str() {
+        "" => Err("Falta la clave de los cumpleaños."),
+        key => parse_hex(key).ok_or("La clave de los cumpleaños no es válida."),
+    }
+}
+
+fn parse_hex(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut bytes = [0; 32];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(bytes)
 }
 
 fn parse_guild(guild: &str) -> Result<GuildId, &'static str> {
@@ -89,13 +113,7 @@ impl HttpConfig {
             );
         }
         const BAD_KEY: &str = "DISCORD_PUBLIC_KEY debe ser la clave pública de la aplicación, de 64 dígitos hexadecimales.";
-        if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(BAD_KEY);
-        }
-        let mut bytes = [0; 32];
-        for (i, byte) in bytes.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&key[2 * i..2 * i + 2], 16).map_err(|_| BAD_KEY)?;
-        }
+        let bytes = parse_hex(key).ok_or(BAD_KEY)?;
         let listen = if listen.is_empty() {
             "127.0.0.1:8787"
         } else {
@@ -174,13 +192,13 @@ mod tests {
         let dir = env::temp_dir().join(format!("bot-credencial-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("discord_token"), "archivo\n").unwrap();
-        let from_file = find_token(String::new(), Some(&dir));
-        let from_env = find_token("entorno".into(), Some(&dir));
+        let from_file = find_secret(String::new(), "discord_token", Some(&dir));
+        let from_env = find_secret("entorno".into(), "discord_token", Some(&dir));
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(from_file, "archivo");
         assert_eq!(from_env, "entorno");
-        assert_eq!(find_token(String::new(), Some(&dir)), "");
-        assert_eq!(find_token(String::new(), None), "");
+        assert_eq!(find_secret(String::new(), "discord_token", Some(&dir)), "");
+        assert_eq!(find_secret(String::new(), "discord_token", None), "");
     }
 
     #[test]

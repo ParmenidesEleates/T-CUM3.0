@@ -80,7 +80,7 @@ jobs:
         run: |
           cargo build --release --locked --target "$TARGET" -p bot-discord
           mkdir paquete
-          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md docs/http.md docs/bienvenida.md LICENSE paquete/
+          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md docs/http.md docs/bienvenida.md docs/cumpleanos.md LICENSE paquete/
           chmod 755 paquete/bot-discord paquete/instalar.sh
           file paquete/bot-discord
           if readelf -d paquete/bot-discord | grep NEEDED; then exit 1; fi
@@ -96,7 +96,14 @@ jobs:
       - name: Revisar el instalador y el servicio
         run: |
           shellcheck paquete/instalar.sh
-          printf '42\n\ntoken-falso\n' | sudo bash paquete/instalar.sh --sin-iniciar
+          install() { printf '42\n\ntoken-falso\n' | sudo bash paquete/instalar.sh --sin-iniciar; }
+          key=/etc/credstore.encrypted/t-cum3.data_key
+          install | tee instalacion.txt
+          grep -q 'Clave de los cumpleaños válida' instalacion.txt
+          before=$(sudo sha256sum "$key")
+          install
+          # Al actualizar se conserva la clave.
+          test "$(sudo sha256sum "$key")" = "$before"
           systemd-analyze verify /etc/systemd/system/t-cum3.service
           systemd-analyze security --no-pager t-cum3.service | tail -n 1
           if sudo grep -rq token-falso /etc; then echo 'El token quedó legible'; exit 1; fi
@@ -120,8 +127,12 @@ jobs:
           sudo systemctl stop t-cum3.service
           openssl genpkey -algorithm ed25519 -out clave.pem
           public_key=$(openssl pkey -in clave.pem -pubout -outform DER | tail -c 32 | xxd -p -c 64)
+          sudo touch /var/lib/private/t-cum3/cumples-42.bin
           printf '42\nhttps://example.org/fuentes.zip\n%s\n' "$public_key" | sudo bash paquete/instalar.sh --http
           if sudo test -e /etc/credstore.encrypted/t-cum3.discord_token; then echo 'Quedó el token'; exit 1; fi
+          for path in /etc/credstore.encrypted/t-cum3.data_key /var/lib/private/t-cum3/cumples-42.bin; do
+            if sudo test -e "$path"; then echo "Quedó $path"; exit 1; fi
+          done
           systemd-analyze verify /etc/systemd/system/t-cum3.service
           systemctl show t-cum3 -p IPAddressAllow -p IPAddressDeny
           body='{"type":1,"id":"1","application_id":"2","token":"falso","version":1}'
@@ -141,7 +152,7 @@ jobs:
         if: always()
         run: |
           sudo bash paquete/instalar.sh --desinstalar
-          for path in /etc/t-cum3.env /etc/credstore.encrypted/t-cum3.discord_token /usr/local/bin/bot-discord /etc/systemd/system/t-cum3.service /etc/systemd/system/t-cum3.service.d /var/lib/t-cum3 /var/lib/private/t-cum3; do
+          for path in /etc/t-cum3.env /etc/credstore.encrypted/t-cum3.discord_token /etc/credstore.encrypted/t-cum3.data_key /usr/local/bin/bot-discord /etc/systemd/system/t-cum3.service /etc/systemd/system/t-cum3.service.d /var/lib/t-cum3 /var/lib/private/t-cum3; do
             if sudo test -e "$path"; then echo "Quedó $path"; exit 1; fi
           done
 

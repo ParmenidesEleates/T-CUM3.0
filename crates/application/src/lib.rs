@@ -15,6 +15,8 @@ pub enum Operation {
     Configure(Setting),
     /// Una persona elige un rol que la administración ya ofreció.
     ChooseRole,
+    /// Una persona guarda, consulta o borra su propio cumpleaños.
+    OwnBirthday,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,7 +75,10 @@ impl Application {
     pub fn execute(&self, operation: Operation, capabilities: Capabilities) -> Reply {
         // La política se evalúa en cada solicitud, incluso si el cliente ocultó la acción.
         let allowed = match operation {
-            Operation::CheckHealth | Operation::GetSource | Operation::ChooseRole => true,
+            Operation::CheckHealth
+            | Operation::GetSource
+            | Operation::ChooseRole
+            | Operation::OwnBirthday => true,
             Operation::Configure(Setting::Messages) => capabilities.configure_messages,
             Operation::Configure(Setting::Roles) => capabilities.configure_roles,
             Operation::ReadDiagnostics => capabilities.inspect_runtime,
@@ -91,9 +96,10 @@ impl Application {
             Operation::CheckHealth => Reply::Alive,
             Operation::ReadDiagnostics => Reply::Diagnostics(self.stats.snapshot()),
             Operation::GetSource => Reply::Source,
-            Operation::Moderate(_) | Operation::Configure(_) | Operation::ChooseRole => {
-                Reply::Authorized
-            }
+            Operation::Moderate(_)
+            | Operation::Configure(_)
+            | Operation::ChooseRole
+            | Operation::OwnBirthday => Reply::Authorized,
         }
     }
 }
@@ -164,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn each_setting_needs_its_own_capability_and_choosing_a_role_needs_none() {
+    fn each_setting_needs_its_own_capability_and_personal_choices_need_none() {
         let none = Capabilities::default();
         let messages = Capabilities {
             configure_messages: true,
@@ -184,6 +190,7 @@ mod tests {
             assert_eq!(app.execute(Configure(setting), none), Reply::Forbidden);
         }
         assert_eq!(app.execute(ChooseRole, none), Reply::Authorized);
+        assert_eq!(app.execute(OwnBirthday, none), Reply::Authorized);
     }
 
     #[test]
