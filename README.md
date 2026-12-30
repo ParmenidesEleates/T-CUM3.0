@@ -4,11 +4,11 @@
 
 **Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.5.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.6.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
-La tabla describe el catálogo de la versión 0.5.0. Si actualizás desde otra versión, abrí `iniciar.cmd` o volvé a ejecutar el instalador de Linux para registrar los comandos nuevos.
+La tabla describe el catálogo de la versión 0.6.0, que es el mismo de la 0.5.0. Si actualizás desde una versión anterior a la 0.5.0, abrí `iniciar.cmd` o volvé a ejecutar el instalador de Linux para registrar los comandos nuevos.
 
 | Comando | Acceso en modo servidor | Resultado |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ flowchart LR
 - El [almacenamiento local](crates/storage/src/lib.rs) comparte las lecturas y escrituras de los tres almacenes. Solo depende de la biblioteca estándar de Rust. El adaptador determina el formato y separa los datos por comunidad.
 - El [traductor de Discord](adapters/discord/src/translate.rs) interpreta comandos y permisos efectivos. El [cliente](adapters/discord/src/gateway.rs) gestiona la conexión y los eventos. La [consola](adapters/local/src/main.rs) mantiene su propio estado.
 
-La integración con Backspace queda para próximas versiones. La agenda se guarda con los ajustes. Los cumpleaños y los casos de soporte se guardan en archivos cifrados separados. La versión de desarrollo `0.6.0-dev` incorpora [copias verificables y recuperación en una carpeta nueva](docs/almacenamiento.md).
+La integración con Backspace queda para próximas versiones. La agenda se guarda con los ajustes. Los cumpleaños y los casos de soporte se guardan en archivos cifrados separados. Desde la versión 0.6.0 podés hacer [copias verificables y recuperarlas en una carpeta nueva](docs/almacenamiento.md).
 
 ## Colaborar
 

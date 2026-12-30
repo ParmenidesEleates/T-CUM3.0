@@ -1,6 +1,6 @@
 # Almacenamiento y copias
 
-En desarrollo para la versión 0.6.0. Las versiones publicadas hasta la 0.5.0 no incluyen estos comandos.
+Disponible desde la versión 0.6.0.
 
 El bot guarda los datos de cada servidor en su [carpeta local](bienvenida.md#dónde-se-guardan-los-ajustes). `ID` es el identificador del servidor de Discord.
 
@@ -44,7 +44,7 @@ Si solo hay ajustes, omití `-ClaveXml`. Escribí las rutas entre comillas si ti
 
 ## Uso directo
 
-En Linux y otros sistemas usá el ejecutable. **La recuperación en Linux está pendiente de validación.** La integración continua tiene preparados pasos para x86_64 y ARM64 que prueban solo ajustes ficticios, sin archivos cifrados ni el servicio de systemd. Hasta tener resultados, ensayá en una carpeta aparte y conservá los originales.
+En Linux y otros sistemas usá el ejecutable. La integración continua crea, verifica y recupera ajustes ficticios con el ejecutable estático en x86_64 y ARM64. Los archivos cifrados se prueban solo en x86_64. **La recuperación de un servicio de systemd no está probada.** Ensayá en una carpeta aparte y conservá los originales.
 
 Los argumentos van en este orden.
 
