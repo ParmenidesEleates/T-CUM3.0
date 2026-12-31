@@ -290,7 +290,7 @@ impl Gateway {
                     sees_members: self.sees_members,
                     birthdays: self.vault.is_some(),
                     cases: self.desk().is_some(),
-                    grants: self.grants().map(|grants| grants.current().entries().len()),
+                    grants: self.grants().map(|grants| grants.valid(now())),
                 };
                 Ok(diagnostics::run(http, command, self.guild, &instance, arrival).await)
             }

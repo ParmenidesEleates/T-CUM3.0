@@ -212,3 +212,34 @@ async fn contradictory_or_incomplete_requests_create_nothing() {
         .run(&bench.discord.http, &command, GUILD, &bare, true, "");
     assert_eq!(run.await.unwrap(), UNSAVED);
 }
+
+#[tokio::test]
+async fn a_paused_module_blocks_only_its_own_changes() {
+    let bench = Bench::new().await;
+    let pause = async |module: Module, enabled: bool| {
+        let change = bench.store.change(|s| s.modules.set(module, enabled));
+        change.await.unwrap();
+    };
+    pause(Module::Notices, false).await;
+    let welcome = || json!([channel("bienvenida", "200")]);
+    assert!(bench.ask("iniciar", welcome()).await.contains("en pausa"));
+    let text = bench.ask("iniciar", json!([auto("10")])).await;
+    assert!(text.starts_with("**Borrador listo"), "{text}");
+
+    // La pausa puede llegar después de preparar el borrador o de aplicarlo.
+    pause(Module::Notices, true).await;
+    bench.ask("iniciar", welcome()).await;
+    pause(Module::Notices, false).await;
+    assert!(bench.ask("aplicar", json!([])).await.contains("en pausa"));
+    assert_eq!(bench.current().await, Config::default());
+    pause(Module::Notices, true).await;
+    assert!(
+        bench
+            .ask("aplicar", json!([]))
+            .await
+            .starts_with("**Listo.")
+    );
+    pause(Module::Notices, false).await;
+    assert!(bench.ask("revertir", json!([])).await.contains("en pausa"));
+    assert!(bench.current().await.welcome.is_some());
+}

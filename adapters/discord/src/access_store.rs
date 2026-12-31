@@ -136,6 +136,13 @@ impl AccessStore {
         self.current.borrow().clone()
     }
 
+    /// Cuántos valen en ese momento, aunque falte retirar los vencidos.
+    pub fn valid(&self, now: i64) -> usize {
+        let mut grants = Grants::clone(&self.current());
+        grants.expire(now);
+        grants.entries().len()
+    }
+
     /// Concede solo si se pudo guardar. El error interior es la decisión del núcleo.
     pub async fn give(
         &self,

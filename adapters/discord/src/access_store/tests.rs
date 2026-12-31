@@ -69,6 +69,7 @@ async fn expired_grants_are_removed_from_the_disk() {
     let before = fs::read(&store.path).unwrap();
     store.maintain(NOW + 1).await.unwrap();
     assert_eq!(fs::read(&store.path).unwrap(), before);
+    assert_eq!((store.valid(NOW), store.valid(NOW + 3 * 86_400)), (1, 0));
     store.maintain(NOW + 3 * 86_400).await.unwrap();
     assert!(open(&dir).current().entries().is_empty());
 }

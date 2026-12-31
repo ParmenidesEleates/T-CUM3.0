@@ -41,10 +41,10 @@ Después comprobá que Discord le muestre el comando. `/encuesta`, `/sorteo` y o
 - Hay lugar para 40 accesos. El plazo va de 1 a 90 días.
 - El acceso vale en el canal elegido y en sus hilos. Sin canal, vale en todo el servidor.
 - Para publicar encuestas, sorteos o recordatorios, la persona también necesita permiso para escribir en ese canal. Las encuestas requieren además el permiso de Discord para crearlas.
-- No se puede conceder a `@everyone`, a un bot ni a vos.
+- No se puede conceder a `@everyone` ni delegar a un bot o a vos.
 - Un acceso concedido no permite conceder otros.
 - Quitar un acceso rige desde el siguiente comando. No cambia lo que la persona pueda hacer con sus permisos de Discord ni cancela los avisos que haya creado.
-- Al recibir el aviso de que una persona salió del servidor, el bot borra lo que tenía delegado. Si estaba desconectado, el acceso sigue guardado hasta que venza.
+- Al recibir el aviso de que una persona salió del servidor, el bot borra lo que tenía delegado. Si estaba desconectado, o si falla el disco y se reinicia antes de reintentarlo, el acceso sigue guardado hasta que venza.
 
 ## Dónde se guardan
 

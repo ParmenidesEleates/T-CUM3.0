@@ -49,7 +49,7 @@ Este registro guarda solo el identificador y la hora del pedido. No incluye a la
 
 El estado del [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) se mantiene en memoria y no se incluye en las copias locales. Una reconexión del Gateway conserva ese estado.
 
-**Accesos concedidos.** La administración puede [conceder una función](docs/accesos.md) a un rol o a una persona. El bot guarda en un archivo cifrado el identificador del rol o de la persona, la función, el canal y el vencimiento. No guarda quién lo concedió. Los accesos de una persona vencen en 90 días como máximo y se borran al vencer, al quitarlos o al recibir el aviso de su salida. Si falla el disco, el acceso deja de valer enseguida y el bot vuelve a intentar el borrado. Este archivo no se incluye en las copias que crea el bot.
+**Accesos concedidos.** La administración puede [conceder una función](docs/accesos.md) a un rol o a una persona. El bot guarda en un archivo cifrado el identificador del rol o de la persona, la función, el canal y el vencimiento. No guarda quién lo concedió. Los accesos de una persona vencen en 90 días como máximo y se borran al vencer, al quitarlos o al recibir el aviso de su salida. Si falla el disco, el acceso deja de valer enseguida y el bot vuelve a intentar el borrado. Si el proceso termina antes de guardarlo, el acceso puede reaparecer al reiniciar, hasta su vencimiento o hasta que la administración lo quite. Este archivo no se incluye en las copias que crea el bot.
 
 **Borradores.** `/configurar` relaciona en memoria tu cuenta con los ajustes que preparás, durante 15 minutos o hasta que los aplicás o se reinicia el proceso. Para poder revertir, recuerda los ajustes anteriores durante 24 horas, sin anotar quién los cambió.
 

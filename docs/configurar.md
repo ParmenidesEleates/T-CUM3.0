@@ -15,6 +15,7 @@ Si el resultado no te convence, `/configurar revertir` recupera los ajustes ante
 
 - Cada persona tiene un solo borrador. Empezar otro reemplaza el anterior.
 - El borrador vence a los 15 minutos y se puede revertir durante 24 horas. Ambos se pierden si el bot se reinicia.
+- Si la bienvenida o los roles están [en pausa](modulos.md), el bot no prepara ni aplica cambios en esa función.
 - Si alguien cambia estos ajustes mientras preparás el borrador, el bot no lo aplica. Empezá otro para no pisar ese cambio. Lo mismo pasa al revertir.
 - La prueba describe el momento de la consulta. Un cambio posterior de permisos puede modificar el resultado.
 - Revertir no borra los mensajes publicados ni quita los roles ya entregados.

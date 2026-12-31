@@ -6,12 +6,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bot_application::modules::{Module, Modules};
 use serenity::all::{
     ChannelId, ChannelType, CommandDataOptionValue, CommandInteraction, CommandOptionType,
     CreateCommandOption, GuildId, Http, RoleId, UserId,
 };
 
 use crate::{
+    admin,
     configure::{self, FAREWELL, MAX_TEXT, Server, WELCOME},
     settings::{Notice, Settings, Store, UNSAVED},
 };
@@ -258,6 +260,22 @@ impl Wanted {
     }
 }
 
+/// Una pausa también impide cambiar los ajustes, como en los comandos directos.
+fn paused(modules: Modules, from: &Config, to: &Config) -> Option<String> {
+    let notices = from.welcome != to.welcome || from.farewell != to.farewell;
+    let touched = [
+        (Module::Notices, notices),
+        (Module::Roles, from.auto_role != to.auto_role),
+    ];
+    let (module, _) = touched
+        .into_iter()
+        .find(|(module, touched)| *touched && !modules.enabled(*module))?;
+    let name = admin::describe(module).1;
+    Some(format!(
+        "**{name}** está en pausa. No hice ningún cambio. Reactivalo primero con `/modulos activar`."
+    ))
+}
+
 /// Lo que cambia entre dos configuraciones, un renglón por ajuste.
 fn compare(from: &Config, to: &Config) -> String {
     let place = |notice: &Option<Notice>| match notice {
@@ -404,6 +422,9 @@ impl Drafts {
         if next.auto_role != base.auto_role && !roles {
             return NEEDS_ROLES.into();
         }
+        if let Some(reason) = paused(store.status().modules, &base, &next) {
+            return reason;
+        }
         let owner = command.user.id;
         let changes = compare(&base, &next);
         let (mut state, started) = self.state();
@@ -437,6 +458,10 @@ impl Drafts {
         if draft.base.auto_role != draft.next.auto_role && !roles {
             self.put_back(draft);
             return Ok(NEEDS_ROLES.into());
+        }
+        if let Some(reason) = paused(store.status().modules, &draft.base, &draft.next) {
+            self.put_back(draft);
+            return Ok(reason);
         }
         let found = problems(http, command, guild, &draft.base, &draft.next).await;
         match found {
@@ -486,6 +511,9 @@ impl Drafts {
         let Applied { before, after, .. } = &applied;
         if before.auto_role != after.auto_role && !roles {
             return Ok(NEEDS_ROLES.into());
+        }
+        if let Some(reason) = paused(store.status().modules, after, before) {
+            return Ok(reason);
         }
         // Lo que antes servía puede haber dejado de servir.
         let found = problems(http, command, guild, after, before).await?;
