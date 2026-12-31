@@ -9,6 +9,7 @@ pub mod community;
 pub mod diagnostics;
 pub mod drawing;
 pub mod event_time;
+pub mod history;
 pub mod modules;
 pub mod schedule;
 pub mod support;
