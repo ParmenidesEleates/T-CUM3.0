@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Ayuda armada con el catálogo registrado, los permisos de la persona y lo que ofrece la instancia.
 use bot_application::{Access, Denial, Operation};
+use serenity::all::{
+    CommandDataOptionValue, CommandInteraction, CommandOptionType, CreateCommandOption,
+};
 
 use super::{COMMANDS, Command, length, room};
 use crate::{Mode, birthdays, settings::UNSAVED};
@@ -23,6 +26,10 @@ pub enum Needs {
     /// Un almacén cifrado para los casos. La prueba privada no lo abre.
     Support,
 }
+
+const TITLE: &str = "**Comandos que podés usar**";
+const PAGE: &str = "pagina";
+const INVALID_PAGE: &str = "Esa página no es válida. Elegí un número entero desde 1.";
 
 pub const PRIVATE_AGENDA: &str = "Los recordatorios no funcionan en la prueba privada.";
 
@@ -69,7 +76,40 @@ impl Features {
     }
 }
 
-pub fn text(access: Access, mode: &Mode, features: &Features) -> String {
+/// Página pedida. Sin opciones, la primera. No acepta nada más que lo registrado.
+fn requested(command: &CommandInteraction) -> Option<usize> {
+    match command.data.options.as_slice() {
+        [] => Some(1),
+        [option] if option.name == PAGE => match option.value {
+            CommandDataOptionValue::Integer(page) => {
+                usize::try_from(page).ok().filter(|page| *page > 0)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub fn options() -> Vec<CreateCommandOption> {
+    vec![
+        CreateCommandOption::new(
+            CommandOptionType::Integer,
+            PAGE,
+            "Número de página. Si no elegís, la primera.",
+        )
+        .min_int_value(1),
+    ]
+}
+
+pub fn text(
+    command: &CommandInteraction,
+    access: Access,
+    mode: &Mode,
+    features: &Features,
+) -> String {
+    let Some(page) = requested(command) else {
+        return INVALID_PAGE.into();
+    };
     let commands: Vec<_> = COMMANDS
         .iter()
         .filter(|command| {
@@ -78,51 +118,77 @@ pub fn text(access: Access, mode: &Mode, features: &Features) -> String {
                 && (command.needs != Needs::PublicGateway || matches!(mode, Mode::Public(_)))
         })
         .collect();
-    let notes = notes(access, &commands, mode, features);
-    let mark = |command: &Command| {
-        if command.needs == Needs::Notices && !features.warning.is_empty() {
+    let lines = commands.iter().map(|command| {
+        let mark = if command.needs == Needs::Notices && !features.warning.is_empty() {
             " ⚠️"
         } else {
             ""
-        }
-    };
-    let render = |separator: &str, describe: bool| {
-        let lines: Vec<_> = commands
-            .iter()
-            .map(|command| {
-                let name = format!("`/{}`{}", command.name, mark(command));
-                if describe {
-                    format!("{name} · {}", command.description)
-                } else {
-                    name
-                }
-            })
-            .collect();
-        format!(
-            "**Comandos que podés usar**\n{}{notes}",
-            lines.join(separator)
-        )
-    };
-    let detailed = render("\n", true);
-    if length(&detailed) <= room(mode) {
-        return detailed;
+        };
+        format!("`/{}`{mark} · {}", command.name, command.description)
+    });
+    let notes = notes(access, &commands, mode, features);
+    let lines: Vec<_> = lines.chain(notes.into_iter().map(Into::into)).collect();
+    let pages = paginate(&lines, room(mode));
+    match page.checked_sub(1).and_then(|index| pages.get(index)) {
+        Some(text) => text.clone(),
+        None if pages.len() == 1 => "Esa página no existe. Tu ayuda tiene una sola página.".into(),
+        None => format!(
+            "Esa página no existe. Tu ayuda tiene {} páginas.",
+            pages.len()
+        ),
     }
-    // Discord ya muestra cada descripción al escribir el comando.
-    render(", ", false)
 }
 
-fn notes(access: Access, commands: &[&Command], mode: &Mode, features: &Features) -> String {
+/// Reparte los renglones sin cortar ninguno. Solo numera las páginas si hay más de una.
+fn paginate(lines: &[String], room: usize) -> Vec<String> {
+    let single = format!("{TITLE}\n{}", lines.join("\n"));
+    if length(&single) <= room {
+        return vec![single];
+    }
+    // El comando va sin comillas de código porque no es otra entrada de la lista.
+    let position = |page: usize, total: usize| {
+        let next = if page < total {
+            format!(" · Para seguir: /ayuda {PAGE}:{}", page + 1)
+        } else {
+            String::new()
+        };
+        format!("\nPágina {page} de {total}{next}")
+    };
+    // Cada página ocupa un renglón como mínimo. Ninguna posición puede ser más larga que esta.
+    let widest = 10_usize.pow(lines.len().max(1).ilog10() + 1);
+    let room = room.saturating_sub(length(&position(widest - 1, widest)));
+    let mut pages: Vec<String> = Vec::new();
+    for line in lines {
+        match pages.last_mut() {
+            Some(last) if length(last) + 1 + length(line) <= room => {
+                last.push('\n');
+                last.push_str(line);
+            }
+            _ => pages.push(format!("{TITLE}\n{line}")),
+        }
+    }
+    let total = pages.len();
+    for (index, page) in pages.iter_mut().enumerate() {
+        page.push_str(&position(index + 1, total));
+    }
+    pages
+}
+
+/// Avisos que acompañan a la lista, uno por renglón.
+fn notes(
+    access: Access,
+    commands: &[&Command],
+    mode: &Mode,
+    features: &Features,
+) -> Vec<&'static str> {
     // Los motivos de una ausencia solo le sirven a quien podría usar el comando.
     let allowed = |needs| {
         COMMANDS
             .iter()
             .any(|command| command.needs == needs && access.check(command.operation).is_ok())
     };
-    let mut notes = String::new();
-    let mut add = |note: &str| {
-        notes.push('\n');
-        notes.push_str(note);
-    };
+    let mut notes = Vec::new();
+    let mut add = |note| notes.push(note);
     if commands
         .iter()
         .any(|command| matches!(command.operation, Operation::Moderate(_)))
@@ -164,9 +230,9 @@ fn notes(access: Access, commands: &[&Command], mode: &Mode, features: &Features
     } else {
         without_support(mode)
     });
-    if features.saves && allowed(Needs::Notices) {
-        // El aviso ya empieza en una línea nueva y explica la marca ⚠️.
-        notes.push_str(features.warning);
+    if !features.warning.is_empty() && features.saves && allowed(Needs::Notices) {
+        // Explica la marca ⚠️. Otras respuestas lo agregan al final, con su propio salto de línea.
+        add(features.warning.trim_start());
     }
     notes
 }

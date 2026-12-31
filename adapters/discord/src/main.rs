@@ -9,6 +9,7 @@ mod config;
 mod configure;
 mod dispatch;
 mod drawing;
+mod event_time;
 #[cfg(test)]
 mod fake;
 mod gateway;

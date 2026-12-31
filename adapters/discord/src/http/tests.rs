@@ -2,7 +2,7 @@
 use super::*;
 use crate::translate::{
     definitions,
-    tests::{GUILD, listed, payload},
+    tests::{GUILD, event_options, listed, page_count, page_option, payload},
 };
 use ed25519_dalek::{Signer, SigningKey};
 
@@ -147,6 +147,7 @@ fn help_lists_exactly_what_works_without_a_token() {
     };
     for permissions in ["0", "8192", "32", "8"] {
         let help = run("ayuda", permissions);
+        assert_eq!(page_count(&help), 1, "{help}");
         assert!(help.contains("funciona sin token"), "{help}");
         assert!(help.contains("https://example.org/source.zip"), "{help}");
         for name in [
@@ -176,6 +177,48 @@ fn help_lists_exactly_what_works_without_a_token() {
             assert_eq!(listed(&help).contains(&name), works, "{name} {permissions}");
         }
     }
+}
+
+#[test]
+fn help_pages_and_event_times_are_answered_inline() {
+    let endpoint = endpoint();
+    let mut id = 400;
+    let mut ask = |name: &str, options: Value| {
+        let mut input = payload(name);
+        id += 1;
+        input["id"] = json!(id.to_string());
+        input["data"]["options"] = options;
+        let answer = send(&endpoint, &input, NOW).unwrap();
+        assert_eq!(answer["type"], 4);
+        assert_eq!(answer["data"]["flags"], 64);
+        assert_eq!(answer["data"]["allowed_mentions"]["parse"], json!([]));
+        answer["data"]["content"].as_str().unwrap().to_owned()
+    };
+    let help = ask("ayuda", json!([]));
+    assert!(listed(&help).contains(&"fecha") && listed(&help).contains(&"cuenta-atras"));
+    assert_eq!(ask("ayuda", page_option(1)), help);
+    assert!(ask("ayuda", page_option(0)).starts_with("Esa página no es válida."));
+    assert!(ask("ayuda", page_option(2)).starts_with("Esa página no existe."));
+
+    // NOW equivale a 2027-01-15 08:00 UTC.
+    let date = ask("fecha", event_options("2027-01-15", "05:00", "-03:00"));
+    assert!(date.contains("<t:1800000000:F>"), "{date}");
+    // La cuenta usa la hora con la que se atiende el pedido.
+    for (clock, expected) in [
+        ("08:00", "Es ahora"),
+        ("09:01", "faltaban: 1 hora y 1 minuto"),
+        ("07:59", "transcurrido al consultar: 1 minuto"),
+    ] {
+        let text = ask("cuenta-atras", event_options("2027-01-15", clock, "Z"));
+        assert!(text.contains(expected), "{text}");
+    }
+    let invalid = ask("fecha", event_options("2027-02-29", "05:00", "Z"));
+    assert!(!invalid.contains("<t:"), "{invalid}");
+
+    let mut input = payload("estado");
+    input["member"]["permissions"] = json!("32");
+    let status = send(&endpoint, &input, NOW).unwrap().to_string();
+    assert!(status.contains("aceptadas: 10 · denegadas: 0"), "{status}");
 }
 
 #[test]

@@ -96,8 +96,9 @@ impl Endpoint {
                     modules: Modules::ALL_ENABLED,
                 };
                 let reply = self.app.execute(operation, access);
-                serde_json::to_value(translate::response(reply, &self.mode, &Features::default()))
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+                let features = Features::default();
+                let response = translate::response(&command, reply, &self.mode, &features, now);
+                serde_json::to_value(response).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
             }
             _ => Err(StatusCode::BAD_REQUEST),
         }

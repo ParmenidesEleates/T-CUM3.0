@@ -9,6 +9,7 @@ use serenity::all::{Interaction, UserId};
 use url::Url;
 
 pub const GUILD: GuildId = GuildId::new(42);
+const NOW: u64 = 1_800_000_000;
 
 pub fn payload(name: &str) -> Value {
     json!({
@@ -33,6 +34,28 @@ pub fn listed(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Total de páginas que anuncia una ayuda. Con una sola no lo menciona.
+pub fn page_count(text: &str) -> usize {
+    text.lines()
+        .find_map(|line| line.strip_prefix("Página "))
+        .map_or(1, |rest| {
+            let total = rest.split(" · ").next().unwrap();
+            total.split_once(" de ").unwrap().1.parse().unwrap()
+        })
+}
+
+pub fn page_option(page: usize) -> Value {
+    json!([{"name": "pagina", "type": 4, "value": page}])
+}
+
+pub fn event_options(date: &str, clock: &str, offset: &str) -> Value {
+    json!([
+        {"name": "zona", "type": 3, "value": offset},
+        {"name": "fecha", "type": 3, "value": date},
+        {"name": "hora", "type": 3, "value": clock}
+    ])
+}
+
 /// Acceso con todos los módulos activos.
 fn everywhere(capabilities: Capabilities) -> Access {
     Access {
@@ -41,11 +64,48 @@ fn everywhere(capabilities: Capabilities) -> Access {
     }
 }
 
-fn translate(value: Value) -> Option<(Operation, Capabilities)> {
+fn parsed(value: Value) -> CommandInteraction {
     let Interaction::Command(cmd) = serde_json::from_value(value).unwrap() else {
         panic!("Se esperaba una interacción de comando");
     };
-    request(&cmd, GUILD)
+    cmd
+}
+
+fn translate(value: Value) -> Option<(Operation, Capabilities)> {
+    request(&parsed(value), GUILD)
+}
+
+/// Contenido de la respuesta a un pedido. Comprueba que sea privada y no mencione a nadie.
+fn content(
+    app: &Application,
+    input: Value,
+    modules: Modules,
+    mode: &Mode,
+    features: &Features,
+) -> String {
+    let command = parsed(input);
+    let (op, capabilities) = request(&command, GUILD).unwrap();
+    let access = Access {
+        capabilities,
+        modules,
+    };
+    let reply = response(&command, app.execute(op, access), mode, features, NOW);
+    let message = serde_json::to_value(reply).unwrap();
+    assert_eq!(message["type"], 4);
+    assert_eq!(message["data"]["flags"], 64);
+    assert_eq!(message["data"]["allowed_mentions"]["parse"], json!([]));
+    message["data"]["content"].as_str().unwrap().to_owned()
+}
+
+fn source_for(mode: &Mode) -> String {
+    let (app, features) = (Application::default(), Features::default());
+    content(
+        &app,
+        payload("fuente"),
+        Modules::ALL_ENABLED,
+        mode,
+        &features,
+    )
 }
 
 #[test]
@@ -59,6 +119,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("ayuda", None),
         ("banear", Some("4")),
         ("bienvenida", guild),
+        ("cuenta-atras", None),
         ("cumple", None),
         ("cumple-avisos", guild),
         ("dado", None),
@@ -70,6 +131,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("equipos", None),
         ("estado", guild),
         ("expulsar", Some("2")),
+        ("fecha", None),
         ("fuente", None),
         ("limpiar", Some("8192")),
         ("mis-avisos", None),
@@ -113,7 +175,11 @@ fn only_actions_with_data_accept_options() {
         ("antispam", true),
         ("advertencias", true),
         ("mis-avisos", false),
-        ("ayuda", false),
+        ("ping", false),
+        ("fuente", false),
+        ("ayuda", true),
+        ("fecha", true),
+        ("cuenta-atras", true),
         ("modulos", true),
         ("encuesta", true),
         ("dado", true),
@@ -195,18 +261,9 @@ fn anonymous_diagnostics_are_private_and_all_replies_offer_source() {
         ("estado", "No tenés el permiso"),
         ("banear", "No tenés el permiso"),
     ] {
-        let (op, caps) = translate(payload(name)).unwrap();
-        let reply = response(
-            app.execute(op, everywhere(caps)),
-            &Mode::Public(source.clone()),
-            &Features::default(),
-        );
-        let message = serde_json::to_value(reply).unwrap();
-        let body = &message["data"];
-        assert_eq!(message["type"], 4);
-        assert_eq!(body["flags"], 64);
-        assert_eq!(body["allowed_mentions"]["parse"], json!([]));
-        let text = body["content"].as_str().unwrap();
+        let mode = Mode::Public(source.clone());
+        let modules = Modules::ALL_ENABLED;
+        let text = content(&app, payload(name), modules, &mode, &Features::default());
         assert!(text.contains(expected));
         assert!(text.contains(source.as_str()));
         assert!(!text.contains("test-only"));
@@ -227,16 +284,8 @@ fn private_session_counts_the_current_request_and_keeps_replies_ephemeral() {
     ] {
         let mut input = payload(name);
         input["member"]["permissions"] = json!("32");
-        let (op, caps) = translate(input).unwrap();
-        let reply = response(
-            app.execute(op, everywhere(caps)),
-            &mode,
-            &Features::default(),
-        );
-        let message = serde_json::to_value(reply).unwrap();
-        let body = &message["data"];
-        assert_eq!(body["flags"], 64);
-        let text = body["content"].as_str().unwrap();
+        let modules = Modules::ALL_ENABLED;
+        let text = content(&app, input, modules, &mode, &Features::default());
         assert!(text.contains(expected), "{name}: {text}");
         assert!(text.contains("Prueba privada"));
         if name == "estado" {
@@ -250,8 +299,7 @@ fn private_mode_restricts_the_caller_and_does_not_offer_an_invalid_link() {
     let mode = Mode::Private(UserId::new(104));
     assert!(mode.allows(UserId::new(104)));
     assert!(!mode.allows(UserId::new(105)));
-    let msg = serde_json::to_value(response(Reply::Source, &mode, &Features::default())).unwrap();
-    let text = msg["data"]["content"].as_str().unwrap();
+    let text = source_for(&mode);
     assert!(text.contains("Prueba privada"));
     assert!(text.contains("/blob/main/PRIVACY.md"));
     assert!(text.contains("/blob/main/TERMS.md"));
@@ -261,9 +309,7 @@ fn private_mode_restricts_the_caller_and_does_not_offer_an_invalid_link() {
 #[test]
 fn public_source_includes_the_release_and_both_policies() {
     let source = Url::parse("https://example.org/test.zip").unwrap();
-    let mode = Mode::Public(source.clone());
-    let msg = serde_json::to_value(response(Reply::Source, &mode, &Features::default())).unwrap();
-    let text = msg["data"]["content"].as_str().unwrap();
+    let text = source_for(&Mode::Public(source.clone()));
     for link in [
         source.as_str(),
         "/blob/main/PRIVACY.md",
@@ -288,20 +334,34 @@ fn help_for(permissions: Value, mode: &Mode, features: &Features) -> String {
     help_with(permissions, Modules::ALL_ENABLED, mode, features)
 }
 
+/// Todas las páginas juntas.
 fn help_with(permissions: Value, modules: Modules, mode: &Mode, features: &Features) -> String {
-    let mut input = payload("ayuda");
-    input["member"]["permissions"] = permissions;
-    let (op, caps) = translate(input).unwrap();
-    let access = Access {
-        capabilities: caps,
-        modules,
+    help_pages(permissions, modules, mode, features).join("\n")
+}
+
+/// Recorre la ayuda como lo haría una persona, a partir de la primera página.
+fn help_pages(
+    permissions: Value,
+    modules: Modules,
+    mode: &Mode,
+    features: &Features,
+) -> Vec<String> {
+    let app = Application::default();
+    let ask = |options: Value| {
+        let mut input = payload("ayuda");
+        input["member"]["permissions"] = permissions.clone();
+        input["data"]["options"] = options;
+        content(&app, input, modules, mode, features)
     };
-    let reply = response(Application::default().execute(op, access), mode, features);
-    let message = serde_json::to_value(reply).unwrap();
-    let body = &message["data"];
-    assert_eq!(body["flags"], 64);
-    assert_eq!(body["allowed_mentions"]["parse"], json!([]));
-    body["content"].as_str().unwrap().to_owned()
+    let first = ask(json!([]));
+    let total = page_count(&first);
+    let pages: Vec<_> = (1..=total).map(|page| ask(page_option(page))).collect();
+    // Sin elegir una página se muestra la primera.
+    assert_eq!(pages[0], first);
+    let beyond = ask(page_option(total + 1));
+    assert!(beyond.starts_with("Esa página no existe."), "{beyond}");
+    assert!(listed(&beyond).is_empty(), "{beyond}");
+    pages
 }
 
 #[test]
@@ -311,6 +371,8 @@ fn help_lists_what_each_person_can_run() {
         "ayuda",
         "fuente",
         "ping",
+        "fecha",
+        "cuenta-atras",
         "cumple",
         "dado",
         "moneda",
@@ -359,9 +421,13 @@ fn help_lists_what_each_person_can_run() {
             .iter()
             .any(|name| names.contains(name));
         assert_eq!(text.contains("Para moderar"), moderates, "{text}");
-        // La lista completa no entra con descripciones. Discord las muestra al escribir.
-        let described = text.contains("Comprobá si el bot responde.");
-        assert_eq!(described, names.len() < COMMANDS.len(), "{text}");
+        for command in COMMANDS {
+            let row = format!("`/{}` · {}", command.name, command.description);
+            let shown = text.lines().any(|line| line == row);
+            assert_eq!(shown, names.contains(&command.name), "{text}");
+        }
+        // Solo la lista completa necesita más de una página.
+        assert_eq!(page_count(&text) > 1, names.len() == COMMANDS.len());
         assert!(text.contains("AGPL-3.0-only"), "{text}");
         assert!(!text.contains('@'), "{text}");
     }
@@ -372,6 +438,7 @@ fn help_fits_with_the_longest_link_in_every_installation() {
     let base = "https://example.org/";
     let source = format!("{base}{}", "a".repeat(1024 - base.len()));
     let long = Mode::Public(source.parse().unwrap());
+    let short = Mode::Public(base.parse().unwrap());
     for flags in 0..128 {
         let on = |bit: u8| flags & (1 << bit) != 0;
         let features = Features {
@@ -396,21 +463,135 @@ fn help_fits_with_the_longest_link_in_every_installation() {
             ("8", Modules::ALL_ENABLED),
             ("8", paused),
         ] {
-            let text = help_with(json!(permissions), modules, &long, &features);
-            assert!(!text.contains(SHORTENED), "{flags} {text}");
-            assert!(text.encode_utf16().count() <= 2000, "{flags} {text}");
-            assert!(text.contains(&source));
-            let mut names = listed(&text);
-            names.sort_unstable();
-            let total = names.len();
-            names.dedup();
-            assert_eq!(names.len(), total, "{text}");
+            let pages = help_pages(json!(permissions), modules, &long, &features);
+            for (index, text) in pages.iter().enumerate() {
+                assert!(!text.contains(SHORTENED), "{flags} {text}");
+                assert!(text.encode_utf16().count() <= 2000, "{flags} {text}");
+                assert!(text.starts_with("**Comandos que podés usar**\n"));
+                assert!(text.ends_with(&footer(&long)), "{text}");
+                if pages.len() > 1 {
+                    let position = format!("\nPágina {} de {}", index + 1, pages.len());
+                    assert!(text.contains(&position), "{text}");
+                }
+                let next = format!("/ayuda pagina:{}", index + 2);
+                assert_eq!(text.contains(&next), index + 1 < pages.len(), "{text}");
+            }
+            // El largo del enlace cambia el reparto, nunca lo que se muestra.
+            let long_rows = rows(&pages);
+            let short_pages = help_pages(json!(permissions), modules, &short, &features);
+            assert_eq!(long_rows, rows(&short_pages), "{flags}");
+            let mut unique = long_rows.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            assert_eq!(unique.len(), long_rows.len(), "{long_rows:?}");
         }
     }
-    let every = help_for(json!("8"), &long, &COMPLETE);
-    assert_eq!(listed(&every).len(), COMMANDS.len());
-    // Con pocos comandos se conservan las descripciones.
-    assert!(help_for(json!("0"), &long, &COMPLETE).contains("Comprobá si el bot responde."));
+    let every = help_pages(json!("8"), Modules::ALL_ENABLED, &long, &COMPLETE);
+    assert!(every.len() > 2);
+    let every = every.join("\n");
+    let names: Vec<_> = COMMANDS.iter().map(|command| command.name).collect();
+    assert_eq!(listed(&every), names);
+}
+
+/// Comandos y avisos de la ayuda, en orden y sin lo que se repite en cada página.
+fn rows(pages: &[String]) -> Vec<&str> {
+    let repeated = ["**Comandos", "Página ", "Código fuente"];
+    pages
+        .iter()
+        .flat_map(|page| page.lines())
+        .filter(|line| !repeated.iter().any(|start| line.starts_with(start)))
+        .collect()
+}
+
+#[test]
+fn invalid_help_pages_get_a_brief_private_answer() {
+    let app = Application::default();
+    let mode = Mode::Public("https://example.org/source.zip".parse().unwrap());
+    let integer = |value: i64| json!({"name": "pagina", "type": 4, "value": value});
+    let ask = |options: Value| {
+        let mut input = payload("ayuda");
+        input["data"]["options"] = options;
+        content(&app, input, Modules::ALL_ENABLED, &mode, &COMPLETE)
+    };
+    for options in [
+        json!([integer(0)]),
+        json!([integer(-1)]),
+        json!([integer(i64::MIN)]),
+        json!([integer(1), integer(1)]),
+        json!([{"name": "pagina", "type": 3, "value": "@everyone"}]),
+        json!([{"name": "pagina", "type": 10, "value": 1.5}]),
+        json!([{"name": "@everyone", "type": 4, "value": 1}]),
+    ] {
+        let text = ask(options.clone());
+        assert!(text.starts_with("Esa página no es válida."), "{options}");
+        assert!(listed(&text).is_empty() && !text.contains('@'), "{text}");
+    }
+    let text = ask(json!([integer(i64::MAX)]));
+    assert!(text.starts_with("Esa página no existe."), "{text}");
+    // Cada pedido cuenta una vez, aunque la página no sirva.
+    let mut status = payload("estado");
+    status["member"]["permissions"] = json!("32");
+    let text = content(&app, status, Modules::ALL_ENABLED, &mode, &COMPLETE);
+    assert!(text.contains("aceptadas: 9 · denegadas: 0"), "{text}");
+}
+
+#[test]
+fn registered_options_of_help_and_event_times() {
+    let options = |name: &str| {
+        let mut all = definitions().map(|definition| serde_json::to_value(definition).unwrap());
+        all.find(|entry| entry["name"] == name).unwrap()["options"].take()
+    };
+    let page = options("ayuda");
+    assert_eq!(page.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&page[0]["name"], &page[0]["type"]),
+        (&json!("pagina"), &json!(4))
+    );
+    assert_eq!(page[0]["min_value"], 1);
+    assert_ne!(page[0]["required"], true);
+    for name in ["fecha", "cuenta-atras"] {
+        let fields = options(name);
+        let fields = fields.as_array().unwrap();
+        let names: Vec<_> = fields.iter().map(|field| &field["name"]).collect();
+        assert_eq!(names, ["fecha", "hora", "zona"]);
+        for field in fields {
+            assert_eq!(
+                (&field["type"], &field["required"]),
+                (&json!(3), &json!(true))
+            );
+        }
+    }
+}
+
+#[test]
+fn event_times_answer_everyone_even_with_everything_paused() {
+    let mut paused = Modules::ALL_ENABLED;
+    for module in Module::ALL {
+        paused.set(module, false);
+    }
+    let base = "https://example.org/";
+    let source = format!("{base}{}", "a".repeat(1024 - base.len()));
+    let app = Application::default();
+    for mode in [
+        Mode::Public(source.parse().unwrap()),
+        Mode::Private(UserId::new(104)),
+    ] {
+        for name in ["fecha", "cuenta-atras"] {
+            for features in [&COMPLETE, &Features::default()] {
+                let mut input = payload(name);
+                input["data"]["options"] = event_options("2028-02-29", "20:30", "-03:00");
+                let text = content(&app, input, paused, &mode, features);
+                assert!(text.contains("<t:1835479800:F>"), "{text}");
+                assert!(text.ends_with(&footer(&mode)), "{text}");
+                assert!(length(&text) <= 2000 && !text.contains(SHORTENED), "{text}");
+            }
+            // Un dato inválido no vuelve en la respuesta.
+            let mut input = payload(name);
+            input["data"]["options"] = event_options("@everyone", "20:30", "-03:00");
+            let text = content(&app, input, paused, &mode, &COMPLETE);
+            assert!(!text.contains('@') && !text.contains("<t:"), "{text}");
+        }
+    }
 }
 
 #[test]
@@ -424,6 +605,8 @@ fn help_without_storage_keeps_only_what_works() {
         "ayuda",
         "fuente",
         "ping",
+        "fecha",
+        "cuenta-atras",
         "dado",
         "moneda",
         "elegir",
@@ -544,6 +727,8 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         "ayuda",
         "fuente",
         "ping",
+        "fecha",
+        "cuenta-atras",
         "estado",
         "cumple",
         "cumple-avisos",
@@ -571,7 +756,16 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
     let text = help_with(json!("0"), modules, &mode, &COMPLETE);
     assert_eq!(
         listed(&text),
-        ["mis-avisos", "ayuda", "fuente", "ping", "cumple", "ticket"]
+        [
+            "mis-avisos",
+            "ayuda",
+            "fuente",
+            "ping",
+            "fecha",
+            "cuenta-atras",
+            "cumple",
+            "ticket"
+        ]
     );
     assert!(!text.contains("en pausa"), "{text}");
 }

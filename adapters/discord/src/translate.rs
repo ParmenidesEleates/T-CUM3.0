@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
-    Mode, admin, antispam, birthdays, community, configure, drawing, moderation, reminders,
-    tickets, warnings,
+    Mode, admin, antispam, birthdays, community, configure, drawing, event_time, moderation,
+    reminders, tickets, warnings,
 };
 use bot_application::{
     Capabilities, Denial, Moderation, Operation, Reply, Setting, community::CommunityAction,
-    drawing::DrawAction, schedule::ScheduleAction, support::Scope,
+    drawing::DrawAction, event_time::TimeAction, schedule::ScheduleAction, support::Scope,
 };
 use serenity::all::{
     CommandInteraction, CommandType, CreateAllowedMentions, CreateCommand,
@@ -67,6 +67,18 @@ const COMMANDS: &[Command] = &[
         name: "ping",
         description: "Comprobá si el bot responde.",
         operation: Operation::CheckHealth,
+        needs: Needs::Nothing,
+    },
+    Command {
+        name: "fecha",
+        description: "Convertí el horario de un evento a la hora local de quien lo lea.",
+        operation: Operation::EventTime(TimeAction::Date),
+        needs: Needs::Nothing,
+    },
+    Command {
+        name: "cuenta-atras",
+        description: "Consultá cuánto falta para un evento o cuánto tiempo pasó.",
+        operation: Operation::EventTime(TimeAction::Countdown),
         needs: Needs::Nothing,
     },
     Command {
@@ -251,6 +263,7 @@ fn required(operation: Operation) -> Option<Permissions> {
         Operation::Configure(setting) => Some(setting_permission(setting)),
         Operation::GetHelp
         | Operation::CheckHealth
+        | Operation::EventTime(_)
         | Operation::GetSource
         | Operation::ChooseRole
         | Operation::OwnBirthday
@@ -278,6 +291,8 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
             .kind(CommandType::ChatInput)
             .description(command.description)
             .set_options(match command.operation {
+                Operation::GetHelp => help::options(),
+                Operation::EventTime(_) => event_time::options(),
                 Operation::AntiSpam => antispam::options(),
                 Operation::ReviewWarnings => warnings::options(),
                 Operation::Moderate(_) => moderation::options(command.name),
@@ -310,10 +325,12 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
     let spec = COMMANDS
         .iter()
         .find(|spec| spec.name == command.data.name)?;
-    // Los datos de una acción se validan por separado, después de autorizarla.
+    // Los datos se validan por separado, después de autorizar la operación.
     if !matches!(
         spec.operation,
-        Operation::AntiSpam
+        Operation::GetHelp
+            | Operation::EventTime(_)
+            | Operation::AntiSpam
             | Operation::ReviewWarnings
             | Operation::Moderate(_)
             | Operation::Configure(_)
@@ -458,9 +475,17 @@ pub fn with_footer(content: String, mode: &Mode) -> String {
     fit(content, room(mode)) + &footer(mode)
 }
 
-pub fn response(reply: Reply, mode: &Mode, features: &Features) -> CreateInteractionResponse {
+/// Respuesta inmediata a un comando. `now` son los segundos Unix al recibirlo.
+pub fn response(
+    command: &CommandInteraction,
+    reply: Reply,
+    mode: &Mode,
+    features: &Features,
+    now: u64,
+) -> CreateInteractionResponse {
     let content = match reply {
-        Reply::Help(access) => help::text(access, mode, features),
+        Reply::Help(access) => help::text(command, access, mode, features),
+        Reply::EventTime(action) => event_time::render(command, action, now),
         Reply::Alive => "Pong. El bot está activo.".into(),
         Reply::Diagnostics(stats) => {
             let mut text = format!(
@@ -488,10 +513,7 @@ pub fn response(reply: Reply, mode: &Mode, features: &Features) -> CreateInterac
         },
         // El Gateway ejecuta la acción. El modo HTTP no tiene el token necesario.
         Reply::Authorized => TOKENLESS.into(),
-        Reply::Denied(Denial::Forbidden) => {
-            "No tenés el permiso de Discord que hace falta para usar este comando.".into()
-        }
-        Reply::Denied(Denial::Paused(_)) => PAUSED.into(),
+        Reply::Denied(denial) => return refusal(denial, mode),
     };
     let mut content = with_footer(content, mode);
     if matches!(reply, Reply::Source) {
@@ -501,6 +523,22 @@ pub fn response(reply: Reply, mode: &Mode, features: &Features) -> CreateInterac
             "\nSoporte por mensaje privado a la administración del servidor.",
         ));
     }
+    private(content)
+}
+
+/// Rechazo de un comando o de un botón.
+pub fn refusal(denial: Denial, mode: &Mode) -> CreateInteractionResponse {
+    let content = match denial {
+        Denial::Forbidden => {
+            "No tenés el permiso de Discord que hace falta para usar este comando."
+        }
+        Denial::Paused(_) => PAUSED,
+    };
+    private(with_footer(content.into(), mode))
+}
+
+/// Solo la ve quien hizo el pedido y no menciona a nadie.
+fn private(content: String) -> CreateInteractionResponse {
     let message = CreateInteractionResponseMessage::new()
         .content(content)
         .ephemeral(true)

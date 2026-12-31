@@ -29,10 +29,12 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
         .lines()
         .filter_map(|line| line.strip_prefix("| `/"))
         .flat_map(|row| row.split('|').next().unwrap().split("`/"))
-        .map(|command| command.split('`').next().unwrap())
+        // La tabla puede mostrar opciones después del nombre.
+        .map(|command| command.split(['`', ' ']).next().unwrap())
         .collect();
     documented.sort_unstable();
     assert_eq!(names, documented);
+    assert_eq!(names.len(), 34);
     let reminder = catalog
         .iter()
         .find(|entry| entry["name"] == "recordatorio")
