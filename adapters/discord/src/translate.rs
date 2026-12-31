@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
-    Mode, admin, antispam, birthdays, community, configure, diagnostics, drawing, event_time,
-    moderation, reminders, tickets, warnings,
+    Mode, access_admin, admin, antispam, birthdays, community, configure, diagnostics, draft,
+    drawing, event_time, info, moderation, privacy, reminders, tickets, warnings,
 };
 use bot_application::{
     Capabilities, Denial, Moderation, Operation, Reply, Setting, community::CommunityAction,
-    drawing::DrawAction, event_time::TimeAction, schedule::ScheduleAction, support::Scope,
+    drawing::DrawAction, event_time::TimeAction, modules::Module, schedule::ScheduleAction,
+    support::Scope,
 };
 use serenity::all::{
     CommandInteraction, CommandType, CreateAllowedMentions, CreateCommand,
@@ -95,9 +96,27 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "acceso",
-        description: "Consultá qué funciones podés usar con tus permisos.",
+        description: "Consultá qué podés usar o administrá los accesos.",
         operation: Operation::OwnAccess,
         needs: Needs::PublicGateway,
+    },
+    Command {
+        name: "privacidad",
+        description: "Consultá, descargá o borrá lo que el bot guarda sobre vos.",
+        operation: Operation::OwnData,
+        needs: Needs::PublicGateway,
+    },
+    Command {
+        name: "info",
+        description: "Consultá datos del servidor, una cuenta, un rol, un canal o un emoji.",
+        operation: Operation::Info,
+        needs: Needs::Token,
+    },
+    Command {
+        name: "configurar",
+        description: "Prepará varios ajustes, revisalos y aplicalos juntos.",
+        operation: Operation::Draft,
+        needs: Needs::Notices,
     },
     Command {
         name: "silenciar",
@@ -263,11 +282,13 @@ pub fn required(operation: Operation) -> Option<Permissions> {
     match operation {
         Operation::AntiSpam => Some(Permissions::MANAGE_GUILD | Permissions::MANAGE_MESSAGES),
         Operation::ReviewWarnings => Some(Permissions::MODERATE_MEMBERS),
-        Operation::MyWarnings | Operation::OwnAccess => None,
+        Operation::MyWarnings | Operation::OwnAccess | Operation::Info | Operation::OwnData => None,
+        Operation::ManageAccess => Some(Permissions::ADMINISTRATOR),
         Operation::ReadDiagnostics
         | Operation::ManageModules
         | Operation::ReadProtection
         | Operation::Diagnose
+        | Operation::Draft
         | Operation::Community(CommunityAction::Poll)
         | Operation::Schedule(_)
         | Operation::Draw(DrawAction::Raffle)
@@ -317,7 +338,14 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
                 Operation::Draw(action) => drawing::options(action),
                 Operation::Support(scope) => tickets::options(scope),
                 Operation::Diagnose => diagnostics::options(),
-                Operation::OwnAccess => diagnostics::access_options(),
+                Operation::OwnAccess => {
+                    let mut options = diagnostics::access_options();
+                    options.extend(access_admin::options());
+                    options
+                }
+                Operation::Info => info::options(),
+                Operation::OwnData => privacy::options(),
+                Operation::Draft => draft::options(),
                 _ => Vec::new(),
             });
         match required(command.operation) {
@@ -357,6 +385,9 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             | Operation::Support(_)
             | Operation::Diagnose
             | Operation::OwnAccess
+            | Operation::Info
+            | Operation::OwnData
+            | Operation::Draft
     ) && !command.data.options.is_empty()
     {
         return None;
@@ -367,7 +398,13 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
         .as_ref()
         .and_then(|member| member.permissions)
         .unwrap_or(Permissions::empty());
-    Some((spec.operation, capabilities(permissions)))
+    // `/acceso` reúne una consulta propia y la administración, con permisos distintos.
+    let operation = if access_admin::manages(command) {
+        Operation::ManageAccess
+    } else {
+        spec.operation
+    };
+    Some((operation, capabilities(permissions)))
 }
 
 /// Capacidades que otorgan los permisos efectivos de una persona.
@@ -382,6 +419,7 @@ pub fn capabilities(permissions: Permissions) -> Capabilities {
         configure_messages: has(setting_permission(Setting::Messages)),
         configure_roles: has(setting_permission(Setting::Roles)),
         manage_community: has(Permissions::MANAGE_GUILD),
+        administer: permissions.administrator(),
     }
 }
 
@@ -389,6 +427,14 @@ pub fn capabilities(permissions: Permissions) -> Capabilities {
 pub fn operation(name: &str) -> Option<Operation> {
     let command = COMMANDS.iter().find(|command| command.name == name)?;
     Some(command.operation)
+}
+
+/// Comandos que se detienen al pausar un módulo.
+pub fn commands_of(module: Module) -> impl Iterator<Item = &'static str> {
+    let own = COMMANDS
+        .iter()
+        .filter(move |command| command.operation.module() == Some(module));
+    own.map(|command| command.name)
 }
 
 /// Límite de Discord para el contenido de un mensaje.

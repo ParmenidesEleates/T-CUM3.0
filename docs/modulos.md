@@ -9,6 +9,14 @@ Estos comandos están disponibles en el Gateway desde la versión 0.5.0. Para ca
 3. Comprobá el estado con `/modulos ver` y consultá `/ayuda` con una cuenta que tuviera acceso a esa función.
 4. Para reanudar, usá `/modulos activar` y elegí el mismo módulo.
 
+Desde la versión 0.9.0 también podés usar estas acciones.
+
+- `/modulos simular` muestra qué comandos se detendrían al pausar un módulo, sin pausarlo.
+- `/modulos dependencias` enumera lo que necesita cada módulo para funcionar.
+- `/modulos restablecer` vuelve a activar todos los módulos. Pide confirmación y conserva los demás ajustes.
+
+Para preparar la bienvenida, la despedida y el rol automático juntos, usá [un borrador](configurar.md). Para que alguien organice encuestas, sorteos o recordatorios sin gestionar el servidor, concedele un [acceso](accesos.md).
+
 | Módulo | Qué queda en pausa | Qué se conserva |
 | --- | --- | --- |
 | Moderación | Sanciones, limpieza, [antispam y gestión de advertencias](moderacion.md#antispam-y-advertencias) | Las sanciones previas siguen vigentes. Cada miembro puede consultar sus propias advertencias. La pausa no detiene los plazos |

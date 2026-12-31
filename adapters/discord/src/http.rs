@@ -9,7 +9,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use bot_application::{Access, Application, modules::Modules};
+use bot_application::{Access, Application, access::Granted, modules::Modules};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,
@@ -93,6 +93,7 @@ impl Endpoint {
                 // Sin token no hay ajustes. Los comandos opcionales tampoco pueden actuar.
                 let access = Access {
                     capabilities,
+                    granted: Granted::NONE,
                     modules: Modules::ALL_ENABLED,
                 };
                 let reply = self.app.execute(operation, access);

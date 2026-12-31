@@ -80,7 +80,7 @@ jobs:
         run: |
           cargo build --release --locked --target "$TARGET" -p bot-discord
           mkdir paquete
-          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md docs/http.md docs/bienvenida.md docs/cumpleanos.md docs/modulos.md docs/soporte.md docs/almacenamiento.md docs/moderacion.md docs/horarios.md docs/diagnostico.md LICENSE paquete/
+          cp "target/$TARGET/release/bot-discord" deploy/linux/instalar.sh deploy/linux/t-cum3.service docs/linux.md docs/http.md docs/bienvenida.md docs/cumpleanos.md docs/modulos.md docs/soporte.md docs/almacenamiento.md docs/moderacion.md docs/horarios.md docs/diagnostico.md docs/accesos.md docs/configurar.md LICENSE paquete/
           chmod 755 paquete/bot-discord paquete/instalar.sh
           file paquete/bot-discord
           if readelf -d paquete/bot-discord | grep NEEDED; then exit 1; fi

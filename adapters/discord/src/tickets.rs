@@ -30,6 +30,13 @@ const fn command_name(scope: Scope) -> &'static str {
     }
 }
 
+/// El pedido activa o pausa el servicio, en lugar de atender un caso.
+pub fn switches(command: &CommandInteraction) -> bool {
+    let action = command.data.options.first();
+    command.data.name == command_name(Scope::Staff)
+        && action.is_some_and(|a| matches!(a.name.as_str(), "activar" | "desactivar"))
+}
+
 pub fn options(scope: Scope) -> Vec<CreateCommandOption> {
     use CommandOptionType::{Boolean, Integer, String as Text, SubCommand};
     let action =
@@ -55,7 +62,7 @@ pub fn options(scope: Scope) -> Vec<CreateCommandOption> {
         Scope::Personal => vec![
             action("abrir", "Pedí ayuda en privado al equipo del servidor.").add_sub_option(
                 message(
-                    "Lo leen vos y quienes tengan Gestionar servidor. No escribas contraseñas.",
+                    "Lo leen vos y el equipo de soporte del servidor. No escribas contraseñas.",
                 ),
             ),
             action("listar", "Consultá tus casos y sus números.").add_sub_option(list()),
@@ -245,7 +252,7 @@ fn describe(response: &Response<InteractionId>, page: usize, scope: Scope) -> St
         Response::Enabled(true) => "Soporte activado. Los miembros pueden usar `/ticket abrir`. Revisá `/soporte pendientes` seguido, porque el bot no avisa cuando llega un caso.".into(),
         Response::Enabled(false) => "Soporte en pausa. No se abren casos ni se agregan mensajes. Los guardados se pueden leer y cerrar, y cada persona puede borrar los suyos.".into(),
         Response::Opened(id) => format!(
-            "Abriste el caso `{id}`. Lo leen quienes tengan **Gestionar servidor** y también puede acceder quien controla el equipo del bot.\nEl bot no avisa cuando responden. Consultalo con `/ticket ver`. Se borra a los {RETENTION_DAYS} días."
+            "Abriste el caso `{id}`. Lo leen quienes tengan **Gestionar servidor** y quienes la administración autorice. También puede acceder quien controla el equipo del bot.\nEl bot no avisa cuando responden. Consultalo con `/ticket ver`. Se borra a los {RETENTION_DAYS} días."
         ),
         Response::Listed { items, pages } => list(items, page, *pages, scope),
         Response::Read { case, page, note } => read(case, *page, note, scope),

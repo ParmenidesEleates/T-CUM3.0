@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use bot_application::{
     Access, Denial, Operation,
+    access::Granted,
     diagnostics::{Check, Fact, Facts, Outcome, evaluate, outranks},
     modules::{Module, Modules},
 };
@@ -31,6 +32,10 @@ pub struct Instance<'a> {
     pub sees_members: bool,
     /// Existe el almacén cifrado para las fechas.
     pub birthdays: bool,
+    /// Existe el almacén de los casos de soporte.
+    pub cases: bool,
+    /// Accesos concedidos. `None` sin su almacén.
+    pub grants: Option<usize>,
 }
 
 /// Funciones que se pueden revisar.
@@ -107,6 +112,24 @@ pub struct ChannelFinding {
     pub visible: Fact,
     /// Permisos efectivos del bot. `None` si no se pudieron consultar.
     pub granted: Option<Permissions>,
+}
+
+/// Permisos del bot en todo el servidor, sin las excepciones de cada canal.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BotFinding {
+    pub granted: Permissions,
+    /// Cada permiso que falta, con las funciones que lo usan.
+    pub lacking: Vec<(Permissions, Vec<Feature>)>,
+    /// Roles que están por debajo del bot.
+    pub below: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ServerFinding {
+    /// `None` si no se pudieron consultar.
+    pub bot: Option<BotFinding>,
+    /// Sin contar @everyone.
+    pub roles: usize,
 }
 
 /// Motivos para no informar nada. No distinguen un recurso ajeno de uno inexistente.
@@ -397,6 +420,7 @@ async fn survey(
     // Esta operación no depende de ningún módulo.
     let access = Access {
         capabilities: translate::capabilities(permissions(&guild, None, &actor)),
+        granted: Granted::NONE,
         modules: Modules::ALL_ENABLED,
     };
     if access.check(Operation::Diagnose).is_err() {
@@ -564,6 +588,7 @@ pub async fn feature(
     };
     let access = Access {
         capabilities: translate::capabilities(used),
+        granted: Granted::NONE,
         modules,
     };
     let actor = access.check(operation) != Err(Denial::Forbidden);
@@ -680,6 +705,40 @@ pub async fn channel(
         channel: target.id,
         visible: survey.bot_sees(granted),
         granted: granted.map(|own| effective(own, &target)),
+    })
+}
+
+/// Permisos y jerarquía del bot en el servidor.
+pub async fn server(
+    http: &Http,
+    command: &CommandInteraction,
+    guild: GuildId,
+) -> Result<ServerFinding, Rejection> {
+    let survey = survey(http, command, guild, None, LIMITS).await?;
+    let everyone = RoleId::new(survey.guild.id.get());
+    let roles = || survey.guild.roles.values().filter(|r| r.id != everyone);
+    let bot = survey.bot.as_ref().map(|bot| {
+        let granted = permissions(&survey.guild, None, bot);
+        let mut lacking: Vec<(Permissions, Vec<Feature>)> = Vec::new();
+        for feature in Feature::ALL {
+            let needs = needs(feature);
+            for permission in ((needs.channel | needs.guild) - granted).iter() {
+                match lacking.iter_mut().find(|(known, _)| *known == permission) {
+                    Some((_, features)) => features.push(feature),
+                    None => lacking.push((permission, vec![feature])),
+                }
+            }
+        }
+        let below = roles().filter(|r| survey.is_above(Some(bot), r) == Fact::Yes);
+        BotFinding {
+            granted,
+            lacking,
+            below: below.count(),
+        }
+    });
+    Ok(ServerFinding {
+        bot,
+        roles: roles().count(),
     })
 }
 

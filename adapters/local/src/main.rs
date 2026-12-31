@@ -9,6 +9,7 @@ use std::{
 
 use bot_application::{
     Access, Application, Capabilities, Operation, Reply, SessionEvent,
+    access::Granted,
     event_time::{EventTime, Relative, TimeAction},
     modules::Modules,
 };
@@ -87,6 +88,7 @@ fn main() -> ExitCode {
             inspect_runtime,
             ..Capabilities::default()
         },
+        granted: Granted::NONE,
         modules: Modules::ALL_ENABLED,
     };
     app.observe(SessionEvent::Started);

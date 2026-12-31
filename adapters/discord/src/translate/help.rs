@@ -34,7 +34,7 @@ const INVALID_PAGE: &str = "Esa página no es válida. Elegí un número entero 
 pub const PRIVATE_AGENDA: &str = "Los recordatorios no funcionan en la prueba privada.";
 
 /// Quien va a escribir tiene que saber antes quién lo puede leer.
-const READERS: &str = "🔒 Soporte: leen los casos quienes tengan **Gestionar servidor** y quien controla el equipo del bot. Para abrir uno, tiene que estar activado.";
+const READERS: &str = "🔒 Soporte: leen los casos quienes tengan **Gestionar servidor**, quienes la administración autorice y quien controla el equipo del bot. Para abrir uno, tiene que estar activado.";
 
 /// Motivo por el que no hay soporte. No distingue la causa para no exponer la instalación.
 pub fn without_support(mode: &Mode) -> &'static str {

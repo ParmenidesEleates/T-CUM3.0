@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod access_admin;
+mod access_store;
 mod admin;
 mod agenda;
 mod antispam;
@@ -10,14 +12,18 @@ mod configure;
 mod diagnostic_checks;
 mod diagnostics;
 mod dispatch;
+mod draft;
 mod drawing;
 mod event_time;
 #[cfg(test)]
 mod fake;
 mod gateway;
 mod http;
+mod info;
+mod instance_report;
 mod members;
 mod moderation;
+mod privacy;
 mod recovery;
 mod reminders;
 mod roles;

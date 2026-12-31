@@ -8,7 +8,7 @@
 
 ## Comandos
 
-La tabla muestra los 36 comandos de 0.9.0-dev, con ayuda paginada, consultas de horarios y diagnóstico de permisos. Si instalaste la versión estable, consultá los [34 comandos de la 0.8.0](https://github.com/ParmenidesEleates/T-CUM3.0/tree/v0.8.0#comandos).
+La tabla muestra los 39 comandos de 0.9.0-dev. Si instalaste la versión estable, consultá los [34 comandos de la 0.8.0](https://github.com/ParmenidesEleates/T-CUM3.0/tree/v0.8.0#comandos).
 
 El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
@@ -20,8 +20,11 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 | `/ping` | Miembros con acceso a comandos | Confirma que el bot responde |
 | `/estado` | Gestión del servidor o administración | Tiempo activo, solicitudes aceptadas y denegadas, sesiones y reanudaciones |
 | `/diagnostico` | Gestionar servidor | Explica por qué falla una función, qué permiso falta y qué no se pudo comprobar. Ver [diagnóstico](docs/diagnostico.md) |
-| `/acceso` | Miembros con acceso a comandos | Muestra en privado qué funciones podés usar con tus permisos |
-| `/modulos` | Gestionar servidor | Consulta, activa o pausa funciones de la comunidad sin perder su configuración |
+| `/acceso` | Miembros con acceso a comandos | Muestra en privado qué funciones podés usar. La administración también puede [conceder funciones](docs/accesos.md) a un rol o a una persona |
+| `/privacidad` | Miembros con acceso a comandos | Muestra, descarga o borra lo que el bot guarda sobre vos |
+| `/info` | Miembros con acceso a comandos | Muestra datos del servidor, una cuenta, un rol, un canal, un emoji o el bot |
+| `/configurar` | Gestionar servidor | Prepara varios ajustes juntos para revisarlos antes de aplicarlos. Ver [configuración](docs/configurar.md) |
+| `/modulos` | Gestionar servidor | Consulta, activa, pausa o simula la pausa de funciones sin perder su configuración |
 | `/proteccion` | Gestionar servidor | Muestra ráfagas de comandos e ingresos sin aplicar sanciones |
 | `/antispam` | Gestionar servidor y gestionar mensajes | Observa ráfagas en el canal y permite activar una protección temporal |
 | `/advertencias` | Aislar temporalmente a miembros | Registra, consulta o retira advertencias temporales |

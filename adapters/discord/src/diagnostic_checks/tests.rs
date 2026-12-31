@@ -209,6 +209,8 @@ fn complete(store: &Store) -> Instance<'_> {
         store,
         sees_members: true,
         birthdays: true,
+        cases: true,
+        grants: Some(0),
     }
 }
 
@@ -488,6 +490,8 @@ async fn each_function_names_its_missing_dependency() {
             store,
             sees_members,
             birthdays,
+            cases: true,
+            grants: None,
         };
         for feature in Feature::ALL {
             let (answer, _) = review_with(World::default(), &instance, feature, None, None).await;

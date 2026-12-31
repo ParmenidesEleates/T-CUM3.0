@@ -527,5 +527,9 @@ fn registered_options_follow_the_limits() {
     }
     // Quien abre un caso sabe quién lo lee antes de escribir.
     let open = &json!(options(Scope::Personal))[0]["options"][0]["description"];
-    assert!(open.as_str().unwrap().contains("Gestionar servidor"));
+    assert!(
+        open.as_str()
+            .unwrap()
+            .contains("equipo de soporte del servidor")
+    );
 }

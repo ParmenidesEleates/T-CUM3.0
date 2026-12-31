@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use bot_application::modules::Modules;
+use bot_application::{access::Granted, modules::Modules};
 use serde_json::{Value, json};
 use serenity::all::GuildId;
 
@@ -129,7 +129,17 @@ fn registered_options_match_the_contract() {
             .map(|option| option["name"].as_str().unwrap().into())
             .collect()
     };
-    assert_eq!(names(&menu), ["permisos", "canal", "modulos"]);
+    assert_eq!(
+        names(&menu),
+        [
+            "permisos",
+            "canal",
+            "modulos",
+            "servidor",
+            "latencia",
+            "almacenamiento"
+        ]
+    );
     let review = &menu[0]["options"];
     assert_eq!(names(review), ["funcion", "canal", "rol"]);
     assert_eq!(review[0]["required"], true);
@@ -205,6 +215,8 @@ async fn invalid_requests_are_rejected_without_asking_discord() {
         store: &store,
         sees_members: true,
         birthdays: true,
+        cases: true,
+        grants: Some(0),
     };
     let panel = || function("panel-roles");
     let sub = |name: &str| json!({"type": 1, "name": name, "options": []});
@@ -238,7 +250,7 @@ async fn invalid_requests_are_rejected_without_asking_discord() {
         invoke("acceso", "modulos", json!([])),
     ];
     for command in &cases {
-        let answer = run(&discord.http, command, GuildId::new(42), &instance).await;
+        let answer = run(&discord.http, command, GuildId::new(42), &instance, 0).await;
         assert_eq!(answer, INVALID, "{:?}", command.data.options);
     }
     // El rol solo tiene sentido en los paneles. Se explica en lugar de ignorarlo.
@@ -247,7 +259,7 @@ async fn invalid_requests_are_rejected_without_asking_discord() {
             continue;
         }
         let command = permissions(json!([function(feature.command()), rank("10")]));
-        let answer = run(&discord.http, &command, GuildId::new(42), &instance).await;
+        let answer = run(&discord.http, &command, GuildId::new(42), &instance, 0).await;
         assert!(answer.contains("`rol`") && answer.contains("`panel-roles`"));
     }
     assert_eq!(queries.load(Ordering::SeqCst), 0);
@@ -267,10 +279,12 @@ async fn valid_requests_reach_the_checks_and_hide_their_failures() {
         store: &store,
         sees_members: true,
         birthdays: true,
+        cases: true,
+        grants: Some(0),
     };
     let ask = async |action, arguments| {
         let command = invoke("diagnostico", action, arguments);
-        run(&discord.http, &command, GuildId::new(42), &instance).await
+        run(&discord.http, &command, GuildId::new(42), &instance, 0).await
     };
     let modules = ask("modulos", json!([])).await;
     assert!(modules.contains("Moderación · listo"), "{modules}");
@@ -293,6 +307,7 @@ async fn valid_requests_reach_the_checks_and_hide_their_failures() {
 fn invalid_access_requests_are_rejected() {
     let all = Access {
         capabilities: translate::capabilities(Permissions::ADMINISTRATOR),
+        granted: Granted::NONE,
         modules: Modules::ALL_ENABLED,
     };
     let ban = || function("banear");
@@ -729,6 +744,7 @@ fn access(permissions: Permissions, paused: &[Module]) -> Access {
     }
     Access {
         capabilities: translate::capabilities(permissions),
+        granted: Granted::NONE,
         modules,
     }
 }

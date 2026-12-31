@@ -16,6 +16,7 @@ use crate::{
         self, ChannelFinding, Feature, Finding, Instance, ModuleFinding, ModuleState, Rejection,
     },
     gateway::NEEDS_INTENT,
+    instance_report,
     settings::UNSAVED,
     translate,
 };
@@ -107,6 +108,9 @@ enum Request {
     Feature(Feature, Option<ChannelId>, Option<RoleId>),
     Channel(Option<ChannelId>),
     Modules,
+    Server,
+    Latency,
+    Storage,
 }
 
 fn subcommand(name: &str, description: &str) -> CreateCommandOption {
@@ -142,6 +146,12 @@ pub fn options() -> Vec<CreateCommandOption> {
             channel_option("Canal que querés revisar. Si no elegís, este."),
         ),
         subcommand("modulos", "Consultá si cada módulo está listo para usar."),
+        subcommand("servidor", "Consultá los permisos y la jerarquía del bot."),
+        subcommand("latencia", "Medí la conexión del bot con Discord."),
+        subcommand(
+            "almacenamiento",
+            "Consultá si el bot puede guardar sus datos.",
+        ),
     ]
 }
 
@@ -209,6 +219,9 @@ fn parse(command: &CommandInteraction) -> Result<Request, &'static str> {
         ("permisos", Some(feature), channel, role) => Ok(Request::Feature(feature, channel, role)),
         ("canal", None, channel, None) => Ok(Request::Channel(channel)),
         ("modulos", None, None, None) => Ok(Request::Modules),
+        ("servidor", None, None, None) => Ok(Request::Server),
+        ("latencia", None, None, None) => Ok(Request::Latency),
+        ("almacenamiento", None, None, None) => Ok(Request::Storage),
         _ => Err(INVALID),
     }
 }
@@ -233,7 +246,7 @@ fn module_name(module: Module) -> &'static str {
     admin::describe(module).1
 }
 
-fn join(items: &[String]) -> String {
+pub fn join(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [only] => only.clone(),
@@ -242,7 +255,7 @@ fn join(items: &[String]) -> String {
 }
 
 /// Nombres en negrita. Vacío si no se reconoce ninguno.
-fn names(permissions: Permissions) -> Vec<String> {
+pub fn names(permissions: Permissions) -> Vec<String> {
     NAMES
         .iter()
         .filter(|(permission, _)| permissions.contains(*permission))
@@ -250,7 +263,7 @@ fn names(permissions: Permissions) -> Vec<String> {
         .collect()
 }
 
-fn mention(feature: Feature) -> String {
+pub fn mention(feature: Feature) -> String {
     format!("`/{}`", feature.command())
 }
 
@@ -620,12 +633,14 @@ fn describe_rejection(rejection: Rejection) -> &'static str {
     }
 }
 
-/// Atiende `/diagnostico`. Los fallos de Discord forman parte del resultado.
+/// Atiende `/diagnostico`. Los fallos de Discord forman parte del resultado. `received` es la
+/// llegada del pedido, en milisegundos Unix.
 pub async fn run(
     http: &Http,
     command: &CommandInteraction,
     guild: GuildId,
     instance: &Instance<'_>,
+    received: i64,
 ) -> String {
     let result = match parse(command) {
         Err(reason) => return reason.into(),
@@ -641,6 +656,14 @@ pub async fn run(
             let findings = diagnostic_checks::modules(instance).await;
             Ok(describe_modules(&findings, instance.into()))
         }
+        Ok(Request::Server) => diagnostic_checks::server(http, command, guild)
+            .await
+            .map(|finding| instance_report::server(&finding)),
+        Ok(Request::Latency) => {
+            let waited = instance_report::waited(command, received);
+            Ok(instance_report::latency(http, guild, waited).await)
+        }
+        Ok(Request::Storage) => Ok(instance_report::storage(instance).await),
     };
     result.unwrap_or_else(|rejection| describe_rejection(rejection).into())
 }
