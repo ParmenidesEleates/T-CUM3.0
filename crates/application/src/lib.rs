@@ -6,7 +6,7 @@ use access::{Function, Granted};
 use bot_core::Diagnostics;
 pub use bot_core::{
     Snapshot, access, activity, antispam, calendar, community, diagnostics, drawing, event_time,
-    modules, schedule, support, warnings,
+    history, modules, schedule, support, warnings,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
@@ -58,6 +58,10 @@ pub enum Operation {
     OwnData,
     /// Preparar varios ajustes juntos y aplicarlos después de revisarlos.
     Draft,
+    /// Decidir qué acciones de moderación se guardan y por cuánto tiempo.
+    ManageRecord,
+    /// Consultar y corregir los casos guardados. Sigue disponible durante una pausa.
+    ReviewCases,
 }
 
 impl Operation {
@@ -86,6 +90,8 @@ impl Operation {
             | Self::Info
             | Self::OwnData
             | Self::Draft
+            | Self::ManageRecord
+            | Self::ReviewCases
             // Durante una pausa hay que poder revisar y cancelar lo pendiente.
             | Self::Schedule(ScheduleAction::Agenda)
             // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
@@ -159,6 +165,7 @@ impl Capabilities {
             | Operation::ReadProtection
             | Operation::Diagnose
             | Operation::Draft
+            | Operation::ManageRecord
             | Operation::Community(CommunityAction::Poll)
             | Operation::Schedule(_)
             | Operation::Draw(DrawAction::Raffle)
@@ -168,7 +175,7 @@ impl Capabilities {
             Operation::Configure(Setting::Roles) => self.configure_roles,
             Operation::ReadDiagnostics => self.inspect_runtime,
             Operation::AntiSpam => self.manage_community && self.manage_messages,
-            Operation::ReviewWarnings => self.timeout_members,
+            Operation::ReviewWarnings | Operation::ReviewCases => self.timeout_members,
             Operation::Moderate(Moderation::Timeout) => self.timeout_members,
             Operation::Moderate(Moderation::Kick) => self.kick_members,
             Operation::Moderate(Moderation::Ban) => self.ban_members,
@@ -286,7 +293,9 @@ impl Application {
             | Operation::ManageAccess
             | Operation::Info
             | Operation::OwnData
-            | Operation::Draft => Reply::Authorized,
+            | Operation::Draft
+            | Operation::ManageRecord
+            | Operation::ReviewCases => Reply::Authorized,
         }
     }
 }

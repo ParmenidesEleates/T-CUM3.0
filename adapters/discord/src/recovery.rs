@@ -15,7 +15,7 @@ use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use serenity::all::GuildId;
 
-use crate::{cases::CaseStore, config, settings::Store, vault::Vault};
+use crate::{cases::CaseStore, config, history_store::HistoryStore, settings::Store, vault::Vault};
 
 #[cfg(test)]
 mod tests;
@@ -63,11 +63,12 @@ struct Entry {
 #[derive(PartialEq, Eq)]
 struct Snapshot(Vec<(String, Vec<u8>)>);
 
-fn names(guild: GuildId) -> [String; 3] {
+fn names(guild: GuildId) -> [String; 4] {
     [
         format!("ajustes-{guild}.json"),
         format!("cumples-{guild}.bin"),
         format!("soporte-{guild}.bin"),
+        format!("historial-{guild}.bin"),
     ]
 }
 
@@ -101,16 +102,19 @@ impl Snapshot {
 
     /// Abre los archivos con los lectores del bot y confirma que sean estos mismos bytes.
     fn check(&self, directory: &Path, guild: GuildId, key: Key) -> Result<()> {
-        let [_, birthdays, support] = names(guild);
+        let [_, birthdays, support, history] = names(guild);
         let has = |name: &String| self.0.iter().any(|(file, _)| file == name);
         Store::at(Some(directory), guild)?;
-        if has(&birthdays) || has(&support) {
+        if has(&birthdays) || has(&support) || has(&history) {
             let key = key()?;
             if has(&birthdays) {
                 Vault::open(directory, guild, key)?;
             }
             if has(&support) {
                 CaseStore::open(directory, guild, key)?;
+            }
+            if has(&history) {
+                HistoryStore::open(directory, guild, key)?;
             }
         }
         if Self::read(directory, guild)? != *self {

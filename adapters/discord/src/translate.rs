@@ -2,7 +2,7 @@
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
     Mode, access_admin, admin, antispam, birthdays, community, configure, diagnostics, draft,
-    drawing, event_time, info, moderation, privacy, reminders, tickets, warnings,
+    drawing, event_time, info, moderation, privacy, record, reminders, tickets, warnings,
 };
 use bot_application::{
     Capabilities, Denial, Moderation, Operation, Reply, Setting, community::CommunityAction,
@@ -117,6 +117,18 @@ const COMMANDS: &[Command] = &[
         description: "Prepará varios ajustes, revisalos y aplicalos juntos.",
         operation: Operation::Draft,
         needs: Needs::Notices,
+    },
+    Command {
+        name: "registro",
+        description: "Elegí si se guardan las sanciones y por cuánto tiempo.",
+        operation: Operation::ManageRecord,
+        needs: Needs::History,
+    },
+    Command {
+        name: "caso",
+        description: "Buscá, completá o corregí los casos de moderación.",
+        operation: Operation::ReviewCases,
+        needs: Needs::History,
     },
     Command {
         name: "silenciar",
@@ -281,7 +293,7 @@ fn setting_permission(setting: Setting) -> Permissions {
 pub fn required(operation: Operation) -> Option<Permissions> {
     match operation {
         Operation::AntiSpam => Some(Permissions::MANAGE_GUILD | Permissions::MANAGE_MESSAGES),
-        Operation::ReviewWarnings => Some(Permissions::MODERATE_MEMBERS),
+        Operation::ReviewWarnings | Operation::ReviewCases => Some(Permissions::MODERATE_MEMBERS),
         Operation::MyWarnings | Operation::OwnAccess | Operation::Info | Operation::OwnData => None,
         Operation::ManageAccess => Some(Permissions::ADMINISTRATOR),
         Operation::ReadDiagnostics
@@ -289,6 +301,7 @@ pub fn required(operation: Operation) -> Option<Permissions> {
         | Operation::ReadProtection
         | Operation::Diagnose
         | Operation::Draft
+        | Operation::ManageRecord
         | Operation::Community(CommunityAction::Poll)
         | Operation::Schedule(_)
         | Operation::Draw(DrawAction::Raffle)
@@ -346,6 +359,8 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
                 Operation::Info => info::options(),
                 Operation::OwnData => privacy::options(),
                 Operation::Draft => draft::options(),
+                Operation::ManageRecord => record::options(),
+                Operation::ReviewCases => record::case_options(),
                 _ => Vec::new(),
             });
         match required(command.operation) {
@@ -388,6 +403,8 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             | Operation::Info
             | Operation::OwnData
             | Operation::Draft
+            | Operation::ManageRecord
+            | Operation::ReviewCases
     ) && !command.data.options.is_empty()
     {
         return None;

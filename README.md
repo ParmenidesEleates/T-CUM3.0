@@ -8,7 +8,7 @@
 
 ## Comandos
 
-La versión 0.9.0 tiene 39 comandos. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
+La tabla muestra los 41 comandos de 0.10.0-dev. La versión estable es la [0.9.0](https://github.com/ParmenidesEleates/T-CUM3.0/tree/v0.9.0#comandos), con 39. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
 
 El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
@@ -24,6 +24,8 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 | `/privacidad` | Miembros con acceso a comandos | Muestra, descarga o borra lo que el bot guarda sobre vos |
 | `/info` | Miembros con acceso a comandos | Muestra datos del servidor, una cuenta, un rol, un canal, un emoji o el bot |
 | `/configurar` | Gestionar servidor | Prepara varios ajustes juntos para revisarlos antes de aplicarlos. Ver [configuración](docs/configurar.md) |
+| `/registro` | Gestionar servidor | Activa o pausa el historial de sanciones y define su plazo. Empieza apagado. Ver [historial](docs/historial.md) |
+| `/caso` | Aislar temporalmente a miembros | Busca, completa o corrige los casos de moderación guardados |
 | `/modulos` | Gestionar servidor | Consulta, activa, pausa o simula la pausa de funciones sin perder su configuración |
 | `/proteccion` | Gestionar servidor | Muestra ráfagas de comandos e ingresos sin aplicar sanciones |
 | `/antispam` | Gestionar servidor y gestionar mensajes | Observa ráfagas en el canal y permite activar una protección temporal |

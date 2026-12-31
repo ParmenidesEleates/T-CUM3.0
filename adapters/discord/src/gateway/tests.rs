@@ -61,6 +61,7 @@ fn gateway(auto_role: u64) -> Gateway {
         vault: None,
         cases: None,
         grants: None,
+        history: None,
         sees_members: true,
         screening: Mutex::default(),
         safety: Safety::default(),
@@ -400,6 +401,7 @@ async fn retrying_without_the_members_intent_keeps_the_same_instance() {
 fn only(vault: Arc<Vault>) -> Private {
     Private {
         grants: None,
+        history: None,
         vault: Some(vault),
         cases: None,
     }
@@ -571,6 +573,7 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
     gateway.store = saved_in(&dir);
     gateway.vault = Some(Arc::new(Vault::open(&dir, GUILD, [7; 32]).unwrap()));
     gateway.cases = Some(cases_in(&dir));
+    gateway.history = Some(history_in(&dir));
     let text = whole_help(&gateway, &discord, "0").await;
     assert_eq!(
         listed(&text),
@@ -1466,6 +1469,10 @@ fn cases_in(dir: &TestDir) -> Arc<CaseStore> {
     Arc::new(CaseStore::open(dir, GUILD, [7; 32]).unwrap())
 }
 
+fn history_in(dir: &TestDir) -> Arc<HistoryStore> {
+    Arc::new(HistoryStore::open(dir, GUILD, [7; 32]).unwrap())
+}
+
 fn supported(dir: &TestDir) -> Gateway {
     let mut gateway = gateway(10);
     gateway.cases = Some(cases_in(dir));
@@ -1655,6 +1662,7 @@ async fn expired_cases_are_removed_at_the_start_and_departures_at_the_end() {
     let cases = cases_in(&dir);
     let private = Private {
         grants: None,
+        history: None,
         vault: None,
         cases: Some(cases.clone()),
     };
@@ -2322,7 +2330,7 @@ async fn leaving_the_server_removes_the_delegations() {
 }
 
 #[tokio::test]
-async fn personal_data_is_only_attached_when_request_as() {
+async fn personal_data_is_only_attached_when_requested() {
     let gateway = gateway(10);
     let text = request_as(&gateway, "privacidad", "0", action("exportar", json!([]))).await;
     assert!(text.contains("mis-datos.json"), "{text}");
@@ -2332,4 +2340,58 @@ async fn personal_data_is_only_attached_when_request_as() {
     assert!(!text.contains("mis-datos.json"), "{text}");
     let text = request_as(&gateway, "info", "0", action("bot", json!([]))).await;
     assert!(text.contains("T-CUM3.0"), "{text}");
+}
+
+#[tokio::test]
+async fn a_sanction_leaves_a_case_that_only_the_team_can_read() {
+    let discord = Discord::start(|method, path| match (method, path) {
+        ("GET", "/guilds/42") => (
+            200,
+            fake::guild(&[role("42", 0, 0), role("10", 1, 0), role("20", 5, 0)]),
+        ),
+        ("GET", "/guilds/42/members/300") => (200, fake::member("300", "10")),
+        ("GET", path) if path.starts_with("/guilds/42/members/") => {
+            (200, fake::member("104", "20"))
+        }
+        ("PATCH", "/webhooks/101/token/messages/@original") => (200, fake::message()),
+        _ => (204, Value::Null),
+    })
+    .await;
+    discord.http.set_application_id(101.into());
+    let dir = TestDir::new("sancion");
+    let mut gateway = gateway(10);
+    gateway.history = Some(history_in(&dir));
+    let send = async |name: &str, permissions: &str, options: Value| {
+        let users = json!({"users": {"300": {"id": "300", "username": "ana"}}});
+        let mut command = fake::command(name, options, users);
+        let bits = Permissions::from_bits_truncate(permissions.parse().unwrap());
+        command.member.as_mut().unwrap().permissions = Some(bits);
+        gateway.on_command(&discord.http, &command).await;
+        discord.changes().join("\n")
+    };
+    let on = json!([{"name": "activar", "type": 1,
+        "options": [{"name": "confirmar", "type": 5, "value": true}]}]);
+    let search = || json!([{"name": "buscar", "type": 1, "options": []}]);
+    let denied = send("registro", "1099511627776", on.clone()).await;
+    assert!(denied.contains("No tenés el permiso"), "{denied}");
+    let active = send("registro", "32", on).await;
+    assert!(active.contains("Registro activo"), "{active}");
+    let ban = json!([{"name": "persona", "type": 6, "value": "300"}]);
+    let banned = send("banear", "4", ban).await;
+    assert!(banned.contains("Caso `1`"), "{banned}");
+    // Poder banear o gestionar el servidor no alcanza para leer el historial.
+    for permissions in ["0", "4", "32"] {
+        let denied = send("caso", permissions, search()).await;
+        assert!(denied.contains("No tenés el permiso"), "{denied}");
+    }
+    let found = send("caso", "1099511627776", search()).await;
+    assert!(found.contains("Casos encontrados: 1"), "{found}");
+
+    // La prueba privada no lo usa, aunque exista el archivo.
+    gateway.mode = Mode::Private(UserId::new(104));
+    let mut command = fake::command("caso", search(), json!({}));
+    command.member.as_mut().unwrap().permissions = Some(Permissions::ADMINISTRATOR);
+    gateway.on_command(&discord.http, &command).await;
+    let answer = discord.changes().join("\n");
+    assert!(answer.contains(PRIVATE_DATA), "{answer}");
 }

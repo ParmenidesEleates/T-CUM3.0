@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::{fake::TestDir, vault::Birthday};
+use bot_application::history::{Act, Filter, Kind, Reason, Rules};
 use bot_application::support::{Actor, Request, Response};
 use serenity::all::{InteractionId, RoleId, UserId};
 use std::cell::Cell;
@@ -19,7 +20,7 @@ fn missing() -> Result<[u8; 32]> {
     Err("sin clave")
 }
 
-/// Los tres almacenes reales con datos ficticios, y archivos que no se deben copiar.
+/// Los cuatro almacenes reales con datos ficticios, y archivos que no se deben copiar.
 async fn fill(dir: &Path) {
     let store = Store::at(Some(dir), GUILD).unwrap();
     store
@@ -37,7 +38,30 @@ async fn fill(dir: &Path) {
         let result = cases.handle(GUILD, actor, id, NOW, request).await;
         assert!(result.unwrap().is_ok());
     }
-    for name in ["ajustes-43.json", "ajustes-42.tmp", "discord_token"] {
+    let history = HistoryStore::open(dir, GUILD, KEY).unwrap();
+    let edit = history.change(|h| {
+        h.configure(Rules {
+            enabled: true,
+            ..Rules::default()
+        })?;
+        let act = Act {
+            event: 20,
+            kind: Kind::Kick,
+            target: Some(300),
+            author: 104,
+            channel: 102,
+            at: NOW,
+        };
+        h.reserve(act, Reason::Spam)
+    });
+    assert!(edit.await.unwrap().is_ok());
+    // Los accesos concedidos no se copian.
+    for name in [
+        "ajustes-43.json",
+        "ajustes-42.tmp",
+        "accesos-42.bin",
+        "discord_token",
+    ] {
         fs::write(dir.join(name), "ajeno").unwrap();
     }
 }
@@ -62,7 +86,7 @@ fn entries(dir: &Path) -> Vec<OsString> {
 }
 
 #[tokio::test]
-async fn the_three_stores_survive_a_copy_and_a_restore() {
+async fn the_four_stores_survive_a_copy_and_a_restore() {
     let root = TestDir::new("copia");
     let [source, copy, restored] = ["origen", "copia", "nueva"].map(|name| root.join(name));
     fill(&source).await;
@@ -74,12 +98,17 @@ async fn the_three_stores_survive_a_copy_and_a_restore() {
     assert_eq!(contents(&source), before);
     assert_eq!(contents(&copy), saved);
     assert_eq!(entries(&root), ["copia", "nueva", "origen"]);
-    assert_eq!(entries(&restored), names(GUILD).map(OsString::from));
+    let mut expected = names(GUILD).map(OsString::from);
+    expected.sort();
+    assert_eq!(entries(&restored), expected);
     for name in names(GUILD) {
         let original = fs::read(source.join(&name)).unwrap();
         assert_eq!(fs::read(restored.join(&name)).unwrap(), original);
     }
 
+    let history = HistoryStore::open(&restored, GUILD, KEY).unwrap();
+    let kept = history.read(|h| h.search(Filter::default(), NOW).count());
+    assert_eq!(kept.await, 1);
     let settings = Store::at(Some(&restored), GUILD).unwrap().get().await;
     assert_eq!(settings.auto_role, Some(RoleId::new(7)));
     let vault = Vault::open(&restored, GUILD, KEY).unwrap();

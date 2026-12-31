@@ -83,7 +83,7 @@ async fn run(command: CommandInteraction) -> (String, Vec<String>) {
 
 async fn run_against(respond: impl Respond, command: CommandInteraction) -> (String, Vec<String>) {
     let discord = Discord::start(respond).await;
-    let text = super::run(&discord.http, &command, GUILD).await;
+    let text = super::run(&discord.http, &command, GUILD, None).await;
     (text.unwrap_or_else(explain), discord.changes())
 }
 
@@ -364,7 +364,7 @@ async fn invalid_options_are_rejected_before_contacting_discord() {
     .await;
     for (name, options) in cases {
         let command = command(name, options.clone());
-        let text = super::run(&discord.http, &command, GUILD).await;
+        let text = super::run(&discord.http, &command, GUILD, None).await;
         assert_eq!(
             text.unwrap_or_else(explain),
             "Revisá los datos del comando.",
@@ -434,4 +434,136 @@ fn discord_orders_roles_in_the_same_position_by_id() {
     let (a, b) = (UserId::new(104), UserId::new(300));
     assert!(outranks(&guild, (a, &older), (b, &newer)));
     assert!(!outranks(&guild, (a, &newer), (b, &older)));
+}
+
+/// Registro activo en una carpeta propia.
+async fn recording(dir: &fake::TestDir) -> HistoryStore {
+    use bot_application::history::Rules;
+    let store = HistoryStore::open(dir, GUILD, [7; 32]).unwrap();
+    let change = store.change(|h| {
+        h.configure(Rules {
+            enabled: true,
+            ..Rules::default()
+        })
+    });
+    change.await.unwrap().unwrap();
+    store
+}
+
+async fn recorded(
+    respond: impl Respond,
+    store: &HistoryStore,
+    command: &CommandInteraction,
+) -> (String, Vec<String>) {
+    let discord = Discord::start(respond).await;
+    let text = super::run(&discord.http, command, GUILD, Some(store)).await;
+    (text.unwrap(), discord.changes())
+}
+
+async fn outcomes(store: &HistoryStore) -> Vec<Outcome> {
+    let all = |h: &bot_application::history::History| {
+        h.entries().1.iter().map(|case| case.outcome).collect()
+    };
+    store.read(all).await
+}
+
+#[tokio::test]
+async fn every_result_is_recorded_once() {
+    let dir = fake::TestDir::new("sanciones");
+    let store = recording(&dir).await;
+    let mut event = 9_000_000_000_000_000_000_u64;
+    let mut order = |name: &str, target: &str| {
+        let mut command = command(name, json!([person(target)]));
+        event += 1;
+        command.id = event.into();
+        command
+    };
+    let ban = order("banear", MEMBER);
+    let (text, changes) = recorded(respond, &store, &ban).await;
+    assert!(
+        text.contains("Baneaste") && text.contains("Caso `1`"),
+        "{text}"
+    );
+    assert_eq!(changes.len(), 1);
+    // El mismo pedido no vuelve a actuar.
+    let (text, changes) = recorded(respond, &store, &ban).await;
+    assert!(text.contains("No repetí la acción"), "{text}");
+    assert!(changes.is_empty());
+
+    let (text, _) = recorded(respond, &store, &order("expulsar", MEMBER)).await;
+    assert!(
+        text.contains("no me lo permitió") && text.contains("rechazada"),
+        "{text}"
+    );
+    let (text, _) = recorded(respond, &store, &order("desbanear", ABSENT)).await;
+    assert!(
+        text.contains("no está baneada") && text.contains("Caso `3`"),
+        "{text}"
+    );
+    // Un error del servidor no dice si la acción ocurrió.
+    let lost = |method: &str, path: &str| match method {
+        "PUT" => (502, json!({})),
+        _ => respond(method, path),
+    };
+    let (text, _) = recorded(lost, &store, &order("banear", MEMBER)).await;
+    assert!(text.contains("/caso rectificar caso:4"), "{text}");
+    let expected = [
+        Outcome::Done,
+        Outcome::Failed,
+        Outcome::Failed,
+        Outcome::Uncertain,
+    ];
+    assert_eq!(outcomes(&store).await, expected);
+
+    // Lo que se rechaza antes de llegar a Discord no es una sanción.
+    let (_, changes) = recorded(respond, &store, &order("banear", OWNER)).await;
+    assert!(changes.is_empty());
+    let mut none = order("limpiar", MEMBER);
+    none.data.options = command("limpiar", json!([number("cantidad", 5), person(ABSENT)]))
+        .data
+        .options;
+    recorded(respond, &store, &none).await;
+    assert_eq!(outcomes(&store).await.len(), 4);
+}
+
+#[tokio::test]
+async fn a_full_disk_stops_the_action_before_but_not_its_result_after() {
+    let dir = fake::TestDir::new("sanciones-disco");
+    let store = recording(&dir).await;
+    let block = dir.join("historial-42.tmp");
+    std::fs::create_dir(&block).unwrap();
+    let ban = command("banear", json!([person(MEMBER)]));
+    let (text, changes) = recorded(respond, &store, &ban).await;
+    assert!(text.starts_with("**No hice la acción"), "{text}");
+    assert!(changes.is_empty() && outcomes(&store).await.is_empty());
+
+    // El disco se llena mientras Discord ejecuta la acción.
+    std::fs::remove_dir(&block).unwrap();
+    let blocked = block.clone();
+    let filling = move |method: &str, path: &str| {
+        if method == "PUT" {
+            std::fs::create_dir(&blocked).unwrap();
+        }
+        respond(method, path)
+    };
+    let (text, changes) = recorded(filling, &store, &ban).await;
+    assert_eq!(changes.len(), 1);
+    assert!(
+        text.contains("Baneaste") && text.contains("No repitas"),
+        "{text}"
+    );
+    assert_eq!(outcomes(&store).await, [Outcome::Done]);
+    let restarted = HistoryStore::open(&dir, GUILD, [7; 32]).unwrap();
+    assert_eq!(outcomes(&restarted).await, [Outcome::Uncertain]);
+}
+
+#[tokio::test]
+async fn nothing_is_written_while_the_record_is_off() {
+    let dir = fake::TestDir::new("sanciones-apagado");
+    let store = HistoryStore::open(&dir, GUILD, [7; 32]).unwrap();
+    let ban = command("banear", json!([person(MEMBER)]));
+    let (text, changes) = recorded(respond, &store, &ban).await;
+    assert_eq!(changes.len(), 1);
+    assert!(!text.contains("Caso"), "{text}");
+    assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0);
 }

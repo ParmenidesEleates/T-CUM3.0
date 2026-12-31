@@ -2,6 +2,7 @@
 //! Datos que el bot guarda sobre quien hace el pedido. Nunca recibe a otra persona.
 use bot_application::{
     access::{Grant, Holder},
+    history::{self, Filter},
     support::{Case, Scope},
     warnings::Warning,
 };
@@ -12,8 +13,14 @@ use serenity::all::{
 };
 
 use crate::{
-    access_admin, access_store::AccessStore, cases::CaseStore, vault::Birthday, vault::Vault,
-    warnings, warnings::Warnings,
+    access_admin,
+    access_store::AccessStore,
+    cases::CaseStore,
+    history_store::{self as keys, HistoryStore},
+    vault::Birthday,
+    vault::Vault,
+    warnings,
+    warnings::Warnings,
 };
 
 #[cfg(test)]
@@ -51,6 +58,7 @@ pub struct Sources<'a> {
     pub vault: Option<&'a Vault>,
     pub cases: Option<&'a CaseStore>,
     pub access: Option<&'a AccessStore>,
+    pub history: Option<&'a HistoryStore>,
     pub warnings: &'a Warnings,
 }
 
@@ -60,6 +68,8 @@ struct Data {
     birthday: Option<Option<(Birthday, Option<String>)>>,
     cases: Option<Vec<Case<UserId, InteractionId>>>,
     grants: Option<Vec<Grant>>,
+    /// Acciones de moderación sobre la persona.
+    record: Option<Vec<history::Case>>,
     warnings: Vec<Warning<InteractionId>>,
 }
 
@@ -81,10 +91,23 @@ async fn collect(user: UserId, sources: &Sources<'_>, now: i64) -> Data {
             .copied()
             .collect()
     });
+    let filter = Filter {
+        target: Some(user.get()),
+        ..Filter::default()
+    };
+    let record = match sources.history {
+        Some(history) => Some(
+            history
+                .read(|h| h.search(filter, now).cloned().collect())
+                .await,
+        ),
+        None => None,
+    };
     Data {
         birthday,
         cases,
         grants,
+        record,
         warnings: sources.warnings.current(user),
     }
 }
@@ -106,10 +129,11 @@ fn summary(data: &Data) -> String {
         None => CLOSED,
     };
     format!(
-        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nCasos de soporte: {}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nDescargalo con `/privacidad exportar` o borralo con `/privacidad borrar`.{ELSEWHERE}{POLICY}",
+        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nCasos de soporte: {}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nCasos de moderación: {}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nDescargalo con `/privacidad exportar` o borralo con `/privacidad borrar`.{ELSEWHERE}{POLICY}",
         count(&data.cases),
         count(&data.grants),
         data.warnings.len(),
+        count(&data.record),
     )
 }
 
@@ -151,10 +175,24 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
             "vence_en_segundos": warning.remaining.as_secs()
         })
     });
+    // Sin responsables ni notas, que son datos de otras personas.
+    let record = data.record.as_ref().map(|cases| {
+        let case = |case: &history::Case| {
+            json!({
+                "caso": case.id, "fecha_unix": case.act.at,
+                "accion": keys::kind_key(case.act.kind),
+                "motivo": keys::reason_key(case.reason),
+                "resultado": keys::outcome_key(case.outcome),
+                "resuelto": case.resolved
+            })
+        };
+        cases.iter().map(case).collect::<Vec<_>>()
+    });
     let closed = [
         ("cumpleanos", data.birthday.is_none()),
         ("soporte", data.cases.is_none()),
         ("accesos", data.grants.is_none()),
+        ("moderacion", data.record.is_none()),
     ];
     let closed = closed.into_iter().filter(|(_, closed)| *closed);
     json!({
@@ -166,6 +204,7 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
         "soporte": cases,
         "accesos": grants,
         "advertencias": warnings.collect::<Vec<_>>(),
+        "moderacion": record,
         "no_disponible": closed.map(|(name, _)| name).collect::<Vec<_>>(),
     })
 }
@@ -203,7 +242,7 @@ async fn erase(user: UserId, sources: &Sources<'_>) -> String {
         text.push_str(&format!("\n{name}: {result}"));
     }
     text.push_str(
-        "\nLas advertencias vencen solas a las 24 horas y solo las puede retirar el equipo de moderación.",
+        "\nLas advertencias vencen solas a las 24 horas y solo las puede retirar el equipo de moderación. Los casos de moderación no se borran a pedido y vencen según el plazo del servidor.",
     );
     text + ELSEWHERE
 }
@@ -233,7 +272,7 @@ pub async fn run(
                 return ("No pude preparar el archivo. Probá de nuevo.".into(), None);
             };
             let text = format!(
-                "Este archivo tiene tus datos. Solo lo ves vos. Quien reciba el archivo o su enlace puede leerlo.{ELSEWHERE}"
+                "Este archivo tiene tus datos. Solo lo ves vos. Los casos de moderación no incluyen quién actuó ni las notas del equipo. Quien reciba el archivo o su enlace puede leerlo.{ELSEWHERE}"
             );
             return (text, Some(CreateAttachment::bytes(file, FILE)));
         }

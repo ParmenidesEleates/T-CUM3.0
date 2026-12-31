@@ -101,7 +101,11 @@ pub async fn storage(instance: &Instance<'_>) -> String {
     let settings = instance.store.get().await;
     let state = |ready: bool| if ready { "disponible" } else { "no disponible" };
     let saves = instance.store.can_save();
-    let ready = saves && instance.birthdays && instance.cases && instance.grants.is_some();
+    let ready = saves
+        && instance.birthdays
+        && instance.cases
+        && instance.history
+        && instance.grants.is_some();
     let title = if ready {
         "**El almacenamiento está disponible.**"
     } else {
@@ -112,11 +116,12 @@ pub async fn storage(instance: &Instance<'_>) -> String {
         None => state(false).into(),
     };
     let mut text = format!(
-        "{title}\nAjustes y agenda: {}\nAvisos pendientes: {} de {MAX_PENDING}\nCumpleaños: {}\nSoporte: {}\nAccesos concedidos: {grants}",
+        "{title}\nAjustes y agenda: {}\nAvisos pendientes: {} de {MAX_PENDING}\nCumpleaños: {}\nSoporte: {}\nHistorial de moderación: {}\nAccesos concedidos: {grants}",
         state(saves),
         settings.reminders.entries().len(),
         state(instance.birthdays),
         state(instance.cases),
+        state(instance.history),
     );
     if !saves {
         text.push_str(&format!("\n{}", crate::settings::UNSAVED));

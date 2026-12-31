@@ -11,6 +11,8 @@ Para las acciones de esta tabla, tanto el bot como quien las usa necesitan el pe
 | `/desbanear` | ID, motivo | Banear miembros |
 | `/limpiar` | cantidad de 1 a 100, persona, motivo | Gestionar mensajes |
 
+Para guardar un caso de cada sanción, con su motivo y su resultado, activá el [historial](historial.md).
+
 ## Antispam y advertencias
 
 Disponibles desde la versión 0.7.0. Requieren el Gateway en modo servidor. El modo HTTP y la prueba privada no las ofrecen. Las respuestas a los comandos son privadas.

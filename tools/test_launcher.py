@@ -142,14 +142,17 @@ class Launcher(unittest.TestCase):
         self.assertEqual(vault.read_bytes(), b"datos de prueba")
         self.assertFalse((self.copy / ".local/datos.credential.xml").exists())
 
-    def test_missing_key_is_not_replaced_when_only_support_cases_exist(self):
+    def test_missing_key_is_not_replaced_when_other_encrypted_data_exists(self):
         self.install_stub()
-        data = self.copy / ".local/soporte-42.bin"
-        data.write_bytes(b"casos ficticios")
-        result = launch(self.copy, "-Automatico")
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn(b"No se creo otra clave", b" ".join(result.stdout.split()))
-        self.assertEqual(data.read_bytes(), b"casos ficticios")
+        # Cada archivo cifrado alcanza por si solo.
+        for name in ("soporte", "accesos", "historial"):
+            data = self.copy / f".local/{name}-42.bin"
+            data.write_bytes(b"datos ficticios")
+            result = launch(self.copy, "-Automatico")
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn(b"No se creo otra clave", b" ".join(result.stdout.split()), name)
+            self.assertEqual(data.read_bytes(), b"datos ficticios")
+            data.unlink()
         self.assertFalse((self.copy / ".local/datos.credential.xml").exists())
         self.assertFalse((self.copy / "clave.txt").read_text())
 

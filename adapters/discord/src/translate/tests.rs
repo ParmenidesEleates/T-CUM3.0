@@ -123,6 +123,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("ayuda", None),
         ("banear", Some("4")),
         ("bienvenida", guild),
+        ("caso", Some("1099511627776")),
         ("configurar", guild),
         ("cuenta-atras", None),
         ("cumple", None),
@@ -149,6 +150,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("privacidad", None),
         ("proteccion", guild),
         ("recordatorio", guild),
+        ("registro", guild),
         ("rol-automatico", Some("268435456")),
         ("silenciar", Some("1099511627776")),
         ("soporte", guild),
@@ -339,6 +341,7 @@ const COMPLETE: Features = Features {
     birthdays: true,
     agenda: true,
     support: true,
+    history: true,
     greetings: true,
     warning: "",
 };
@@ -399,6 +402,7 @@ fn help_lists_what_each_person_can_run() {
     ];
     let manager = [
         "configurar",
+        "registro",
         "diagnostico",
         "estado",
         "bienvenida",
@@ -420,7 +424,7 @@ fn help_lists_what_each_person_can_run() {
         (json!("8192"), &["limpiar"]),
         (
             json!("1099511627776"),
-            &["silenciar", "desilenciar", "advertencias"],
+            &["silenciar", "desilenciar", "advertencias", "caso"],
         ),
         (json!("4"), &["banear", "desbanear"]),
         (json!("268435456"), &["rol-automatico", "panel-roles"]),
@@ -465,6 +469,7 @@ fn help_fits_with_the_longest_link_in_every_installation() {
             birthdays: on(2),
             agenda: on(5),
             support: on(6),
+            history: on(6),
             greetings: on(3),
             warning: if on(4) {
                 crate::gateway::NEEDS_INTENT
@@ -770,6 +775,8 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         "privacidad",
         "info",
         "configurar",
+        "registro",
+        "caso",
     ];
     let mut modules = Modules::ALL_ENABLED;
     for module in Module::ALL {
@@ -841,6 +848,7 @@ fn help_tells_who_reads_support_cases_or_why_there_are_none() {
         for mode in [&public, &private] {
             let features = Features {
                 support: false,
+                history: false,
                 ..COMPLETE
             };
             let text = help_for(json!(permissions), mode, &features);
