@@ -1,6 +1,6 @@
 # Horarios de eventos
 
-En desarrollo para 0.8.0-dev. Las consultas funcionan por Gateway y por HTTP firmado. Solo vos ves la respuesta. El bot no guarda el horario ni publica un aviso.
+Disponible desde la versión 0.8.0. Las consultas funcionan por Gateway y por HTTP firmado. Solo vos ves la respuesta. El bot no guarda el horario ni publica un aviso.
 
 Usá `/ayuda` para ver los comandos disponibles. Si la lista ocupa más de una página, pedí la siguiente con `/ayuda pagina:2`. El bot vuelve a comprobar tus permisos y las funciones activas en cada consulta. Si algo cambia mientras leés, algunos comandos pueden cambiar de página y podrías saltearlos o verlos dos veces. En ese caso, volvé a empezar con `/ayuda`.
 
