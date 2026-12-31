@@ -19,7 +19,7 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
-const PER_PAGE: usize = 10;
+const PER_PAGE: usize = 5;
 pub const UNAVAILABLE: &str = "El historial de moderación no está disponible en esta instalación. Hacen falta una carpeta y una clave de datos. La ventana o el registro del bot indica el motivo.";
 const UNKNOWN: &str = "No existe ese caso o ya venció.";
 
@@ -151,7 +151,12 @@ pub fn case_options() -> Vec<CreateCommandOption> {
             .add_sub_option(
                 CreateCommandOption::new(Integer, "pagina", "Número de página.").min_int_value(1),
             ),
-        sub("ver", "Consultá un caso completo.").add_sub_option(case()),
+        sub("ver", "Consultá un caso completo.")
+            .add_sub_option(case())
+            .add_sub_option(
+                CreateCommandOption::new(Integer, "pagina", "Página de notas y correcciones.")
+                    .min_int_value(1),
+            ),
         sub("motivo", "Indicá el motivo de un caso abierto.")
             .add_sub_option(case())
             .add_sub_option(reasons("Motivo.").required(true)),
@@ -230,7 +235,7 @@ fn overview(history: &History, now: i64) -> String {
     let doubtful = doubtful.count();
     if doubtful > 0 {
         text.push_str(&format!(
-            "\n⚠️ Casos sin confirmar: {doubtful}. Buscalos con `/caso buscar` y comprobá en Discord qué pasó."
+            "\n⚠️ Casos sin confirmar: {doubtful}. Comprobá qué pasó con `/caso buscar` y Discord antes de que venza el plazo. Los casos sin confirmar también vencen."
         ));
     }
     text + "\nLos lee quien tenga **Aislar temporalmente a miembros**. Solo se guardan las acciones hechas con el bot."
@@ -362,6 +367,8 @@ async fn rules(command: &CommandInteraction, store: &HistoryStore, now: i64) -> 
                 let mut rules = history.rules().clone();
                 rules.days = days;
                 let count = |history: &History| history.search(Filter::default(), now).count();
+                // Al ampliar el plazo, no recuperar casos vencidos entre limpiezas.
+                history.expire(now);
                 let before = count(history);
                 history.configure(rules)?;
                 lost = before - count(history);
@@ -424,7 +431,7 @@ fn listed(history: &History, filter: Filter, page: usize, now: i64) -> String {
     text
 }
 
-fn describe(history: &History, case: &Case) -> String {
+fn describe(history: &History, case: &Case, page: usize) -> String {
     let state = if case.resolved { "resuelto" } else { "abierto" };
     let mut text = format!(
         "**Caso {} · {} · {state}**\nPersona: {}\nResponsable: <@{}>\nCanal: <#{}>\nFecha: <t:{}:f>\nMotivo: {}\nResultado: {}\nVence: <t:{}:R>",
@@ -442,26 +449,51 @@ fn describe(history: &History, case: &Case) -> String {
         let links: Vec<_> = case.links.iter().map(|id| format!("`{id}`")).collect();
         text.push_str(&format!("\nRelacionado con: {}", links.join(" ")));
     }
-    // Lo más reciente primero. Si no entra todo, se recorta lo más antiguo.
-    for change in case.changes.iter().rev().take(5) {
+    // Hasta 1024 unidades del mensaje se reservan al enlace de fuentes.
+    // Cada nota escapada ocupa como máximo 600 más su atribución.
+    let mut pages = Vec::new();
+    let mut append = |line: String| {
+        if text.encode_utf16().count() + line.encode_utf16().count() > 850 {
+            pages.push(std::mem::replace(
+                &mut text,
+                format!("**Caso {}**", case.id),
+            ));
+        }
+        text.push_str(&line);
+    };
+    for change in case.changes.iter().rev() {
         let old = match change.previous {
             Previous::Reason(old) => format!("motivo «{}»", reason_label(old)),
             Previous::Outcome(old) => format!("resultado «{}»", outcome_label(old)),
         };
-        text.push_str(&format!(
+        append(format!(
             "\nAntes: {old} · cambió <@{}> <t:{}:d>",
             change.author, change.at
         ));
     }
     for note in case.notes.iter().rev() {
-        text.push_str(&format!(
+        append(format!(
             "\nNota de <@{}> <t:{}:d>: {}",
             note.author,
             note.at,
             escape(&note.text)
         ));
     }
-    text
+    pages.push(text);
+    let count = pages.len();
+    let Some(mut shown) = page
+        .checked_sub(1)
+        .and_then(|index| pages.into_iter().nth(index))
+    else {
+        return format!("Esa página no existe. Hay {count}.");
+    };
+    if count > 1 {
+        shown.push_str(&format!(
+            "\nPágina {page} de {count} · `/caso ver caso:{} pagina:…`",
+            case.id
+        ));
+    }
+    shown
 }
 
 /// Atiende `/caso`. La aplicación ya comprobó el permiso.
@@ -495,8 +527,9 @@ async fn case(command: &CommandInteraction, store: &HistoryStore, now: i64) -> O
     let id = u32::try_from(args.number("caso")?).ok()?;
     let (changed, done) = match action {
         "ver" => {
+            let page = usize::try_from(args.number("pagina").unwrap_or(1)).ok()?;
             args.finish()?;
-            let shown = store.read(|h| h.find(id, now).map(|case| describe(h, case)));
+            let shown = store.read(|h| h.find(id, now).map(|case| describe(h, case, page)));
             return Some(shown.await.unwrap_or_else(|| UNKNOWN.into()));
         }
         "motivo" => {

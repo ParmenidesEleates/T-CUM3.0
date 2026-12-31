@@ -65,7 +65,7 @@ version=$(systemctl --version | awk 'NR == 1 { print int($2) }')
 
 # Nunca generar una clave nueva para archivos que necesitan la anterior.
 if [[ $mode == run && ! -e $data_key ]]; then
-    for data in "/var/lib/private/$state"/{cumples,soporte,accesos,historial}-*.bin; do
+    for data in "/var/lib/private/$state"/{cumples,soporte,accesos,historial,revisiones,sanciones}-*.bin; do
         [[ ! -f $data ]] || fail "Hay datos cifrados. Restaurá la clave original en $data_key antes de actualizar."
     done
 fi
@@ -97,6 +97,8 @@ if [[ $mode == serve ]]; then
     # El servicio HTTP no recibe la clave. Si hay casos, debe seguir siendo posible recuperarlos.
     if compgen -G "/var/lib/private/$state/soporte-*.bin" >/dev/null ||
         compgen -G "/var/lib/private/$state/accesos-*.bin" >/dev/null ||
+        compgen -G "/var/lib/private/$state/revisiones-*.bin" >/dev/null ||
+        compgen -G "/var/lib/private/$state/sanciones-*.bin" >/dev/null ||
         compgen -G "/var/lib/private/$state/historial-*.bin" >/dev/null; then
         echo 'Se conservaron los datos privados y la clave cifrada. El modo HTTP no gestiona su vencimiento.' >&2
     else

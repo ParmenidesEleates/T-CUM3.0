@@ -5,6 +5,7 @@ use crate::{
     settings::Notice,
     translate::tests::{GUILD, event_options, listed, page_count, page_option, payload},
 };
+use bot_application::modules::Modules;
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use serenity::all::{ChannelId, Permissions, RoleId};
@@ -62,6 +63,8 @@ fn gateway(auto_role: u64) -> Gateway {
         cases: None,
         grants: None,
         history: None,
+        inbox: None,
+        jobs: None,
         sees_members: true,
         screening: Mutex::default(),
         safety: Safety::default(),
@@ -402,6 +405,8 @@ fn only(vault: Arc<Vault>) -> Private {
     Private {
         grants: None,
         history: None,
+        inbox: None,
+        jobs: None,
         vault: Some(vault),
         cases: None,
     }
@@ -574,6 +579,8 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
     gateway.vault = Some(Arc::new(Vault::open(&dir, GUILD, [7; 32]).unwrap()));
     gateway.cases = Some(cases_in(&dir));
     gateway.history = Some(history_in(&dir));
+    gateway.inbox = Some(inbox_in(&dir));
+    gateway.jobs = Some(jobs_in(&dir));
     let text = whole_help(&gateway, &discord, "0").await;
     assert_eq!(
         listed(&text),
@@ -587,6 +594,8 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
             "acceso",
             "privacidad",
             "info",
+            "denuncia",
+            "apelacion",
             "cumple",
             "dado",
             "moneda",
@@ -1663,6 +1672,8 @@ async fn expired_cases_are_removed_at_the_start_and_departures_at_the_end() {
     let private = Private {
         grants: None,
         history: None,
+        inbox: None,
+        jobs: None,
         vault: None,
         cases: Some(cases.clone()),
     };
@@ -2394,4 +2405,283 @@ async fn a_sanction_leaves_a_case_that_only_the_team_can_read() {
     gateway.on_command(&discord.http, &command).await;
     let answer = discord.changes().join("\n");
     assert!(answer.contains(PRIVATE_DATA), "{answer}");
+}
+
+fn inbox_in(dir: &TestDir) -> Arc<Inbox> {
+    Arc::new(Inbox::open(dir, GUILD, [7; 32]).unwrap())
+}
+
+fn jobs_in(dir: &TestDir) -> Arc<Jobs> {
+    Arc::new(Jobs::open(dir, GUILD, [7; 32]).unwrap())
+}
+
+/// Una comunidad con el registro activo y todos los almacenes de esta función.
+async fn reviewed(dir: &TestDir) -> Gateway {
+    let mut gateway = gateway(10);
+    gateway.history = Some(history_in(dir));
+    gateway.inbox = Some(inbox_in(dir));
+    gateway.jobs = Some(jobs_in(dir));
+    let confirm = json!([{"name": "confirmar", "type": 5, "value": true}]);
+    let text = request_as(&gateway, "registro", "32", action("activar", confirm)).await;
+    assert!(text.contains("Registro activo"), "{text}");
+    gateway
+}
+
+const REFUSED: &str = "No tenés el permiso";
+
+#[tokio::test]
+async fn members_report_and_only_the_team_reviews() {
+    let dir = TestDir::new("denuncias-gateway");
+    let gateway = reviewed(&dir).await;
+    let new = json!([
+        {"name": "persona", "type": 6, "value": "300"},
+        {"name": "categoria", "type": 3, "value": "spam"}
+    ]);
+    let text = request_as(&gateway, "denuncia", "0", action("crear", new)).await;
+    assert!(text.contains("Denuncia 1 recibida"), "{text}");
+    let queue = || action("revisar", json!([]));
+    // Banear o gestionar el servidor no alcanza para revisar.
+    for permissions in ["0", "4", "32"] {
+        let text = request_as(&gateway, "denuncia", permissions, queue()).await;
+        assert!(!text.contains("<@300>"), "{text}");
+        assert!(text.contains("equipo de moderación"), "{text}");
+    }
+    // Otra persona del equipo la encuentra, sin saber quién denunció.
+    let users = json!({"options": queue()});
+    let mut staff = command("denuncia", "1099511627776", users);
+    staff.user.id = 900.into();
+    let (text, changes) = deferred(&gateway, &staff).await;
+    assert!(changes.is_empty(), "{changes:?}");
+    assert!(text.contains("<@300>") && !text.contains("104"), "{text}");
+    // Pausar la moderación no impide consultar lo propio ni apelar.
+    let mut modules = Modules::ALL_ENABLED;
+    modules.set(Module::Moderation, false);
+    let mut paused = gateway;
+    paused.store = Store::fixed(Settings {
+        modules,
+        ..Settings::default()
+    });
+    let text = request_as(&paused, "denuncia", "0", action("estado", json!([]))).await;
+    assert!(text.contains("Tus denuncias"), "{text}");
+    let text = request_as(&paused, "apelacion", "0", action("ver", json!([]))).await;
+    assert!(text.contains("No hay apelaciones"), "{text}");
+}
+
+#[tokio::test]
+async fn reviews_and_penalties_need_public_mode_and_every_store() {
+    let dir = TestDir::new("sin-revisiones");
+    let mut gateway = reviewed(&dir).await;
+    let commands = [
+        ("denuncia", "estado", NO_REVIEWS),
+        ("apelacion", "ver", NO_REVIEWS),
+        ("moderacion", "pendientes", NO_PENALTIES),
+    ];
+    for (name, option, unavailable) in commands {
+        let text = request_as(&gateway, name, "8", action(option, json!([]))).await;
+        assert!(!text.contains(unavailable), "{text}");
+    }
+    // El historial falta aunque estén los otros dos almacenes.
+    let history = gateway.history.take();
+    for (name, option, unavailable) in commands {
+        let text = request_as(&gateway, name, "8", action(option, json!([]))).await;
+        assert!(text.contains(unavailable), "{text}");
+    }
+    let features = gateway.features();
+    assert!(!features.reviews && !features.penalties);
+    gateway.history = history;
+    assert!(gateway.features().reviews && gateway.features().penalties);
+    gateway.mode = Mode::Private(UserId::new(104));
+    for (name, option, _) in commands {
+        let text = request_as(&gateway, name, "8", action(option, json!([]))).await;
+        assert!(text.contains(PRIVATE_DATA), "{text}");
+    }
+    assert!(!gateway.features().reviews && !gateway.features().penalties);
+}
+
+#[tokio::test]
+async fn a_pause_refuses_new_penalties_but_lists_the_pending_ones() {
+    let dir = TestDir::new("penas-pausa");
+    let mut gateway = reviewed(&dir).await;
+    let mut modules = Modules::ALL_ENABLED;
+    modules.set(Module::Moderation, false);
+    gateway.store = Store::fixed(Settings {
+        modules,
+        ..Settings::default()
+    });
+    let new = json!([
+        {"name": "persona", "type": 6, "value": "300"},
+        {"name": "tiempo", "type": 4, "value": 60}
+    ]);
+    for option in ["ban-temporal", "programar"] {
+        let text = request_as(&gateway, "moderacion", "4", action(option, new.clone())).await;
+        assert!(text.contains(PAUSED_REPLY), "{text}");
+    }
+    let text = request_as(&gateway, "moderacion", "4", action("pendientes", json!([]))).await;
+    assert!(text.contains("No hay vencimientos pendientes"), "{text}");
+    let text = request_as(
+        &gateway,
+        "moderacion",
+        "32",
+        action("pendientes", json!([])),
+    )
+    .await;
+    assert!(text.contains(REFUSED), "{text}");
+}
+
+/// Banea por una hora y después atrasa el vencimiento, para no esperar.
+async fn overdue_ban(dir: &TestDir) -> (Arc<HistoryStore>, Arc<Jobs>) {
+    let gateway = reviewed(dir).await;
+    let (history, jobs) = (gateway.history.unwrap(), gateway.jobs.unwrap());
+    let discord = Discord::start(|method, path| match (method, path) {
+        ("GET", "/guilds/42") => {
+            let ban = Permissions::BAN_MEMBERS.bits();
+            (200, fake::guild(&[role("42", 0, 0), role("20", 5, ban)]))
+        }
+        ("GET", "/guilds/42/members/104") => (200, fake::member("104", "20")),
+        ("GET", path) if path.starts_with("/guilds/42/members/300") => {
+            (404, json!({"code": 10007, "message": "Unknown Member"}))
+        }
+        ("GET", "/guilds/42/bans/300") => (404, json!({"code": 10026, "message": "Unknown Ban"})),
+        _ => (204, Value::Null),
+    })
+    .await;
+    let options = json!([
+        {"name": "persona", "type": 6, "value": "300"},
+        {"name": "tiempo", "type": 4, "value": 60}
+    ]);
+    let users = json!({"users": {"300": {"id": "300", "username": "ana"}}});
+    let command = fake::command("moderacion", action("ban-temporal", options), users);
+    let earlier = now() - 7200;
+    let text = sanctions::run(&discord.http, &command, GUILD, &jobs, &history, earlier).await;
+    let text = text.unwrap();
+    assert!(text.contains("Baneaste a <@300>"), "{text}");
+    (history, jobs)
+}
+
+/// Inicia una sesión y devuelve los pedidos que hizo el bot.
+async fn enforced(dir: &TestDir, modules: Modules, mode: Mode) -> Vec<String> {
+    let (history, jobs) = overdue_ban(dir).await;
+    let (discord, listener) = online_with(|method, path| match (method, path) {
+        ("GET", "/guilds/42/bans/300") => (
+            200,
+            json!({"reason": crate::moderation::mark("prueba", 9_000_000_000_000_000_000),
+                "user": {"id": "300", "username": "ana"}}),
+        ),
+        _ => respond(method, path),
+    })
+    .await;
+    let server = async {
+        let (mut socket, _) = identified(&listener).await;
+        // Sin una sesión no se levanta nada.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(discord.changes().is_empty());
+        start_session(&mut socket).await;
+        let changes = timeout(Duration::from_millis(500), next_changes(&discord)).await;
+        hang_up(socket, 4004).await;
+        changes.unwrap_or_default()
+    };
+    let store = Store::fixed(Settings {
+        modules,
+        ..Settings::default()
+    });
+    let private = Private {
+        history: Some(history),
+        jobs: Some(jobs),
+        ..Private::default()
+    };
+    let stop = std::future::pending();
+    let connection = stay_connected(|| discord.client(), GUILD, &mode, &store, private, stop);
+    let both = async { tokio::join!(connection, server) };
+    timeout(PATIENCE, both).await.unwrap().1
+}
+
+#[tokio::test]
+async fn an_overdue_ban_is_lifted_only_after_a_public_session_and_without_a_pause() {
+    let dir = TestDir::new("vencimiento");
+    let changes = enforced(&dir, Modules::ALL_ENABLED, public()).await;
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    let lifted = "DELETE /api/v10/guilds/42/bans/300";
+    assert!(changes[0].starts_with(lifted), "{changes:?}");
+
+    let mut paused = Modules::ALL_ENABLED;
+    paused.set(Module::Moderation, false);
+    let private = Mode::Private(UserId::new(104));
+    for (label, modules, mode) in [
+        ("vencimiento-pausa", paused, public()),
+        ("vencimiento-privado", Modules::ALL_ENABLED, private),
+    ] {
+        let dir = TestDir::new(label);
+        let changes = enforced(&dir, modules, mode).await;
+        assert!(changes.is_empty(), "{changes:?}");
+    }
+}
+
+#[tokio::test]
+async fn expired_reports_and_penalties_are_removed_without_a_session_during_a_pause() {
+    let dir = TestDir::new("limpieza-revisiones");
+    let gateway = reviewed(&dir).await;
+    let (inbox, history) = (gateway.inbox.unwrap(), gateway.history.unwrap());
+    let old = now() - 400 * 86_400;
+    let new = json!([
+        {"name": "persona", "type": 6, "value": "300"},
+        {"name": "categoria", "type": 3, "value": "spam"}
+    ]);
+    let users = json!({"users": {"300": {"id": "300", "username": "ana"}}});
+    let report = fake::command("denuncia", action("crear", new), users);
+    let text = appeals::run(&report, &inbox, &history, false, old).await;
+    assert!(text.contains("recibida"), "{text}");
+    // Una tarea ya cancelada, que solo falta retirar.
+    let discord = Discord::start(respond).await;
+    let other = TestDir::new("limpieza-penas");
+    let (_, banned) = overdue_ban(&other).await;
+    let cancel = action(
+        "cancelar",
+        json!([{"name": "tarea", "type": 4, "value": 1}]),
+    );
+    let cancel = fake::command("moderacion", cancel, json!({}));
+    let text = sanctions::run(&discord.http, &cancel, GUILD, &banned, &history, old).await;
+    assert!(text.unwrap().contains("Cancelé la tarea"));
+    let left = async |at: i64| {
+        let list = fake::command("moderacion", action("historial", json!([])), json!({}));
+        let text = sanctions::run(&discord.http, &list, GUILD, &banned, &history, at).await;
+        (
+            inbox.owned(UserId::new(104), old).0.len(),
+            text.unwrap().contains("<@300>"),
+        )
+    };
+    assert_eq!(left(old).await, (1, true));
+    let mut modules = Modules::ALL_ENABLED;
+    modules.set(Module::Moderation, false);
+    let store = Store::fixed(Settings {
+        modules,
+        ..Settings::default()
+    });
+    let private = Private {
+        history: Some(history.clone()),
+        inbox: Some(inbox.clone()),
+        jobs: Some(banned.clone()),
+        ..Private::default()
+    };
+    let (online, _listener) = online().await;
+    // Nadie atiende la conexión, así que nunca hay una sesión.
+    let removed = async {
+        while left(old).await != (0, false) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok(())
+    };
+    let mode = public();
+    let connection = stay_connected(|| online.client(), GUILD, &mode, &store, private, removed);
+    timeout(PATIENCE, connection).await.unwrap().unwrap();
+    assert!(inbox_in(&dir).owned(UserId::new(104), old).0.is_empty());
+}
+
+#[test]
+fn an_unreadable_existing_history_does_not_silently_disable_recording() {
+    let dir = crate::fake::TestDir::new("historial-inaccesible");
+    assert!(!missing_history_blocks(None, GUILD));
+    assert!(!missing_history_blocks(Some(&dir), GUILD));
+    std::fs::write(dir.join(format!("historial-{GUILD}.bin")), b"invalid").unwrap();
+    assert!(missing_history_blocks(Some(&dir), GUILD));
+    assert!(!missing_history_blocks(Some(&dir), GuildId::new(999)));
 }

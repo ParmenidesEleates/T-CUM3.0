@@ -20,7 +20,7 @@ fn missing() -> Result<[u8; 32]> {
     Err("sin clave")
 }
 
-/// Los cuatro almacenes reales con datos ficticios, y archivos que no se deben copiar.
+/// Los cinco almacenes recuperables con datos ficticios, y archivos que no se deben copiar.
 async fn fill(dir: &Path) {
     let store = Store::at(Some(dir), GUILD).unwrap();
     store
@@ -55,11 +55,23 @@ async fn fill(dir: &Path) {
         h.reserve(act, Reason::Spam)
     });
     assert!(edit.await.unwrap().is_ok());
-    // Los accesos concedidos no se copian.
+    let inbox = crate::appeals::Inbox::open(dir, GUILD, KEY).unwrap();
+    let command = crate::fake::command(
+        "denuncia",
+        serde_json::json!([{"name":"crear","type":1,"options":[
+            {"name":"persona","type":6,"value":"300"},
+            {"name":"categoria","type":3,"value":"spam"}
+        ]}]),
+        serde_json::json!({"users":{"300":{"id":"300","username":"ana"}}}),
+    );
+    let receipt = crate::appeals::run(&command, &inbox, &history, false, NOW).await;
+    assert!(receipt.contains("Denuncia 1 recibida"), "{receipt}");
+    // No reactivar concesiones ni tareas de moderación desde copias antiguas.
     for name in [
         "ajustes-43.json",
         "ajustes-42.tmp",
         "accesos-42.bin",
+        "sanciones-42.bin",
         "discord_token",
     ] {
         fs::write(dir.join(name), "ajeno").unwrap();
@@ -86,7 +98,7 @@ fn entries(dir: &Path) -> Vec<OsString> {
 }
 
 #[tokio::test]
-async fn the_four_stores_survive_a_copy_and_a_restore() {
+async fn the_five_stores_survive_a_copy_and_a_restore() {
     let root = TestDir::new("copia");
     let [source, copy, restored] = ["origen", "copia", "nueva"].map(|name| root.join(name));
     fill(&source).await;
@@ -106,6 +118,12 @@ async fn the_four_stores_survive_a_copy_and_a_restore() {
         assert_eq!(fs::read(restored.join(&name)).unwrap(), original);
     }
 
+    let inbox = crate::appeals::Inbox::open(&restored, GUILD, KEY).unwrap();
+    let owner = crate::fake::command("denuncia", serde_json::json!([]), serde_json::json!({}))
+        .user
+        .id;
+    assert_eq!(inbox.owned(owner, NOW).0.len(), 1);
+    assert!(inbox.owned(ANA, NOW).0.is_empty());
     let history = HistoryStore::open(&restored, GUILD, KEY).unwrap();
     let kept = history.read(|h| h.search(Filter::default(), NOW).count());
     assert_eq!(kept.await, 1);

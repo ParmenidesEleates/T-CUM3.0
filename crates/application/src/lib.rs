@@ -5,8 +5,8 @@
 use access::{Function, Granted};
 use bot_core::Diagnostics;
 pub use bot_core::{
-    Snapshot, access, activity, antispam, calendar, community, diagnostics, drawing, event_time,
-    history, modules, schedule, support, warnings,
+    Snapshot, access, activity, antispam, appeals, calendar, community, diagnostics, drawing,
+    event_time, history, modules, sanctions, schedule, support, warnings,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
@@ -62,13 +62,22 @@ pub enum Operation {
     ManageRecord,
     /// Consultar y corregir los casos guardados. Sigue disponible durante una pausa.
     ReviewCases,
+    /// Denuncias privadas. El adaptador separa a quien denuncia de quien revisa.
+    Reports,
+    /// Apelaciones de una sanción, con la misma separación.
+    Appeals,
+    /// Sanciones con vencimiento o programadas.
+    Penalties(PenaltyAction),
 }
 
 impl Operation {
     /// Función opcional a la que pertenece. `None` si siempre está disponible.
     pub const fn module(self) -> Option<Module> {
         match self {
-            Self::Moderate(_) | Self::AntiSpam | Self::ReviewWarnings => Some(Module::Moderation),
+            Self::Moderate(_)
+            | Self::AntiSpam
+            | Self::ReviewWarnings
+            | Self::Penalties(PenaltyAction::Create) => Some(Module::Moderation),
             Self::Configure(Setting::Notices) => Some(Module::Notices),
             Self::Configure(Setting::Roles) | Self::ChooseRole => Some(Module::Roles),
             Self::Community(action) => Some(action.module()),
@@ -92,6 +101,10 @@ impl Operation {
             | Self::Draft
             | Self::ManageRecord
             | Self::ReviewCases
+            // Pausar la moderación no debe impedir denunciar ni apelar.
+            | Self::Reports
+            | Self::Appeals
+            | Self::Penalties(PenaltyAction::Manage)
             // Durante una pausa hay que poder revisar y cancelar lo pendiente.
             | Self::Schedule(ScheduleAction::Agenda)
             // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
@@ -128,6 +141,14 @@ pub enum Moderation {
     ManageMessages,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PenaltyAction {
+    /// Aplicar o programar una sanción.
+    Create,
+    /// Consultar, revisar o cancelar las pendientes. Sigue disponible durante una pausa.
+    Manage,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Capabilities {
     pub inspect_runtime: bool,
@@ -156,6 +177,8 @@ impl Capabilities {
             | Operation::OwnAccess
             | Operation::Info
             | Operation::OwnData
+            | Operation::Reports
+            | Operation::Appeals
             | Operation::Community(
                 CommunityAction::Dice | CommunityAction::Coin | CommunityAction::Pick,
             )
@@ -178,7 +201,7 @@ impl Capabilities {
             Operation::ReviewWarnings | Operation::ReviewCases => self.timeout_members,
             Operation::Moderate(Moderation::Timeout) => self.timeout_members,
             Operation::Moderate(Moderation::Kick) => self.kick_members,
-            Operation::Moderate(Moderation::Ban) => self.ban_members,
+            Operation::Moderate(Moderation::Ban) | Operation::Penalties(_) => self.ban_members,
             Operation::Moderate(Moderation::ManageMessages) => self.manage_messages,
         }
     }
@@ -295,7 +318,10 @@ impl Application {
             | Operation::OwnData
             | Operation::Draft
             | Operation::ManageRecord
-            | Operation::ReviewCases => Reply::Authorized,
+            | Operation::ReviewCases
+            | Operation::Reports
+            | Operation::Appeals
+            | Operation::Penalties(_) => Reply::Authorized,
         }
     }
 }
@@ -328,7 +354,13 @@ mod tests {
         administer: true,
     };
 
-    const OPERATIONS: [Operation; 36] = [
+    const OPERATIONS: [Operation; 42] = [
+        ManageRecord,
+        ReviewCases,
+        Reports,
+        Appeals,
+        Penalties(PenaltyAction::Create),
+        Penalties(PenaltyAction::Manage),
         ManageAccess,
         Info,
         OwnData,
@@ -633,6 +665,7 @@ mod tests {
                 Module::Moderation => &[
                     AntiSpam,
                     ReviewWarnings,
+                    Penalties(PenaltyAction::Create),
                     Moderate(Moderation::Timeout),
                     Moderate(Moderation::Kick),
                     Moderate(Moderation::Ban),
@@ -673,6 +706,32 @@ mod tests {
         };
         let reply = Application::default().execute(Moderate(Moderation::Ban), access);
         assert_eq!(reply, FORBIDDEN);
+    }
+
+    #[test]
+    fn a_pause_stops_new_penalties_but_not_their_review_nor_reports() {
+        let mut access = with(Capabilities {
+            ban_members: true,
+            ..Capabilities::default()
+        });
+        access.modules.set(Module::Moderation, false);
+        assert_eq!(
+            access.check(Penalties(PenaltyAction::Create)),
+            Err(Denial::Paused(Module::Moderation))
+        );
+        assert!(access.check(Penalties(PenaltyAction::Manage)).is_ok());
+        // Banear es el único permiso que habilita las sanciones con vencimiento.
+        let others = Capabilities {
+            ban_members: false,
+            ..EVERYTHING
+        };
+        for action in [PenaltyAction::Create, PenaltyAction::Manage] {
+            let denied = with(others).check(Penalties(action));
+            assert_eq!(denied, Err(Denial::Forbidden));
+            assert_eq!(Penalties(action).grantable(), None);
+        }
+        access.capabilities = Capabilities::default();
+        assert!(access.check(Reports).is_ok() && access.check(Appeals).is_ok());
     }
 
     #[test]

@@ -21,10 +21,11 @@ use tokio::{
 };
 
 use crate::{
-    Mode, access_admin, access_store::AccessStore, admin, antispam::AntiSpam, birthdays,
-    cases::CaseStore, community, config, config::Config, configure, diagnostic_checks::Instance,
-    diagnostics, draft::Drafts, drawing, history_store::HistoryStore, info, instance_report,
-    members, moderation, privacy, record, reminders, report, roles, settings::Store,
+    Mode, access_admin, access_store::AccessStore, admin, antispam::AntiSpam, appeals,
+    appeals::Inbox, birthdays, cases::CaseStore, community, config, config::Config, configure,
+    diagnostic_checks::Instance, diagnostics, draft::Drafts, drawing, history_store::HistoryStore,
+    info, instance_report, members, moderation, privacy, record, reminders, report, roles,
+    sanctions, sanctions::Jobs, settings::Store,
 };
 use crate::{
     dispatch::Dispatches,
@@ -50,6 +51,10 @@ const PRIVATE_DIAGNOSTICS: &str = "El diagnóstico no funciona en la prueba priv
 const PRIVATE_DATA: &str =
     "Los accesos, el historial y los datos personales no se usan en la prueba privada.";
 
+const NO_REVIEWS: &str = "Las denuncias y apelaciones no están disponibles en esta instalación. Contactá por otro medio a la administración del servidor.";
+
+const NO_PENALTIES: &str = "Las sanciones temporales no están disponibles en esta instalación. Hacen falta una carpeta y una clave de datos. La ventana o el registro del bot indica el motivo.";
+
 /// Margen para despedirse de Discord y terminar los envíos antes de guardar lo pendiente.
 const CLOSING: Duration = Duration::from_secs(3);
 
@@ -73,6 +78,10 @@ struct Gateway {
     grants: Option<Arc<AccessStore>>,
     /// Historial de moderación, con las mismas condiciones.
     history: Option<Arc<HistoryStore>>,
+    /// Denuncias y apelaciones, con las mismas condiciones.
+    inbox: Option<Arc<Inbox>>,
+    /// Sanciones con vencimiento, con las mismas condiciones.
+    jobs: Option<Arc<Jobs>>,
     /// Discord solo avisa quién entra y sale si la aplicación tiene habilitado ese permiso.
     sees_members: bool,
     /// Personas que todavía no aceptaron las reglas. Reciben el rol automático al hacerlo.
@@ -161,6 +170,8 @@ impl Gateway {
             agenda: keeps_agenda(&self.mode, &self.store),
             support: self.desk().is_some(),
             history: self.history().is_some(),
+            reviews: self.reviews().is_some(),
+            penalties: self.penalties().is_some(),
             greetings: self.store.status().greets,
             warning: self.warning(),
         }
@@ -193,6 +204,16 @@ impl Gateway {
         self.history
             .as_deref()
             .filter(|_| matches!(self.mode, Mode::Public(_)))
+    }
+
+    /// Denuncias y apelaciones. Necesitan el historial para saber quién sancionó.
+    fn reviews(&self) -> Option<(&Inbox, &HistoryStore)> {
+        self.inbox.as_deref().zip(self.history())
+    }
+
+    /// Sanciones con vencimiento. Cada una pertenece a un caso del historial.
+    fn penalties(&self) -> Option<(&Jobs, &HistoryStore)> {
+        self.jobs.as_deref().zip(self.history())
     }
 
     /// Discord avisa los ingresos de esta comunidad y el bot los atiende.
@@ -238,6 +259,11 @@ impl Gateway {
         }
         let mut attachment = None;
         let result = match operation {
+            Operation::Moderate(_) if matches!(self.mode, Mode::Public(_))
+                && self.history().is_none()
+                && missing_history_blocks(settings::directory().as_deref(), self.guild) => {
+                Ok("No pude abrir el historial existente. No apliqué la medida. Revisá el archivo y la clave de datos.".into())
+            }
             Operation::Moderate(_) => {
                 moderation::run(http, command, self.guild, self.history()).await
             }
@@ -273,6 +299,9 @@ impl Gateway {
             | Operation::OwnData
             | Operation::ManageRecord
             | Operation::ReviewCases
+            | Operation::Reports
+            | Operation::Appeals
+            | Operation::Penalties(_)
                 if matches!(self.mode, Mode::Private(_)) =>
             {
                 Ok(PRIVATE_DATA.into())
@@ -282,6 +311,20 @@ impl Gateway {
             }
             Operation::ManageRecord => Ok(record::run(command, self.history(), now()).await),
             Operation::ReviewCases => Ok(record::cases(command, self.history(), now()).await),
+            Operation::Reports | Operation::Appeals => Ok(match self.reviews() {
+                Some((inbox, history)) => {
+                    // Cualquier persona puede escribir. Solo el equipo revisa.
+                    let staff = capabilities.timeout_members;
+                    appeals::run(command, inbox, history, staff, now()).await
+                }
+                None => NO_REVIEWS.into(),
+            }),
+            Operation::Penalties(_) => match self.penalties() {
+                Some((jobs, history)) => {
+                    sanctions::run(http, command, self.guild, jobs, history, now()).await
+                }
+                None => Ok(NO_PENALTIES.into()),
+            },
             Operation::Info => info::run(http, command, self.guild).await,
             Operation::OwnData => {
                 let sources = privacy::Sources {
@@ -530,7 +573,19 @@ pub async fn run(config: Config, store: Store) -> serenity::Result<()> {
             history: open_history(config.guild)
                 .inspect_err(|reason| {
                     eprintln!(
-                        "{reason} Continúo sin el historial. Las sanciones no se van a guardar."
+                        "{reason} Historial no disponible. Si ya hay un archivo, quedan bloqueadas las medidas manuales del bot."
+                    )
+                })
+                .ok(),
+            inbox: open_inbox(config.guild)
+                .inspect_err(|reason| {
+                    eprintln!("{reason} Continúo sin las denuncias ni las apelaciones.")
+                })
+                .ok(),
+            jobs: open_jobs(config.guild)
+                .inspect_err(|reason| {
+                    eprintln!(
+                        "{reason} Continúo sin las sanciones temporales. Las que estaban pendientes no van a vencer solas."
                     )
                 })
                 .ok(),
@@ -548,6 +603,8 @@ struct Private {
     cases: Option<Arc<CaseStore>>,
     grants: Option<Arc<AccessStore>>,
     history: Option<Arc<HistoryStore>>,
+    inbox: Option<Arc<Inbox>>,
+    jobs: Option<Arc<Jobs>>,
 }
 
 fn open_vault(guild: GuildId) -> Result<Arc<Vault>, &'static str> {
@@ -567,10 +624,31 @@ fn open_grants(guild: GuildId) -> Result<Arc<AccessStore>, &'static str> {
     AccessStore::open(&directory, guild, key).map(Arc::new)
 }
 
+/// Sin clave y sin archivo se admite moderación básica. Si ya existe un historial
+/// no se puede suponer que estaba desactivado. Un fallo de lectura también bloquea.
+fn missing_history_blocks(directory: Option<&std::path::Path>, guild: GuildId) -> bool {
+    directory.is_some_and(|dir| {
+        let file = dir.join(format!("historial-{guild}.bin"));
+        !matches!(std::fs::symlink_metadata(file), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
 fn open_history(guild: GuildId) -> Result<Arc<HistoryStore>, &'static str> {
     let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
     let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
     HistoryStore::open(&directory, guild, key).map(Arc::new)
+}
+
+fn open_inbox(guild: GuildId) -> Result<Arc<Inbox>, &'static str> {
+    let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
+    let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
+    Inbox::open(&directory, guild, key).map(Arc::new)
+}
+
+fn open_jobs(guild: GuildId) -> Result<Arc<Jobs>, &'static str> {
+    let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
+    let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
+    Jobs::open(&directory, guild, key).map(Arc::new)
 }
 
 fn now() -> i64 {
@@ -609,6 +687,68 @@ async fn tidy_history(history: Option<&HistoryStore>) -> Infallible {
             eprintln!("{error}");
         }
         failing = result.is_err();
+        sleep(UPKEEP).await;
+    }
+}
+
+/// Retira las denuncias y apelaciones vencidas y reintenta lo pendiente.
+async fn tidy_inbox(inbox: Option<&Inbox>) -> Infallible {
+    let Some(inbox) = inbox else {
+        return std::future::pending().await;
+    };
+    let mut failing = false;
+    loop {
+        let result = inbox.maintain(now());
+        if let Err(error) = result
+            && !failing
+        {
+            eprintln!("{error}");
+        }
+        failing = result.is_err();
+        sleep(UPKEEP).await;
+    }
+}
+
+/// Retira las sanciones terminadas hace mucho y reintenta lo pendiente, aun durante una pausa.
+async fn tidy_jobs(private: &Private) -> Infallible {
+    let stores = private.jobs.as_deref().zip(private.history.as_deref());
+    let Some((jobs, history)) = stores else {
+        return std::future::pending().await;
+    };
+    let mut failing = false;
+    loop {
+        let result = jobs.maintain(history, now()).await;
+        if let Err(error) = result
+            && !failing
+        {
+            eprintln!("{error}");
+        }
+        failing = result.is_err();
+        sleep(UPKEEP).await;
+    }
+}
+
+/// Atiende cada minuto las sanciones que vencen o empiezan. Pausar la moderación las detiene
+/// sin perderlas: se retoman al volver a activarla.
+async fn enforce(
+    http: &Http,
+    guild: GuildId,
+    mode: &Mode,
+    store: &Store,
+    private: &Private,
+    dispatches: &Dispatches,
+) -> Infallible {
+    let stores = private.jobs.as_deref().zip(private.history.as_deref());
+    let Some((jobs, history)) = stores.filter(|_| matches!(mode, Mode::Public(_))) else {
+        return std::future::pending().await;
+    };
+    loop {
+        // El cierre espera la revisión en curso y no empieza otra.
+        if store.status().modules.enabled(Module::Moderation)
+            && let Some(_turn) = dispatches.begin()
+        {
+            sanctions::tick(http, guild, jobs, history, now()).await;
+        }
         sleep(UPKEEP).await;
     }
 }
@@ -653,6 +793,20 @@ async fn save_pending(private: &Private) {
     {
         eprintln!(
             "Quedó sin guardar un cambio del historial de moderación. Revisá la carpeta de datos. Al volver a iniciar, buscá los casos sin confirmar."
+        );
+    }
+    if let Some(inbox) = &private.inbox
+        && inbox.maintain(now()).is_err()
+    {
+        eprintln!(
+            "Quedó sin guardar un cambio de las denuncias o apelaciones. Revisá la carpeta de datos antes de volver a iniciar."
+        );
+    }
+    if let Some((jobs, history)) = private.jobs.as_ref().zip(private.history.as_ref())
+        && jobs.maintain(history, now()).await.is_err()
+    {
+        eprintln!(
+            "Quedó sin guardar un cambio de las sanciones temporales. Revisá la carpeta de datos. Al volver a iniciar, consultá /moderacion pendientes."
         );
     }
     if let Some(vault) = &private.vault
@@ -732,13 +886,16 @@ async fn connect(
         };
         let vault = private.vault.as_deref();
         let greetings = birthdays::greet_daily(&api, guild, store, vault, &dispatches);
-        tokio::select! { never = deliveries => never, never = greetings => never }
+        let penalties = enforce(&api, guild, mode, store, private, &dispatches);
+        tokio::select! { never = deliveries => never, never = greetings => never, never = penalties => never }
     };
     let tasks = async {
         let upkeep = tidy(private.cases.as_deref());
         let grants = tidy_grants(private.grants.as_deref());
         let history = tidy_history(private.history.as_deref());
-        tokio::select! { never = publications => never, never = upkeep => never, never = grants => never, never = history => never, never = safety.tidy(UPKEEP) => never }
+        let inbox = tidy_inbox(private.inbox.as_deref());
+        let jobs = tidy_jobs(private);
+        tokio::select! { never = publications => never, never = upkeep => never, never = grants => never, never = history => never, never = inbox => never, never = jobs => never, never = safety.tidy(UPKEEP) => never }
     };
     tokio::pin!(tasks);
     let mut sees_members = true;
@@ -758,6 +915,8 @@ async fn connect(
                     cases: private.cases.clone(),
                     grants: private.grants.clone(),
                     history: private.history.clone(),
+                    inbox: private.inbox.clone(),
+                    jobs: private.jobs.clone(),
                     sees_members,
                     screening: Mutex::default(),
                     safety: safety.clone(),

@@ -159,6 +159,10 @@ async fn deleting_needs_confirmation_and_only_affects_whoever_asks() {
     // Una persona sancionada no borra su historial.
     assert_eq!(reopened.history.read(|h| h.entries().1.len()).await, 2);
     assert!(text.contains("no se borran a pedido"), "{text}");
+    assert!(
+        text.contains("denuncias, apelaciones y tareas de moderación"),
+        "{text}"
+    );
 }
 
 #[tokio::test]

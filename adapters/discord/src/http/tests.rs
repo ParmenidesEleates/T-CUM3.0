@@ -163,6 +163,9 @@ fn help_lists_exactly_what_works_without_a_token() {
             "equipos",
             "ticket",
             "soporte",
+            "denuncia",
+            "apelacion",
+            "moderacion",
         ] {
             assert!(!listed(&help).contains(&name), "{help}");
         }

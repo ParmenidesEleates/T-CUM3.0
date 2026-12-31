@@ -7,9 +7,9 @@ use hyper::header::{HeaderMap, HeaderValue};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
 use serenity::all::{
-    ChannelId, CommandDataOptionValue, CommandInteraction, CommandOptionType, CreateCommandOption,
-    EditMember, GetMessages, GuildId, Http, HttpError, Member, MessageId, PartialGuild,
-    Permissions, Role, RoleId, StatusCode, Timestamp, UserId,
+    Ban, ChannelId, CommandDataOptionValue, CommandInteraction, CommandOptionType,
+    CreateCommandOption, EditMember, GetMessages, GuildId, Http, HttpError, Member, MessageId,
+    PartialGuild, Permissions, Role, RoleId, StatusCode, Timestamp, UserId,
 };
 use serenity::http::{LightMethod, Request, Route};
 
@@ -20,7 +20,7 @@ use crate::{gateway::explain, history_store::HistoryStore, record};
 #[cfg(test)]
 mod tests;
 
-const MAX_REASON: u16 = 300;
+pub const MAX_REASON: u16 = 300;
 /// Valores que se ofrecen al registrar cada comando. Son también los únicos que se aceptan.
 const TIMEOUT_MINUTES: &[(&str, i32)] = &[
     ("5 minutos", 5),
@@ -30,7 +30,8 @@ const TIMEOUT_MINUTES: &[(&str, i32)] = &[
     ("1 semana", 7 * 24 * 60),
     ("28 días", 28 * 24 * 60),
 ];
-const BAN_DELETE_DAYS: &[(&str, i32)] = &[("Ninguno", 0), ("Último día", 1), ("Última semana", 7)];
+pub const BAN_DELETE_DAYS: &[(&str, i32)] =
+    &[("Ninguno", 0), ("Último día", 1), ("Última semana", 7)];
 const PURGE_AMOUNT: RangeInclusive<u8> = 1..=100;
 /// Discord no borra en lote mensajes de 14 días o más. Se deja una hora de margen.
 const MAX_AGE: i64 = (14 * 24 - 1) * 60 * 60;
@@ -59,13 +60,13 @@ struct Order {
     before: MessageId,
 }
 
-fn with_choices(option: CreateCommandOption, choices: &[(&str, i32)]) -> CreateCommandOption {
+pub fn with_choices(option: CreateCommandOption, choices: &[(&str, i32)]) -> CreateCommandOption {
     choices.iter().fold(option, |option, (label, value)| {
         option.add_int_choice(*label, *value)
     })
 }
 
-fn offered(choices: &[(&str, i32)], value: i64) -> bool {
+pub fn offered(choices: &[(&str, i32)], value: i64) -> bool {
     choices
         .iter()
         .any(|(_, choice)| i64::from(*choice) == value)
@@ -218,6 +219,8 @@ fn is_not_found(error: &serenity::Error, code: isize) -> bool {
 pub struct Actor {
     /// Puede aislar temporalmente a miembros.
     pub can_time_out: bool,
+    /// Puede banear a miembros.
+    pub can_ban: bool,
 }
 
 /// Relación vigente entre quien modera y otra persona.
@@ -234,11 +237,9 @@ pub enum Standing {
     },
 }
 
-/// Un rol desconocido no concede nada. Quien está en silencio conserva solo la administración.
-fn can_time_out(guild: &PartialGuild, moderator: UserId, member: &Member) -> bool {
-    if moderator == guild.owner_id {
-        return true;
-    }
+/// Permisos vigentes. Un rol desconocido no concede nada. Quien está en silencio conserva solo
+/// la administración.
+fn powers(guild: &PartialGuild, moderator: UserId, member: &Member) -> Actor {
     let everyone = RoleId::new(guild.id.get());
     let granted = std::iter::once(&everyone)
         .chain(&member.roles)
@@ -247,8 +248,12 @@ fn can_time_out(guild: &PartialGuild, moderator: UserId, member: &Member) -> boo
     let silenced = member
         .communication_disabled_until
         .is_some_and(|until| until > Timestamp::now());
-    granted.contains(Permissions::ADMINISTRATOR)
-        || (granted.contains(Permissions::MODERATE_MEMBERS) && !silenced)
+    let full = moderator == guild.owner_id || granted.contains(Permissions::ADMINISTRATOR);
+    let has = |permission| full || (granted.contains(permission) && !silenced);
+    Actor {
+        can_time_out: has(Permissions::MODERATE_MEMBERS),
+        can_ban: has(Permissions::BAN_MEMBERS),
+    }
 }
 
 /// Consulta a Discord porque los roles pueden haber cambiado desde que se envió el comando.
@@ -264,9 +269,7 @@ pub async fn consult(
         return Ok(Standing::Protected);
     }
     let member = http.get_member(guild, moderator).await?;
-    let actor = Actor {
-        can_time_out: can_time_out(&details, moderator, &member),
-    };
+    let actor = powers(&details, moderator, &member);
     match http.get_member(guild, target).await {
         Ok(person) => Ok(Standing::Present {
             actor,
@@ -296,8 +299,12 @@ async fn obstacle(
     Ok(match consult(http, guild, order.moderator, target).await? {
         Standing::Protected => Some(refusal),
         // Se puede banear de forma preventiva a quien no está en el servidor.
-        Standing::Absent(_) => (!matches!(order.action, Action::Ban { .. }))
-            .then_some("Esa persona no está en el servidor."),
+        Standing::Absent(_) if matches!(order.action, Action::Ban { .. }) => {
+            // Un baneo nuevo no reemplaza al vigente, que además puede tener un vencimiento.
+            let current = banned(http, guild, target).await?;
+            current.is_some().then_some("Esa persona ya está baneada. No cambié nada. Si el baneo tiene un vencimiento, aparece en `/moderacion pendientes`. Al cancelarlo, queda sin fecha de fin.")
+        }
+        Standing::Absent(_) => Some("Esa persona no está en el servidor."),
         Standing::Present { outranked, .. } => (!outranked).then_some(refusal),
     })
 }
@@ -341,7 +348,7 @@ async fn purge(http: &Http, order: &Order, ids: &[MessageId]) -> serenity::Resul
 }
 
 /// Discord documenta el borrado en el cuerpo del pedido. Serenity 0.12.5 lo envía en la dirección.
-async fn ban(
+pub async fn ban(
     http: &Http,
     guild_id: GuildId,
     user_id: UserId,
@@ -358,6 +365,38 @@ async fn ban(
         .headers(Some(headers))
         .body(Some(body.to_string().into_bytes()));
     http.request(request).await.map(|_| ())
+}
+
+/// Baneo vigente. `None` solo si Discord confirmó que no existe.
+pub async fn banned(
+    http: &Http,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> serenity::Result<Option<Ban>> {
+    let request = Request::new(Route::GuildBan { guild_id, user_id }, LightMethod::Get);
+    match http.fire(request).await {
+        Ok(ban) => Ok(Some(ban)),
+        Err(error) if is_not_found(&error, UNKNOWN_BAN) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Agrega al motivo de un baneo el pedido que lo originó. Permite reconocerlo después.
+pub fn mark(audit: &str, event: u64) -> String {
+    format!("{audit} [cum:{event}]")
+}
+
+/// Marca final de un motivo. Lo que alguien escriba antes no la reemplaza.
+pub fn marker(reason: &str) -> Option<u64> {
+    let (_, id) = reason.strip_suffix(']')?.rsplit_once(" [cum:")?;
+    let marker = id.parse().ok()?;
+    // Solo la forma que escribe el bot, sin signo ni ceros adelante.
+    (marker != 0 && id == format!("{marker}")).then_some(marker)
+}
+
+/// Discord respondió que la persona no estaba baneada.
+pub fn not_banned(error: &serenity::Error) -> bool {
+    is_not_found(error, UNKNOWN_BAN)
 }
 
 async fn carry_out(
@@ -421,7 +460,7 @@ async fn carry_out(
 }
 
 /// Discord respondió que no. Ante cualquier otro error, la acción pudo haber ocurrido.
-fn refused(error: &serenity::Error) -> bool {
+pub fn refused(error: &serenity::Error) -> bool {
     matches!(error, serenity::Error::Http(http)
         if http.status_code().is_some_and(|status| status.is_client_error()))
 }
@@ -492,11 +531,12 @@ async fn perform(
             format!("Expulsaste a <@{user}>.")
         }
         Action::Ban { user, delete_days } => {
-            ban(http, guild, user, delete_days, &order.audit).await?;
+            let audit = mark(&order.audit, order.before.get());
+            ban(http, guild, user, delete_days, &audit).await?;
             format!("Baneaste a <@{user}>.")
         }
         Action::Unban { user } => match http.remove_ban(guild, user, audit).await {
-            Err(error) if is_not_found(&error, UNKNOWN_BAN) => {
+            Err(error) if not_banned(&error) => {
                 return Ok(("Esa persona no está baneada.".into(), false));
             }
             result => {

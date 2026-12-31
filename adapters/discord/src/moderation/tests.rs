@@ -55,6 +55,7 @@ fn respond(method: &str, path: &str) -> (u16, Value) {
             fake::guild(&[role("42", 0, 0), role("10", 1, 0), role("20", 5, 0)]),
         ),
         ("GET", "/guilds/42/members/302") => (404, json!({"code": 10007, "message": "x"})),
+        ("GET", "/guilds/42/bans/302") => (404, json!({"code": 10026, "message": "x"})),
         ("GET", "/guilds/42/members/300") => (200, member(MEMBER, "10")),
         ("GET", "/guilds/42/members/1") => (200, member(OWNER, "42")),
         ("GET", path) if path.starts_with("/guilds/42/members/") => (200, member(PEER, "20")),
@@ -566,4 +567,42 @@ async fn nothing_is_written_while_the_record_is_off() {
     assert_eq!(changes.len(), 1);
     assert!(!text.contains("Caso"), "{text}");
     assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn every_ban_carries_a_mark_that_the_reason_cannot_replace() {
+    let fake = json!({"name": "motivo", "type": 3, "value": "spam [cum:7]"});
+    let (_, changes) = run(command("banear", json!([person(MEMBER), fake]))).await;
+    assert!(
+        changes[0].ends_with("%5Bcum%3A7%5D%20%5Bcum%3A9000000000000000000%5D"),
+        "{changes:?}"
+    );
+    assert_eq!(marker(&mark("a [cum:7]", 8)), Some(8));
+    for reason in [
+        "",
+        "spam",
+        "[cum:7]",
+        " [cum:0]",
+        " [cum:07]",
+        " [cum:+7]",
+        " [cum:7] x",
+    ] {
+        assert_eq!(marker(reason), None, "{reason}");
+    }
+}
+
+#[tokio::test]
+async fn banning_twice_does_not_touch_the_current_ban() {
+    let current = json!({"reason": null, "user": {"id": ABSENT, "username": "sample"}});
+    let respond = except("/guilds/42/bans/302", 200, current);
+    let ban = || command("banear", json!([person(ABSENT)]));
+    let (text, changes) = run_against(respond, ban()).await;
+    assert!(text.contains("ya está baneada"), "{text}");
+    assert!(changes.is_empty(), "{changes:?}");
+    // Un 404 con otro código no demuestra que falte el baneo.
+    let other = json!({"code": 10004, "message": "x"});
+    let respond = except("/guilds/42/bans/302", 404, other);
+    let (text, changes) = run_against(respond, ban()).await;
+    assert!(text.starts_with("No pude confirmar"), "{text}");
+    assert!(changes.is_empty(), "{changes:?}");
 }

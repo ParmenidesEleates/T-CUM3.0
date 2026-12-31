@@ -31,7 +31,7 @@ const INVALID: &str = "Revisá los datos del comando.";
 const UNCONFIRMED: &str =
     "No borré nada. Para confirmar, repetí el comando con `confirmar` en verdadero.";
 const POLICY: &str = "\n[Política de privacidad](<https://github.com/ParmenidesEleates/T-CUM3.0/blob/main/PRIVACY.md>)";
-const ELSEWHERE: &str = "\nNo incluye lo que conserva Discord, los mensajes ya publicados ni las copias que haya hecho la administración.";
+const ELSEWHERE: &str = "\nLas denuncias, apelaciones y tareas de moderación se gestionan aparte. Esta operación tampoco incluye lo que conserva Discord, los mensajes publicados ni las copias de la administración.";
 
 pub fn options() -> Vec<CreateCommandOption> {
     use CommandOptionType::{Boolean, SubCommand};
@@ -42,7 +42,11 @@ pub fn options() -> Vec<CreateCommandOption> {
             "exportar",
             "Descargá en privado lo que el bot guarda sobre vos.",
         ),
-        action("borrar", "Borrá tu cumpleaños, tus casos y tus accesos.").add_sub_option(
+        action(
+            "borrar",
+            "Borrá tu cumpleaños, tus casos de soporte y tus accesos personales.",
+        )
+        .add_sub_option(
             CreateCommandOption::new(
                 Boolean,
                 "confirmar",
@@ -129,7 +133,7 @@ fn summary(data: &Data) -> String {
         None => CLOSED,
     };
     format!(
-        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nCasos de soporte: {}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nCasos de moderación: {}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nDescargalo con `/privacidad exportar` o borralo con `/privacidad borrar`.{ELSEWHERE}{POLICY}",
+        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nCasos de soporte: {}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nCasos de moderación: {}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nUsá `/privacidad exportar` para descargar estos datos. Con `/privacidad borrar` podés quitar el cumpleaños, el soporte y los accesos personales.{ELSEWHERE}{POLICY}",
         count(&data.cases),
         count(&data.grants),
         data.warnings.len(),
@@ -232,7 +236,7 @@ async fn erase(user: UserId, sources: &Sources<'_>) -> String {
         ("Accesos delegados", access),
     ];
     let title = if results.iter().all(|(_, result)| result.is_ok()) {
-        "**Listo. Borré tus datos.**"
+        "**Listo. Borré los datos indicados.**"
     } else {
         "**No pude borrar todo.**"
     };

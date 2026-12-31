@@ -319,3 +319,46 @@ fn the_registry_offers_only_what_is_understood() {
         }
     }
 }
+
+#[tokio::test]
+async fn extending_retention_does_not_resurrect_cases_between_sweeps() {
+    let bench = Bench::new("plazo-vencido");
+    bench
+        .rule("activar", json!([flag("confirmar", true)]))
+        .await;
+    bench.add(1, NOW - 31 * DAY).await;
+    let text = bench.rule("retencion", json!([number("dias", 90)])).await;
+    assert!(text.contains("90 días"), "{text}");
+    assert_eq!(bench.case("ver", json!([number("caso", 1)])).await, UNKNOWN);
+    let reopened = HistoryStore::open(&bench.dir, GUILD, [7; 32]).unwrap();
+    assert_eq!(reopened.read(|h| h.entries().1.len()).await, 0);
+}
+
+#[tokio::test]
+async fn every_long_note_is_reachable_even_with_the_largest_footer() {
+    let bench = Bench::new("caso-extenso");
+    bench
+        .rule("activar", json!([flag("confirmar", true)]))
+        .await;
+    bench.add(1, NOW).await;
+    for i in 0..10 {
+        let text = format!("n{i}{}", "*".repeat(298));
+        bench
+            .case("nota", json!([number("caso", 1), word("texto", &text)]))
+            .await;
+    }
+    let mut all = String::new();
+    for page in 1..=11 {
+        let text = bench
+            .case("ver", json!([number("caso", 1), number("pagina", page)]))
+            .await;
+        assert!(text.encode_utf16().count() < 930);
+        all.push_str(&text);
+    }
+    for i in 0..10 {
+        assert_eq!(
+            all.matches(&format!("n{i}{}", r"\*".repeat(298))).count(),
+            1
+        );
+    }
+}

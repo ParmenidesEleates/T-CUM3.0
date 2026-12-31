@@ -27,7 +27,7 @@ const USAGE: &str = "Uso: bot-discord backup create <guild> <origen> <destino-nu
      bot-discord backup verify <guild> <copia>
      bot-discord backup restore <guild> <copia> <destino-nuevo>
 El ID del servidor es decimal, positivo y sin ceros iniciales.";
-const STALE: &str = "Una copia antigua puede contener avisos o datos que después se borraron. Revisalo antes de usarla.";
+const STALE: &str = "Una copia antigua puede contener avisos o datos que después se borraron. Revisalo antes de usarla. La copia no incluye tareas de moderación. Revisá los baneos temporales antes de migrar.";
 const DAMAGED: &str = "La copia está incompleta, dañada o tiene archivos de más.";
 const CHANGED: &str = "Los datos cambiaron durante la operación. Detené el bot y probá de nuevo.";
 const UNWRITTEN: &str = "No se pudo escribir en el destino. La operación no se completó.";
@@ -63,12 +63,13 @@ struct Entry {
 #[derive(PartialEq, Eq)]
 struct Snapshot(Vec<(String, Vec<u8>)>);
 
-fn names(guild: GuildId) -> [String; 4] {
+fn names(guild: GuildId) -> [String; 5] {
     [
         format!("ajustes-{guild}.json"),
         format!("cumples-{guild}.bin"),
         format!("soporte-{guild}.bin"),
         format!("historial-{guild}.bin"),
+        format!("revisiones-{guild}.bin"),
     ]
 }
 
@@ -102,10 +103,10 @@ impl Snapshot {
 
     /// Abre los archivos con los lectores del bot y confirma que sean estos mismos bytes.
     fn check(&self, directory: &Path, guild: GuildId, key: Key) -> Result<()> {
-        let [_, birthdays, support, history] = names(guild);
+        let [_, birthdays, support, history, reviews] = names(guild);
         let has = |name: &String| self.0.iter().any(|(file, _)| file == name);
         Store::at(Some(directory), guild)?;
-        if has(&birthdays) || has(&support) || has(&history) {
+        if has(&birthdays) || has(&support) || has(&history) || has(&reviews) {
             let key = key()?;
             if has(&birthdays) {
                 Vault::open(directory, guild, key)?;
@@ -115,6 +116,9 @@ impl Snapshot {
             }
             if has(&history) {
                 HistoryStore::open(directory, guild, key)?;
+            }
+            if has(&reviews) {
+                crate::appeals::Inbox::open(directory, guild, key)?;
             }
         }
         if Self::read(directory, guild)? != *self {

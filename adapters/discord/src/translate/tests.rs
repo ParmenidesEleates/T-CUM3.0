@@ -120,6 +120,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("agenda", guild),
         ("ajustes", guild),
         ("antispam", Some("8224")),
+        ("apelacion", None),
         ("ayuda", None),
         ("banear", Some("4")),
         ("bienvenida", guild),
@@ -129,6 +130,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("cumple", None),
         ("cumple-avisos", guild),
         ("dado", None),
+        ("denuncia", None),
         ("desbanear", Some("4")),
         ("desilenciar", Some("1099511627776")),
         ("despedida", guild),
@@ -143,6 +145,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("info", None),
         ("limpiar", Some("8192")),
         ("mis-avisos", None),
+        ("moderacion", Some("4")),
         ("modulos", guild),
         ("moneda", None),
         ("panel-roles", Some("268435456")),
@@ -205,6 +208,9 @@ fn only_actions_with_data_accept_options() {
         ("equipos", true),
         ("ticket", true),
         ("soporte", true),
+        ("denuncia", true),
+        ("apelacion", true),
+        ("moderacion", true),
     ] {
         let mut input = payload(name);
         input["data"]["options"] = json!([{"name": "extra", "type": 3, "value": "abc"}]);
@@ -342,6 +348,8 @@ const COMPLETE: Features = Features {
     agenda: true,
     support: true,
     history: true,
+    reviews: true,
+    penalties: true,
     greetings: true,
     warning: "",
 };
@@ -399,6 +407,8 @@ fn help_lists_what_each_person_can_run() {
         "acceso",
         "info",
         "privacidad",
+        "denuncia",
+        "apelacion",
     ];
     let manager = [
         "configurar",
@@ -426,7 +436,7 @@ fn help_lists_what_each_person_can_run() {
             json!("1099511627776"),
             &["silenciar", "desilenciar", "advertencias", "caso"],
         ),
-        (json!("4"), &["banear", "desbanear"]),
+        (json!("4"), &["banear", "desbanear", "moderacion"]),
         (json!("268435456"), &["rol-automatico", "panel-roles"]),
         (json!("32"), &manager),
         (json!("8"), &every),
@@ -470,6 +480,8 @@ fn help_fits_with_the_longest_link_in_every_installation() {
             agenda: on(5),
             support: on(6),
             history: on(6),
+            reviews: on(6),
+            penalties: on(6),
             greetings: on(3),
             warning: if on(4) {
                 crate::gateway::NEEDS_INTENT
@@ -777,6 +789,10 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         "configurar",
         "registro",
         "caso",
+        // Una pausa no impide denunciar, apelar ni cancelar lo pendiente.
+        "denuncia",
+        "apelacion",
+        "moderacion",
     ];
     let mut modules = Modules::ALL_ENABLED;
     for module in Module::ALL {
@@ -802,6 +818,8 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
             "acceso",
             "privacidad",
             "info",
+            "denuncia",
+            "apelacion",
             "cumple",
             "ticket"
         ]
@@ -859,4 +877,59 @@ fn help_tells_who_reads_support_cases_or_why_there_are_none() {
         }
     }
     assert_ne!(without_support(&public), without_support(&private));
+}
+
+#[test]
+fn only_known_consultations_of_penalties_survive_a_pause() {
+    let option = |name: &str| json!([{"name": name, "type": 1, "options": []}]);
+    for (options, expected) in [
+        (option("ban-temporal"), PenaltyAction::Create),
+        (option("programar"), PenaltyAction::Create),
+        (option("cancelar"), PenaltyAction::Manage),
+        (option("pendientes"), PenaltyAction::Manage),
+        (option("revisar"), PenaltyAction::Manage),
+        (option("historial"), PenaltyAction::Manage),
+        // Lo desconocido se trata como un alta.
+        (option("otra"), PenaltyAction::Create),
+        (json!([]), PenaltyAction::Create),
+    ] {
+        let mut input = payload("moderacion");
+        input["data"]["options"] = options.clone();
+        let (operation, _) = translate(input).unwrap();
+        assert_eq!(operation, Operation::Penalties(expected), "{options}");
+    }
+    // Todo lo registrado tiene que estar clasificado arriba.
+    let mut all = definitions().map(|definition| serde_json::to_value(definition).unwrap());
+    let entry = all.find(|entry| entry["name"] == "moderacion").unwrap();
+    let names: Vec<_> = entry["options"].as_array().unwrap().iter().collect();
+    let mut names: Vec<_> = names.iter().map(|o| o["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "ban-temporal",
+            "cancelar",
+            "historial",
+            "pendientes",
+            "programar",
+            "revisar"
+        ]
+    );
+}
+
+#[test]
+fn reviews_and_penalties_are_offered_independently() {
+    let mode = Mode::Public("https://example.org/source.zip".parse().unwrap());
+    for (reviews, penalties) in [(false, false), (true, false), (false, true)] {
+        let features = Features {
+            reviews,
+            penalties,
+            ..COMPLETE
+        };
+        let text = help_for(json!("8"), &mode, &features);
+        let names = listed(&text);
+        assert_eq!(names.contains(&"denuncia"), reviews, "{text}");
+        assert_eq!(names.contains(&"apelacion"), reviews, "{text}");
+        assert_eq!(names.contains(&"moderacion"), penalties, "{text}");
+    }
 }
