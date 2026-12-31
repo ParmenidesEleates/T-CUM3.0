@@ -5,8 +5,8 @@
 use access::{Function, Granted};
 use bot_core::Diagnostics;
 pub use bot_core::{
-    Snapshot, access, activity, antispam, appeals, calendar, community, diagnostics, drawing,
-    event_time, history, modules, sanctions, schedule, support, warnings,
+    Snapshot, access, activity, antispam, appeals, calendar, community, containment, diagnostics,
+    drawing, event_time, history, integrity, modules, raid, sanctions, schedule, support, warnings,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
@@ -68,6 +68,12 @@ pub enum Operation {
     Appeals,
     /// Sanciones con vencimiento o programadas.
     Penalties(PenaltyAction),
+    /// Restringir un canal o devolverlo a su estado anterior.
+    Channels(Containment),
+    /// Vigilar oleadas de ingresos y contenerlas.
+    AntiRaid(Containment),
+    /// Inventario del servidor y sus cambios. Nombra canales que no todas las personas ven.
+    Integrity,
 }
 
 impl Operation {
@@ -77,7 +83,9 @@ impl Operation {
             Self::Moderate(_)
             | Self::AntiSpam
             | Self::ReviewWarnings
-            | Self::Penalties(PenaltyAction::Create) => Some(Module::Moderation),
+            | Self::Penalties(PenaltyAction::Create)
+            | Self::Channels(Containment::Start)
+            | Self::AntiRaid(Containment::Start) => Some(Module::Moderation),
             Self::Configure(Setting::Notices) => Some(Module::Notices),
             Self::Configure(Setting::Roles) | Self::ChooseRole => Some(Module::Roles),
             Self::Community(action) => Some(action.module()),
@@ -105,6 +113,10 @@ impl Operation {
             | Self::Reports
             | Self::Appeals
             | Self::Penalties(PenaltyAction::Manage)
+            // Pausar la moderación nunca debe dejar un canal cerrado.
+            | Self::Channels(Containment::Manage)
+            | Self::AntiRaid(Containment::Manage)
+            | Self::Integrity
             // Durante una pausa hay que poder revisar y cancelar lo pendiente.
             | Self::Schedule(ScheduleAction::Agenda)
             // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
@@ -149,6 +161,14 @@ pub enum PenaltyAction {
     Manage,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Containment {
+    /// Aplicar una restricción nueva.
+    Start,
+    /// Consultar, configurar los avisos o deshacer. Sigue disponible durante una pausa.
+    Manage,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Capabilities {
     pub inspect_runtime: bool,
@@ -156,6 +176,7 @@ pub struct Capabilities {
     pub kick_members: bool,
     pub ban_members: bool,
     pub manage_messages: bool,
+    pub manage_channels: bool,
     pub configure_messages: bool,
     pub configure_roles: bool,
     /// Módulos, protección, encuestas, recordatorios, sorteos y soporte.
@@ -193,7 +214,12 @@ impl Capabilities {
             | Operation::Schedule(_)
             | Operation::Draw(DrawAction::Raffle)
             | Operation::Support(Scope::Staff) => self.manage_community,
-            Operation::ManageAccess => self.administer,
+            Operation::ManageAccess | Operation::Integrity => self.administer,
+            Operation::Channels(_) => self.manage_channels,
+            Operation::AntiRaid(Containment::Manage) => self.manage_community,
+            Operation::AntiRaid(Containment::Start) => {
+                self.manage_community && self.manage_channels
+            }
             Operation::Configure(Setting::Messages | Setting::Notices) => self.configure_messages,
             Operation::Configure(Setting::Roles) => self.configure_roles,
             Operation::ReadDiagnostics => self.inspect_runtime,
@@ -321,7 +347,10 @@ impl Application {
             | Operation::ReviewCases
             | Operation::Reports
             | Operation::Appeals
-            | Operation::Penalties(_) => Reply::Authorized,
+            | Operation::Penalties(_)
+            | Operation::Channels(_)
+            | Operation::AntiRaid(_)
+            | Operation::Integrity => Reply::Authorized,
         }
     }
 }
@@ -348,13 +377,19 @@ mod tests {
         kick_members: true,
         ban_members: true,
         manage_messages: true,
+        manage_channels: true,
         configure_messages: true,
         configure_roles: true,
         manage_community: true,
         administer: true,
     };
 
-    const OPERATIONS: [Operation; 42] = [
+    const OPERATIONS: [Operation; 47] = [
+        Channels(Containment::Start),
+        Channels(Containment::Manage),
+        AntiRaid(Containment::Start),
+        AntiRaid(Containment::Manage),
+        Integrity,
         ManageRecord,
         ReviewCases,
         Reports,
@@ -666,6 +701,8 @@ mod tests {
                     AntiSpam,
                     ReviewWarnings,
                     Penalties(PenaltyAction::Create),
+                    Channels(Containment::Start),
+                    AntiRaid(Containment::Start),
                     Moderate(Moderation::Timeout),
                     Moderate(Moderation::Kick),
                     Moderate(Moderation::Ban),

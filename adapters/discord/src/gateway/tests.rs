@@ -65,6 +65,7 @@ fn gateway(auto_role: u64) -> Gateway {
         history: None,
         inbox: None,
         jobs: None,
+        containment: None,
         sees_members: true,
         screening: Mutex::default(),
         safety: Safety::default(),
@@ -407,6 +408,7 @@ fn only(vault: Arc<Vault>) -> Private {
         history: None,
         inbox: None,
         jobs: None,
+        containment: None,
         vault: Some(vault),
         cases: None,
     }
@@ -581,6 +583,7 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
     gateway.history = Some(history_in(&dir));
     gateway.inbox = Some(inbox_in(&dir));
     gateway.jobs = Some(jobs_in(&dir));
+    gateway.containment = Some(containment_in(&dir));
     let text = whole_help(&gateway, &discord, "0").await;
     assert_eq!(
         listed(&text),
@@ -1674,6 +1677,7 @@ async fn expired_cases_are_removed_at_the_start_and_departures_at_the_end() {
         history: None,
         inbox: None,
         jobs: None,
+        containment: None,
         vault: None,
         cases: Some(cases.clone()),
     };
@@ -2089,6 +2093,7 @@ async fn expired_messages_are_removed_without_a_session() {
         drafts: Arc::default(),
         antispam: Arc::new(antispam),
         warnings: Arc::default(),
+        watch: Arc::default(),
     };
     arm(&safety.antispam);
     fill(&safety.antispam, &discord.http).await;
@@ -2428,6 +2433,150 @@ async fn reviewed(dir: &TestDir) -> Gateway {
 }
 
 const REFUSED: &str = "No tenés el permiso";
+
+fn containment_in(dir: &TestDir) -> Arc<ContainmentStore> {
+    Arc::new(ContainmentStore::open(dir, GUILD, [7; 32]).unwrap())
+}
+
+#[tokio::test]
+async fn containment_needs_public_storage_and_the_callers_permissions() {
+    let dir = TestDir::new("contencion-gateway");
+    let mut gateway = gateway(10);
+    let commands = [
+        ("canal", "revisar", "16", "32"),
+        ("antiraid", "estado", "32", "16"),
+        ("antiraid", "contener", "48", "32"),
+        ("antiraid", "contener", "48", "16"),
+        ("integridad", "cambios", "8", "48"),
+    ];
+    assert!(!gateway.features().containment);
+    for (name, option, allowed, denied) in commands {
+        let options = action(option, json!([]));
+        let refusal = request_as(&gateway, name, denied, options.clone()).await;
+        assert!(refusal.contains(REFUSED), "{refusal}");
+        let missing = request_as(&gateway, name, allowed, options).await;
+        assert!(missing.contains(NO_CONTAINMENT), "{missing}");
+    }
+    gateway.containment = Some(containment_in(&dir));
+    assert!(gateway.features().containment);
+    gateway.mode = Mode::Private(UserId::new(104));
+    assert!(!gateway.features().containment);
+    for (name, option, allowed, _) in commands {
+        let text = request_as(&gateway, name, allowed, action(option, json!([]))).await;
+        assert!(text.contains(PRIVATE_DATA), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn containment_only_observes_people_of_this_community_and_keeps_counts_on_retry() {
+    let dir = TestDir::new("contencion-ingresos");
+    let mut gateway = gateway(10);
+    gateway.store = Store::fixed(Settings::default());
+    gateway.containment = Some(containment_in(&dir));
+    let discord = Discord::start(respond).await;
+    let mut person = joining(false, false);
+    person.joined_at = Some(Timestamp::from_unix_timestamp(now() - 1).unwrap());
+    gateway.on_join(&discord.http, &person).await;
+    gateway.on_join(&discord.http, &person).await;
+    person.joined_at = None;
+    person.guild_id = GuildId::new(43);
+    gateway.on_join(&discord.http, &person).await;
+    person.guild_id = GUILD;
+    person.user.bot = true;
+    gateway.on_join(&discord.http, &person).await;
+    person.user.bot = false;
+    gateway.mode = Mode::Private(UserId::new(104));
+    gateway.on_join(&discord.http, &person).await;
+    assert!(discord.changes().is_empty());
+
+    let mut retry = self::gateway(10);
+    retry.safety = gateway.safety.clone();
+    retry.containment = gateway.containment.clone();
+    retry.sees_members = false;
+    let text = request_as(&retry, "antiraid", "32", action("estado", json!([]))).await;
+    assert!(text.contains("Última hora: 1 ·"), "{text}");
+    assert!(!text.contains("ingresos llegaron sin hora"), "{text}");
+    assert!(text.contains("Server Members Intent"), "{text}");
+}
+
+#[tokio::test]
+async fn containment_restores_an_overdue_lock_after_reopening_public_storage() {
+    use crate::channels::tests::{World, channel, number};
+    use bot_application::containment::{End, Stage};
+
+    let mut world = World::new("restauracion-gateway").await;
+    world.now = now() - 7200;
+    let options = json!([number("tiempo", 60), channel("canal", 200)]);
+    let text = Box::pin(world.send("bloquear", options)).await;
+    assert!(text.contains("Cerré la escritura"), "{text}");
+    assert!(world.model().general(200).is_some());
+    world.reopen();
+    let private = Private {
+        containment: Some(world.store.clone()),
+        ..Private::default()
+    };
+    let dispatches = Dispatches::default();
+    let http = &world.discord.http;
+    let mode = Mode::Private(UserId::new(104));
+    assert!(
+        restore(http, GUILD, &mode, &private, &dispatches)
+            .now_or_never()
+            .is_none()
+    );
+    assert!(world.model().general(200).is_some());
+    let mode = public();
+    let restored = async {
+        while world.stage(1).await != Stage::Closed(End::Restored) {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        never = restore(http, GUILD, &mode, &private, &dispatches) => match never {},
+        result = timeout(PATIENCE, restored) => result.unwrap(),
+    }
+    assert!(world.model().general(200).is_none());
+}
+
+#[tokio::test]
+async fn containment_pause_keeps_recovery_and_inventory_available() {
+    let dir = TestDir::new("contencion-pausa");
+    let mut gateway = gateway(10);
+    gateway.containment = Some(containment_in(&dir));
+    let mut modules = Modules::ALL_ENABLED;
+    modules.set(Module::Moderation, false);
+    gateway.store = Store::fixed(Settings {
+        modules,
+        ..Settings::default()
+    });
+    for (name, option, permissions, answer) in [
+        ("canal", "lento", "16", PAUSED_REPLY),
+        ("canal", "bloquear", "16", PAUSED_REPLY),
+        ("canal", "cerrar", "16", PAUSED_REPLY),
+        ("antiraid", "contener", "48", PAUSED_REPLY),
+        ("antiraid", "contener", "32", REFUSED),
+        ("canal", "revisar", "16", "No hay canales restringidos"),
+        ("antiraid", "levantar", "32", "No hay ninguna contención"),
+        ("integridad", "cambios", "8", "No hay cambios anotados"),
+    ] {
+        let text = request_as(&gateway, name, permissions, action(option, json!([]))).await;
+        assert!(text.contains(answer), "{name} {option} {text}");
+    }
+    for (name, option) in [
+        ("canal", "revisar"),
+        ("antiraid", "estado"),
+        ("integridad", "cambios"),
+    ] {
+        let bad = action(
+            option,
+            json!([{"name":"extra","type":3,"value":"@everyone"}]),
+        );
+        let text = request_as(&gateway, name, "8", bad).await;
+        assert!(
+            text.contains(crate::args::INVALID) && !text.contains("@everyone"),
+            "{text}"
+        );
+    }
+}
 
 #[tokio::test]
 async fn members_report_and_only_the_team_reviews() {

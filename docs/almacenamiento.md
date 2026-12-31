@@ -11,6 +11,7 @@ El bot guarda los datos de cada servidor en su [carpeta local](bienvenida.md#dó
 | `soporte-ID.bin` | [Casos de soporte](soporte.md) | Cifrado con la clave de datos |
 | `historial-ID.bin` | [Historial de moderación](historial.md) | Cifrado con la clave de datos |
 | `revisiones-ID.bin` | Denuncias y apelaciones | Cifrado con la clave de datos |
+| `contencion-ID.bin` | Restricciones, alertas e inventarios | Cifrado. **No se copia**. Antes de migrar, [levantá las restricciones](contencion.md) o trasladá el archivo vigente con el bot detenido. |
 | `sanciones-ID.bin` | Tareas de moderación | Cifrado con la clave de datos. **No se copia** |
 | `accesos-ID.bin` | [Accesos concedidos](accesos.md) | Cifrado con la clave de datos. **No se copia** |
 

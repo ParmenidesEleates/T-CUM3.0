@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
-    Mode, access_admin, admin, antispam, appeals, birthdays, community, configure, diagnostics,
-    draft, drawing, event_time, info, moderation, privacy, record, reminders, sanctions, tickets,
-    warnings,
+    Mode, access_admin, admin, antiraid, antispam, appeals, birthdays, channels, community,
+    configure, diagnostics, draft, drawing, event_time, info, inventory, moderation, privacy,
+    record, reminders, sanctions, tickets, warnings,
 };
 use bot_application::{
-    Capabilities, Denial, Moderation, Operation, PenaltyAction, Reply, Setting,
+    Capabilities, Containment, Denial, Moderation, Operation, PenaltyAction, Reply, Setting,
     community::CommunityAction, drawing::DrawAction, event_time::TimeAction, modules::Module,
     schedule::ScheduleAction, support::Scope,
 };
@@ -149,6 +149,25 @@ const COMMANDS: &[Command] = &[
         // La consulta sigue durante una pausa. `request` distingue las altas.
         operation: Operation::Penalties(PenaltyAction::Manage),
         needs: Needs::Penalties,
+    },
+    Command {
+        name: "canal",
+        description: "Poné modo lento o cerrá un canal, con vuelta atrás.",
+        // Deshacer sigue durante una pausa. `request` distingue las restricciones nuevas.
+        operation: Operation::Channels(Containment::Manage),
+        needs: Needs::Containment,
+    },
+    Command {
+        name: "antiraid",
+        description: "Recibí avisos de oleadas de ingresos y contené varios canales.",
+        operation: Operation::AntiRaid(Containment::Manage),
+        needs: Needs::Containment,
+    },
+    Command {
+        name: "integridad",
+        description: "Vigilá los cambios de roles, canales, bots y webhooks.",
+        operation: Operation::Integrity,
+        needs: Needs::Containment,
     },
     Command {
         name: "silenciar",
@@ -317,7 +336,12 @@ pub fn required(operation: Operation) -> Option<Permissions> {
         Operation::MyWarnings | Operation::OwnAccess | Operation::Info | Operation::OwnData => None,
         Operation::Reports | Operation::Appeals => None,
         Operation::Penalties(_) => Some(permission(Moderation::Ban)),
-        Operation::ManageAccess => Some(Permissions::ADMINISTRATOR),
+        Operation::ManageAccess | Operation::Integrity => Some(Permissions::ADMINISTRATOR),
+        Operation::Channels(_) => Some(Permissions::MANAGE_CHANNELS),
+        Operation::AntiRaid(Containment::Manage) => Some(Permissions::MANAGE_GUILD),
+        Operation::AntiRaid(Containment::Start) => {
+            Some(Permissions::MANAGE_GUILD | Permissions::MANAGE_CHANNELS)
+        }
         Operation::ReadDiagnostics
         | Operation::ManageModules
         | Operation::ReadProtection
@@ -385,6 +409,9 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
                 Operation::ReviewCases => record::case_options(),
                 Operation::Reports | Operation::Appeals => appeals::options(command.name),
                 Operation::Penalties(_) => sanctions::options(),
+                Operation::Channels(_) => channels::options(),
+                Operation::AntiRaid(_) => antiraid::options(),
+                Operation::Integrity => inventory::options(),
                 _ => Vec::new(),
             });
         match required(command.operation) {
@@ -432,6 +459,9 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             | Operation::Reports
             | Operation::Appeals
             | Operation::Penalties(_)
+            | Operation::Channels(_)
+            | Operation::AntiRaid(_)
+            | Operation::Integrity
     ) && !command.data.options.is_empty()
     {
         return None;
@@ -448,7 +478,11 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
     } else if spec.operation == Operation::Penalties(PenaltyAction::Manage) {
         Operation::Penalties(penalty(command))
     } else {
-        spec.operation
+        match spec.operation {
+            Operation::Channels(_) => Operation::Channels(containment(command)),
+            Operation::AntiRaid(_) => Operation::AntiRaid(containment(command)),
+            operation => operation,
+        }
     };
     Some((operation, capabilities(permissions)))
 }
@@ -468,6 +502,24 @@ fn penalty(command: &CommandInteraction) -> PenaltyAction {
     }
 }
 
+/// Solo lo que se sabe que no restringe nada sigue disponible durante una pausa.
+fn containment(command: &CommandInteraction) -> Containment {
+    // Sin acción se consulta el permiso general del catálogo. El manejador rechaza el pedido vacío.
+    if command.data.options.is_empty() {
+        return Containment::Manage;
+    }
+    let Some((action, _)) = crate::args::Args::of(command) else {
+        return Containment::Start;
+    };
+    match (command.data.name.as_str(), action) {
+        ("canal", "desbloquear" | "reabrir" | "revisar")
+        | ("antiraid", "observar" | "umbrales" | "alertas" | "estado" | "levantar") => {
+            Containment::Manage
+        }
+        _ => Containment::Start,
+    }
+}
+
 /// Capacidades que otorgan los permisos efectivos de una persona.
 pub fn capabilities(permissions: Permissions) -> Capabilities {
     let has = |required| permissions.intersects(required | Permissions::ADMINISTRATOR);
@@ -477,6 +529,7 @@ pub fn capabilities(permissions: Permissions) -> Capabilities {
         kick_members: has(permission(Moderation::Kick)),
         ban_members: has(permission(Moderation::Ban)),
         manage_messages: has(permission(Moderation::ManageMessages)),
+        manage_channels: has(Permissions::MANAGE_CHANNELS),
         configure_messages: has(setting_permission(Setting::Messages)),
         configure_roles: has(setting_permission(Setting::Roles)),
         manage_community: has(Permissions::MANAGE_GUILD),

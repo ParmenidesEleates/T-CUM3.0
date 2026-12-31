@@ -119,11 +119,13 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("advertencias", Some("1099511627776")),
         ("agenda", guild),
         ("ajustes", guild),
+        ("antiraid", guild),
         ("antispam", Some("8224")),
         ("apelacion", None),
         ("ayuda", None),
         ("banear", Some("4")),
         ("bienvenida", guild),
+        ("canal", Some("16")),
         ("caso", Some("1099511627776")),
         ("configurar", guild),
         ("cuenta-atras", None),
@@ -143,6 +145,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("fecha", None),
         ("fuente", None),
         ("info", None),
+        ("integridad", Some("8")),
         ("limpiar", Some("8192")),
         ("mis-avisos", None),
         ("moderacion", Some("4")),
@@ -211,6 +214,9 @@ fn only_actions_with_data_accept_options() {
         ("denuncia", true),
         ("apelacion", true),
         ("moderacion", true),
+        ("canal", true),
+        ("antiraid", true),
+        ("integridad", true),
     ] {
         let mut input = payload(name);
         input["data"]["options"] = json!([{"name": "extra", "type": 3, "value": "abc"}]);
@@ -350,6 +356,7 @@ const COMPLETE: Features = Features {
     history: true,
     reviews: true,
     penalties: true,
+    containment: true,
     greetings: true,
     warning: "",
 };
@@ -411,6 +418,7 @@ fn help_lists_what_each_person_can_run() {
         "apelacion",
     ];
     let manager = [
+        "antiraid",
         "configurar",
         "registro",
         "diagnostico",
@@ -432,6 +440,7 @@ fn help_lists_what_each_person_can_run() {
         (Value::Null, &[][..]),
         (json!("0"), &[]),
         (json!("8192"), &["limpiar"]),
+        (json!("16"), &["canal"]),
         (
             json!("1099511627776"),
             &["silenciar", "desilenciar", "advertencias", "caso"],
@@ -482,6 +491,7 @@ fn help_fits_with_the_longest_link_in_every_installation() {
             history: on(6),
             reviews: on(6),
             penalties: on(6),
+            containment: on(6),
             greetings: on(3),
             warning: if on(4) {
                 crate::gateway::NEEDS_INTENT
@@ -793,6 +803,9 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         "denuncia",
         "apelacion",
         "moderacion",
+        "canal",
+        "antiraid",
+        "integridad",
     ];
     let mut modules = Modules::ALL_ENABLED;
     for module in Module::ALL {
@@ -877,6 +890,72 @@ fn help_tells_who_reads_support_cases_or_why_there_are_none() {
         }
     }
     assert_ne!(without_support(&public), without_support(&private));
+}
+
+#[test]
+fn containment_checks_the_action_and_community_before_dispatch() {
+    for (name, start, manage) in [
+        (
+            "canal",
+            &["lento", "bloquear", "cerrar"][..],
+            &["desbloquear", "reabrir", "revisar"][..],
+        ),
+        (
+            "antiraid",
+            &["contener"],
+            &["observar", "umbrales", "alertas", "estado", "levantar"],
+        ),
+        (
+            "integridad",
+            &[],
+            &[
+                "inventario",
+                "vigilar",
+                "cambios",
+                "alertas",
+                "incidente",
+                "comparar",
+            ],
+        ),
+    ] {
+        let mut all = definitions().map(|definition| serde_json::to_value(definition).unwrap());
+        let definition = all.find(|entry| entry["name"] == name).unwrap();
+        let options = definition["options"].as_array().unwrap();
+        let mut registered = Vec::new();
+        for option in options {
+            assert_eq!(option["type"], 1);
+            let action = option["name"].as_str().unwrap();
+            registered.push(action);
+            let mut input = payload(name);
+            input["data"]["options"] = json!([{"name": action, "type": 1, "options": []}]);
+            let (op, _) = translate(input.clone()).unwrap();
+            assert_eq!(
+                op.module(),
+                start.contains(&action).then_some(Module::Moderation)
+            );
+            let mut foreign = input.clone();
+            foreign["guild_id"] = json!("43");
+            assert!(translate(foreign).is_none());
+            input["data"]["guild_id"] = json!("43");
+            assert!(translate(input).is_none());
+        }
+        registered.sort_unstable();
+        let mut expected = [start, manage].concat();
+        expected.sort_unstable();
+        assert_eq!(registered, expected);
+    }
+    for options in [
+        json!([{"name":"revisar","type":1,"options":[]}]),
+        json!([{"name":"estado","type":3,"value":"contener"}]),
+        json!([{"name":"estado","type":1,"options":[]},{"name":"contener","type":1,"options":[]}]),
+    ] {
+        let mut input = payload("antiraid");
+        input["data"]["options"] = options;
+        assert_eq!(
+            translate(input).unwrap().0,
+            Operation::AntiRaid(Containment::Start)
+        );
+    }
 }
 
 #[test]

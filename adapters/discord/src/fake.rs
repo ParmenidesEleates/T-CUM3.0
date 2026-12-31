@@ -35,6 +35,10 @@ fn repeated_labels_get_independent_directories() {
 pub trait Respond: Fn(&str, &str) -> (u16, Value) + Send + Sync + 'static {}
 impl<T: Fn(&str, &str) -> (u16, Value) + Send + Sync + 'static> Respond for T {}
 
+/// También recibe el cuerpo del pedido.
+pub trait Remember: Fn(&str, &str, &str) -> (u16, Value) + Send + Sync + 'static {}
+impl<T: Fn(&str, &str, &str) -> (u16, Value) + Send + Sync + 'static> Remember for T {}
+
 pub fn command(name: &str, options: Value, resolved: Value) -> CommandInteraction {
     let mut input = payload(name);
     // Un identificador actual. Los mensajes simulados son anteriores.
@@ -97,6 +101,10 @@ pub struct Discord {
 
 impl Discord {
     pub async fn start(respond: impl Respond) -> Self {
+        Self::remembering(move |method: &str, path: &str, _: &str| respond(method, path)).await
+    }
+
+    pub async fn remembering(respond: impl Remember) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let changes = Arc::new(Mutex::new(Vec::new()));
@@ -148,7 +156,7 @@ fn reads_utf8_only_after_the_whole_body_arrives() {
     assert_eq!(complete_request(bytes.as_bytes()), Some((head, "ñ🎂")));
 }
 
-async fn serve(listener: TcpListener, log: Arc<Mutex<Vec<String>>>, respond: impl Respond) {
+async fn serve(listener: TcpListener, log: Arc<Mutex<Vec<String>>>, respond: impl Remember) {
     loop {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut data = Vec::new();
@@ -164,7 +172,7 @@ async fn serve(listener: TcpListener, log: Arc<Mutex<Vec<String>>>, respond: imp
         let request = head.lines().next().unwrap();
         let request = request.trim_end_matches(" HTTP/1.1").to_owned();
         let (method, path) = request.split_once(' ').unwrap();
-        let (status, answer) = respond(method, path.trim_start_matches("/api/v10"));
+        let (status, answer) = respond(method, path.trim_start_matches("/api/v10"), body);
         if !request.starts_with("GET") {
             let reason = head
                 .lines()

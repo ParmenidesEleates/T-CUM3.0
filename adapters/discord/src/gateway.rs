@@ -21,11 +21,12 @@ use tokio::{
 };
 
 use crate::{
-    Mode, access_admin, access_store::AccessStore, admin, antispam::AntiSpam, appeals,
-    appeals::Inbox, birthdays, cases::CaseStore, community, config, config::Config, configure,
-    diagnostic_checks::Instance, diagnostics, draft::Drafts, drawing, history_store::HistoryStore,
-    info, instance_report, members, moderation, privacy, record, reminders, report, roles,
-    sanctions, sanctions::Jobs, settings::Store,
+    Mode, access_admin, access_store::AccessStore, admin, antiraid, antispam::AntiSpam, appeals,
+    appeals::Inbox, birthdays, cases::CaseStore, channels, community, config, config::Config,
+    configure, containment_store::ContainmentStore, diagnostic_checks::Instance, diagnostics,
+    draft::Drafts, drawing, history_store::HistoryStore, info, instance_report, inventory, members,
+    moderation, privacy, record, reminders, report, roles, sanctions, sanctions::Jobs,
+    settings::Store,
 };
 use crate::{
     dispatch::Dispatches,
@@ -55,6 +56,8 @@ const NO_REVIEWS: &str = "Las denuncias y apelaciones no están disponibles en e
 
 const NO_PENALTIES: &str = "Las sanciones temporales no están disponibles en esta instalación. Hacen falta una carpeta y una clave de datos. La ventana o el registro del bot indica el motivo.";
 
+const NO_CONTAINMENT: &str = "Las restricciones de canales no están disponibles en esta instalación. Hacen falta una carpeta y una clave de datos. La ventana o el registro del bot indica el motivo.";
+
 /// Margen para despedirse de Discord y terminar los envíos antes de guardar lo pendiente.
 const CLOSING: Duration = Duration::from_secs(3);
 
@@ -82,6 +85,8 @@ struct Gateway {
     inbox: Option<Arc<Inbox>>,
     /// Sanciones con vencimiento, con las mismas condiciones.
     jobs: Option<Arc<Jobs>>,
+    /// Restricciones de canales y vigilancia del servidor, con las mismas condiciones.
+    containment: Option<Arc<ContainmentStore>>,
     /// Discord solo avisa quién entra y sale si la aplicación tiene habilitado ese permiso.
     sees_members: bool,
     /// Personas que todavía no aceptaron las reglas. Reciben el rol automático al hacerlo.
@@ -95,6 +100,7 @@ struct Safety {
     antispam: Arc<AntiSpam>,
     warnings: Arc<Warnings>,
     drafts: Arc<Drafts>,
+    watch: Arc<antiraid::Watch>,
 }
 
 impl Safety {
@@ -172,6 +178,7 @@ impl Gateway {
             history: self.history().is_some(),
             reviews: self.reviews().is_some(),
             penalties: self.penalties().is_some(),
+            containment: self.containment().is_some(),
             greetings: self.store.status().greets,
             warning: self.warning(),
         }
@@ -214,6 +221,13 @@ impl Gateway {
     /// Sanciones con vencimiento. Cada una pertenece a un caso del historial.
     fn penalties(&self) -> Option<(&Jobs, &HistoryStore)> {
         self.jobs.as_deref().zip(self.history())
+    }
+
+    /// La prueba privada no restringe canales ni vigila el servidor.
+    fn containment(&self) -> Option<&ContainmentStore> {
+        self.containment
+            .as_deref()
+            .filter(|_| matches!(self.mode, Mode::Public(_)))
     }
 
     /// Discord avisa los ingresos de esta comunidad y el bot los atiende.
@@ -302,6 +316,9 @@ impl Gateway {
             | Operation::Reports
             | Operation::Appeals
             | Operation::Penalties(_)
+            | Operation::Channels(_)
+            | Operation::AntiRaid(_)
+            | Operation::Integrity
                 if matches!(self.mode, Mode::Private(_)) =>
             {
                 Ok(PRIVATE_DATA.into())
@@ -325,6 +342,27 @@ impl Gateway {
                 }
                 None => Ok(NO_PENALTIES.into()),
             },
+            Operation::Channels(_) | Operation::AntiRaid(_) | Operation::Integrity => {
+                match self.containment() {
+                    Some(store) => {
+                        let desk = channels::Desk {
+                            http,
+                            command,
+                            guild: self.guild,
+                            store,
+                            now: now(),
+                        };
+                        let watch = &self.safety.watch;
+                        // Fuera de la pila. Atienden varios canales y ocupan mucho lugar.
+                        match operation {
+                            Operation::Channels(_) => Box::pin(channels::run(&desk)).await,
+                            Operation::Integrity => Box::pin(inventory::run(&desk)).await,
+                            _ => Box::pin(antiraid::run(&desk, watch, self.sees_joins())).await,
+                        }
+                    }
+                    None => Ok(NO_CONTAINMENT.into()),
+                }
+            }
             Operation::Info => info::run(http, command, self.guild).await,
             Operation::OwnData => {
                 let sources = privacy::Sources {
@@ -430,6 +468,9 @@ impl Gateway {
     async fn on_join(&self, http: &Http, member: &Member) {
         if self.follows(member.guild_id, &member.user) {
             self.activity.observe(ActivityEvent::Join);
+            if let Some(store) = self.containment() {
+                self.safety.watch.joined(http, store, member, now()).await;
+            }
         }
         let Some(settings) = self.member_settings(member.guild_id, &member.user).await else {
             return;
@@ -589,6 +630,13 @@ pub async fn run(config: Config, store: Store) -> serenity::Result<()> {
                     )
                 })
                 .ok(),
+            containment: open_containment(config.guild)
+                .inspect_err(|reason| {
+                    eprintln!(
+                        "{reason} Continúo sin las restricciones de canales. Si había alguna abierta, no va a deshacerse sola."
+                    )
+                })
+                .ok(),
         },
         Mode::Private(_) => Private::default(),
     };
@@ -605,6 +653,7 @@ struct Private {
     history: Option<Arc<HistoryStore>>,
     inbox: Option<Arc<Inbox>>,
     jobs: Option<Arc<Jobs>>,
+    containment: Option<Arc<ContainmentStore>>,
 }
 
 fn open_vault(guild: GuildId) -> Result<Arc<Vault>, &'static str> {
@@ -649,6 +698,12 @@ fn open_jobs(guild: GuildId) -> Result<Arc<Jobs>, &'static str> {
     let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
     let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
     Jobs::open(&directory, guild, key).map(Arc::new)
+}
+
+fn open_containment(guild: GuildId) -> Result<Arc<ContainmentStore>, &'static str> {
+    let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
+    let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
+    ContainmentStore::open(&directory, guild, key).map(Arc::new)
 }
 
 fn now() -> i64 {
@@ -753,6 +808,36 @@ async fn enforce(
     }
 }
 
+/// Cada minuto deshace las restricciones vencidas y compara el servidor. No depende de los
+/// módulos: una pausa no puede dejar un canal cerrado.
+async fn restore(
+    http: &Http,
+    guild: GuildId,
+    mode: &Mode,
+    private: &Private,
+    dispatches: &Dispatches,
+) -> Infallible {
+    let store = private.containment.as_deref();
+    let Some(store) = store.filter(|_| matches!(mode, Mode::Public(_))) else {
+        return std::future::pending().await;
+    };
+    let mut failing = false;
+    loop {
+        // El cierre espera la revisión en curso y no empieza otra.
+        if let Some(_turn) = dispatches.begin() {
+            Box::pin(channels::tick(http, guild, store, now())).await;
+            let result = Box::pin(inventory::tick(http, guild, store, now())).await;
+            if let Err(error) = &result
+                && !failing
+            {
+                eprintln!("{error}");
+            }
+            failing = result.is_err();
+        }
+        sleep(UPKEEP).await;
+    }
+}
+
 /// Retira los casos vencidos al iniciar y cada minuto. No necesita una sesión.
 async fn tidy(cases: Option<&CaseStore>) -> Infallible {
     let Some(cases) = cases else {
@@ -807,6 +892,13 @@ async fn save_pending(private: &Private) {
     {
         eprintln!(
             "Quedó sin guardar un cambio de las sanciones temporales. Revisá la carpeta de datos. Al volver a iniciar, consultá /moderacion pendientes."
+        );
+    }
+    if let Some(containment) = &private.containment
+        && containment.maintain(now()).await.is_err()
+    {
+        eprintln!(
+            "Quedó sin guardar un cambio de las restricciones de canales. Revisá la carpeta de datos. Al volver a iniciar, consultá /canal revisar."
         );
     }
     if let Some(vault) = &private.vault
@@ -887,7 +979,8 @@ async fn connect(
         let vault = private.vault.as_deref();
         let greetings = birthdays::greet_daily(&api, guild, store, vault, &dispatches);
         let penalties = enforce(&api, guild, mode, store, private, &dispatches);
-        tokio::select! { never = deliveries => never, never = greetings => never, never = penalties => never }
+        let restorations = Box::pin(restore(&api, guild, mode, private, &dispatches));
+        tokio::select! { never = deliveries => never, never = greetings => never, never = penalties => never, never = restorations => never }
     };
     let tasks = async {
         let upkeep = tidy(private.cases.as_deref());
@@ -917,6 +1010,7 @@ async fn connect(
                     history: private.history.clone(),
                     inbox: private.inbox.clone(),
                     jobs: private.jobs.clone(),
+                    containment: private.containment.clone(),
                     sees_members,
                     screening: Mutex::default(),
                     safety: safety.clone(),
@@ -936,7 +1030,9 @@ async fn connect(
                 if sees_members =>
             {
                 eprintln!("Falta activar Server Members Intent en el portal de Discord.");
-                eprintln!("Continúo sin bienvenida, despedida ni rol automático.");
+                eprintln!(
+                    "Continúo sin bienvenida, despedida, rol automático ni detección de oleadas de ingresos."
+                );
                 sees_members = false;
             }
             // La conexión ya terminó. No queda de quién despedirse.

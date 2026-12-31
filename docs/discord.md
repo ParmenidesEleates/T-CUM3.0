@@ -2,9 +2,9 @@
 
 El adaptador usa [Serenity](https://docs.rs/serenity/0.12.5/serenity/) y una conexión saliente al [Gateway](https://docs.discord.com/developers/events/gateway). No necesita un servidor web entrante. Para alojar el bot en un equipo ajeno sin entregarle el token, consultá el [modo HTTP](http.md). El equipo debe permanecer encendido y conectado para operar.
 
-## Actualizar a la 0.10.0
+## Actualizar a la 0.11.0
 
-En Windows, con el bot detenido y la configuración anterior conservada, abrí `iniciar.cmd` sin opciones. Ese arranque registra los 44 comandos del servidor. Dejá abierta la consola. Verificá `/ping`, `/ayuda` y `/registro consultar`. Una instalación con clave de datos admite que la administración active el [historial](historial.md) después de informar al servidor. Si la clave falta y ya hay datos cifrados, recuperá la original.
+En Windows, con el bot detenido y la configuración anterior conservada, abrí `iniciar.cmd` sin opciones. Ese arranque registra los 47 comandos del servidor. Dejá abierta la consola. Verificá `/ping`, `/ayuda` y `/antiraid estado`. Consultá los [permisos de contención](contencion.md) antes de restringir canales. Una instalación con clave de datos admite que la administración active el [historial](historial.md) después de informar al servidor. Si la clave falta y ya hay datos cifrados, recuperá la original.
 
 ## Preparación
 
