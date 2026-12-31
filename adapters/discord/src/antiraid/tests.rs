@@ -99,6 +99,35 @@ async fn explicit_selection_and_confirmation_exclude_staff_channels() {
 }
 
 #[tokio::test]
+async fn preview_counts_every_chosen_channel_it_leaves_out() {
+    let w = &mut World::new("raid-chosen").await;
+    let watch = &Watch::default();
+    // Público, repetido, privado y uno que Discord no le muestra al bot.
+    let chosen = [
+        ("canal-1", "200"),
+        ("canal-2", "200"),
+        ("canal-3", "299"),
+        ("canal-4", "998"),
+    ]
+    .map(|(name, id)| json!({"name":name,"type":7,"value":id}));
+    let mut command = w.command("antiraid", "contener", json!(chosen));
+    let known = command.data.resolved.channels[&ChannelId::new(200)].clone();
+    for id in [299, 998].map(ChannelId::new) {
+        command
+            .data
+            .resolved
+            .channels
+            .entry(id)
+            .or_insert_with(|| known.clone());
+    }
+    let text = run(&w.desk(&command), watch, false).await.unwrap();
+    assert!(
+        text.contains("en 1 canales") && text.contains("ya restringidos: 2."),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn confirmation_rechecks_both_members() {
     for role in ["20", "30"] {
         let w = &mut World::new("raid-permissions").await;
@@ -215,6 +244,28 @@ async fn only_our_pause_is_reversed_and_neither_request_touches_dms() {
     );
     assert_eq!(w.model().invites, external);
     assert!(w.discord.changes().is_empty());
+}
+
+#[tokio::test]
+async fn a_full_day_pause_stays_below_the_platform_limit_and_remains_ours() {
+    let w = &mut World::new("raid-day").await;
+    let watch = &Watch::default();
+    w.model().channels.clear();
+    let day = json!([number("tiempo", 24 * 60), flag("invitaciones")]);
+    send(w, watch, "contener", day).await;
+    send(w, watch, "contener", confirm()).await;
+    let until = NOW + MAX_PAUSE;
+    let sent = Timestamp::from_unix_timestamp(until).unwrap();
+    assert_eq!(incident(w), json!({"invites_disabled_until":sent}));
+    assert_eq!(
+        w.store.read(|book| book.invites.unwrap().until).await,
+        until
+    );
+    assert!(
+        send(w, watch, "levantar", json!([]))
+            .await
+            .contains("Volví a habilitar")
+    );
 }
 
 #[tokio::test]

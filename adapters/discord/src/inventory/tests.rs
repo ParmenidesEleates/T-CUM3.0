@@ -117,7 +117,12 @@ async fn mass_removals_are_reported_together_without_private_channel_names() {
     check(&world).await.unwrap();
     let posts = world.discord.changes();
     assert_eq!(posts.len(), 1);
-    assert_eq!(posts[0].matches("Canal borrado").count(), 2);
+    assert_eq!(
+        posts[0]
+            .matches("Canal borrado u oculto para el bot")
+            .count(),
+        2
+    );
     assert!(posts[0].contains("Rol borrado") && !posts[0].contains("canal-"));
 }
 

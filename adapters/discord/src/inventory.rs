@@ -97,9 +97,12 @@ fn describe(difference: &Difference, private: bool) -> String {
         }
         What::BotAdded => format!("Bot nuevo: {name}"),
         What::BotRemoved => format!("Bot quitado: {name}"),
-        What::ChannelAdded => format!("Canal nuevo: {}", channel()),
-        What::ChannelRemoved if private => format!("Canal borrado: {name}"),
-        What::ChannelRemoved => "Canal borrado".into(),
+        // Discord no lista los canales que el bot no puede ver. No se distinguen de uno borrado.
+        What::ChannelAdded => format!("Canal nuevo o recién visible para el bot: {}", channel()),
+        What::ChannelRemoved if private => {
+            format!("Canal borrado u oculto para el bot: {name}")
+        }
+        What::ChannelRemoved => "Canal borrado u oculto para el bot".into(),
         What::ChannelAccess => format!("Permisos cambiados en {}", channel()),
         What::HookAdded => "Webhook nuevo".into(),
         What::HookRemoved => "Webhook borrado".into(),
@@ -346,7 +349,7 @@ impl Desk<'_> {
             None => "sin datos, me falta **Gestionar webhooks**".into(),
         };
         let mut text = format!(
-            "**Inventario del servidor**\nRoles: {}\nCanales: {}\nBots con rol propio: {bots}\nWebhooks: {hooks}\n**Roles con permisos delicados: {}**\n{}",
+            "**Inventario del servidor**\nRoles: {}\nCanales que puedo ver: {}\nBots con rol propio: {bots}\nWebhooks: {hooks}\n**Roles con permisos delicados: {}**\n{}",
             new.roles.len(),
             new.channels.len(),
             strong.len(),

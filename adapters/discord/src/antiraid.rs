@@ -41,6 +41,8 @@ const CHOICES: [&str; 5] = ["canal-1", "canal-2", "canal-3", "canal-4", "canal-5
 const DEFAULT_TERM: i64 = 60;
 /// Modo lento de una contención, en segundos.
 const PACE: u16 = 30;
+/// Discord admite 24 horas. El margen cubre un reloj local adelantado.
+const MAX_PAUSE: i64 = 24 * 60 * 60 - 60;
 const SLOW: &str = "lento";
 const LOCK: &str = "cerrar";
 
@@ -333,6 +335,13 @@ impl Raid<'_> {
                 skipped += 1;
             }
         }
+        if chosen {
+            // Incluye lo elegido que es privado, recibe avisos o el bot no puede ver.
+            let mut asked = wanted.channels.clone();
+            asked.sort_unstable();
+            asked.dedup();
+            skipped = asked.len() - included.len();
+        }
         let extra = included.len().saturating_sub(MAX_CHANNELS);
         included.truncate(MAX_CHANNELS);
         if wanted.invites && !manages(&scene) {
@@ -430,6 +439,7 @@ impl Raid<'_> {
                 "Las invitaciones ya estaban en pausa hasta <t:{until}:f>. No cambié eso."
             );
         }
+        let until = until.min(desk.now.saturating_add(MAX_PAUSE));
         let own = Invites {
             until,
             by: desk.command.user.id.get(),
@@ -574,7 +584,7 @@ fn previewed(included: &[&GuildChannel], skipped: usize, extra: usize, wanted: &
     text.push_str(&format!("\n{}", names.join(" ")));
     if extra > 0 || skipped > 0 {
         text.push_str(&format!(
-            "\nFuera del límite de {MAX_CHANNELS}: {extra}. Por permisos o restricciones: {skipped}."
+            "\nFuera del límite de {MAX_CHANNELS}: {extra}. Privados, sin permisos o ya restringidos: {skipped}."
         ));
     }
     if wanted.pace.is_some() {

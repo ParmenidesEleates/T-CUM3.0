@@ -55,7 +55,7 @@ El archivo cifrado `contencion-ID.bin` contiene las tareas, la configuración y 
 ## Vigilar cambios
 
 1. Revisá `/integridad inventario`. Para fijar la referencia usá `/integridad inventario aceptar:True`. `/integridad comparar` muestra diferencias respecto de esa referencia.
-2. Activá `/integridad vigilar activo:True`. Si falta una referencia, se toma la actual. Se comparan aproximadamente cada minuto roles y sus permisos, canales y permisos de roles, bots con rol propio y webhooks disponibles. De los permisos individuales solo se compara la cantidad. Cambios hechos y deshechos entre consultas pueden pasar inadvertidos.
+2. Activá `/integridad vigilar activo:True`. Si falta una referencia, se toma la actual. Se comparan aproximadamente cada minuto roles y sus permisos, canales y permisos de roles, bots con rol propio y webhooks disponibles. De los permisos individuales solo se compara la cantidad. Discord le muestra al bot únicamente los canales que puede ver, así que uno que le ocultaron aparece como borrado u oculto. Cambios hechos y deshechos entre consultas pueden pasar inadvertidos.
 3. Consultá `/integridad cambios` con `pagina` opcional. Los avisos automáticos priorizan cambios graves como permisos delicados nuevos, creación de webhooks o tres o más bajas de canales o roles en una revisión. El bot no identifica al autor ni revierte cambios de administración.
 4. Con `/integridad incidente accion:abrir` iniciás un seguimiento. Usá `ver` para consultar el resumen y `cerrar` para terminarlo. Para detener las comparaciones usá `/integridad vigilar activo:False`.
 
