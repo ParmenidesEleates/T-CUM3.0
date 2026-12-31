@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     fake::{self, Discord, TestDir, role},
     settings::Notice,
-    translate::tests::{GUILD, listed, payload},
+    translate::tests::{GUILD, event_options, listed, page_count, page_option, payload},
 };
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -518,6 +518,18 @@ async fn answer(gateway: &Gateway, discord: &Discord, name: &str, permissions: &
     immediate(gateway, discord, &command(name, permissions, json!({}))).await
 }
 
+/// Reúne todas las páginas de la ayuda. Cada una es un pedido.
+async fn whole_help(gateway: &Gateway, discord: &Discord, permissions: &str) -> String {
+    let mut text = answer(gateway, discord, "ayuda", permissions).await;
+    for page in 2..=page_count(&text) {
+        let data = json!({"options": page_option(page)});
+        let command = command("ayuda", permissions, data);
+        text.push('\n');
+        text.push_str(&immediate(gateway, discord, &command).await);
+    }
+    text
+}
+
 /// Ejecuta un comando y devuelve el contenido de su única respuesta inmediata.
 async fn immediate(gateway: &Gateway, discord: &Discord, command: &CommandInteraction) -> String {
     gateway.on_command(&discord.http, command).await;
@@ -557,7 +569,7 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
     gateway.store = saved_in(&dir);
     gateway.vault = Some(Arc::new(Vault::open(&dir, GUILD, [7; 32]).unwrap()));
     gateway.cases = Some(cases_in(&dir));
-    let text = answer(&gateway, &discord, "ayuda", "0").await;
+    let text = whole_help(&gateway, &discord, "0").await;
     assert_eq!(
         listed(&text),
         [
@@ -565,6 +577,8 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
             "ayuda",
             "fuente",
             "ping",
+            "fecha",
+            "cuenta-atras",
             "cumple",
             "dado",
             "moneda",
@@ -576,14 +590,14 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
     assert!(text.contains("activar antes los saludos"), "{text}");
 
     activate_greetings(&gateway.store).await;
-    let text = answer(&gateway, &discord, "ayuda", "8").await;
+    let text = whole_help(&gateway, &discord, "8").await;
     assert_eq!(listed(&text).len(), translate::definitions().count());
     assert!(!text.contains("activar antes los saludos"), "{text}");
     assert!(!text.contains('⚠'), "{text}");
 
     // Al reiniciar sin la clave, solo queda desactivar.
     gateway.vault = None;
-    let text = answer(&gateway, &discord, "ayuda", "32").await;
+    let text = whole_help(&gateway, &discord, "32").await;
     assert!(text.contains(birthdays::UNAVAILABLE), "{text}");
     assert!(
         text.contains("`/cumple-avisos` solo podés desactivar"),
@@ -601,7 +615,7 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
     assert!(text.starts_with("Saludos desactivados."), "{text}");
     gateway.store = saved_in(&dir);
     assert!(!gateway.store.status().greets);
-    let text = answer(&gateway, &discord, "ayuda", "32").await;
+    let text = whole_help(&gateway, &discord, "32").await;
     assert!(!text.contains("/cumple-avisos"), "{text}");
     assert!(text.contains(birthdays::UNAVAILABLE), "{text}");
 }
@@ -610,7 +624,7 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
 async fn help_without_storage_omits_settings_that_need_saving() {
     let discord = Discord::start(respond).await;
     let gateway = gateway(10);
-    let text = answer(&gateway, &discord, "ayuda", "8").await;
+    let text = whole_help(&gateway, &discord, "8").await;
     let names = listed(&text);
     for name in [
         "bienvenida",
@@ -636,11 +650,11 @@ async fn help_explains_what_member_events_need() {
     let mut gateway = gateway(10);
     gateway.store = saved_in(&dir);
     gateway.sees_members = false;
-    let text = answer(&gateway, &discord, "ayuda", "32").await;
+    let text = whole_help(&gateway, &discord, "32").await;
     assert!(text.contains("`/bienvenida` ⚠️"), "{text}");
     assert!(text.contains("Server Members Intent"), "{text}");
     // Quien no configura mensajes ni roles no necesita el aviso.
-    let text = answer(&gateway, &discord, "ayuda", "4").await;
+    let text = whole_help(&gateway, &discord, "4").await;
     assert!(!text.contains('⚠'), "{text}");
 }
 
@@ -651,7 +665,7 @@ async fn private_help_omits_birthdays_and_links_and_counts_once() {
     let mut gateway = gateway(10);
     gateway.store = saved_in(&dir);
     gateway.mode = Mode::Private(UserId::new(104));
-    let text = answer(&gateway, &discord, "ayuda", "8").await;
+    let text = whole_help(&gateway, &discord, "8").await;
     let names = listed(&text);
     assert!(names.contains(&"silenciar") && names.contains(&"panel-roles"));
     assert!(!text.contains("`/cumple"), "{text}");
@@ -664,8 +678,13 @@ async fn private_help_omits_birthdays_and_links_and_counts_once() {
         "{text}"
     );
     assert!(text.contains("Prueba privada · AGPL-3.0-only") && !text.contains("https://"));
+    // Cada página es un pedido y se cuenta una sola vez.
+    let accepted = page_count(&text) + 1;
     let text = answer(&gateway, &discord, "estado", "32").await;
-    assert!(text.contains("aceptadas: 2 · denegadas: 0"), "{text}");
+    assert!(
+        text.contains(&format!("aceptadas: {accepted} · denegadas: 0")),
+        "{text}"
+    );
 }
 
 #[tokio::test]
@@ -690,6 +709,9 @@ async fn immediate_answers_do_not_wait_for_the_settings() {
     let answers = async {
         for (name, permissions, expected) in [
             ("ping", "0", "Pong"),
+            // Sin opciones explican el error, también al instante.
+            ("fecha", "0", "Revisá los datos"),
+            ("cuenta-atras", "0", "Revisá los datos"),
             ("fuente", "0", "Descargá"),
             ("estado", "32", "Estado de la instancia"),
             ("banear", "0", "No tenés el permiso"),
@@ -704,8 +726,96 @@ async fn immediate_answers_do_not_wait_for_the_settings() {
     drop(release);
     saving.join().unwrap();
     result.expect("Las respuestas esperaron a los ajustes");
-    let text = answer(&gateway, &discord, "ayuda", "8").await;
+    let text = whole_help(&gateway, &discord, "8").await;
     assert!(!listed(&text).contains(&"banear"), "{text}");
+}
+
+#[tokio::test]
+async fn help_pages_and_event_times_are_a_single_private_answer() {
+    let discord = Discord::start(respond).await;
+    let mut gateway = gateway(10);
+    for private in [false, true] {
+        if private {
+            gateway.mode = Mode::Private(UserId::new(104));
+            gateway.app = Arc::default();
+        }
+        // `immediate` comprueba que haya una sola respuesta, privada y sin menciones.
+        let ask = async |name: &str, options: Value| {
+            let command = command(name, "0", json!({"options": options}));
+            immediate(&gateway, &discord, &command).await
+        };
+        let text = ask("ayuda", page_option(0)).await;
+        assert!(text.starts_with("Esa página no es válida."), "{text}");
+        let text = ask("ayuda", page_option(99)).await;
+        assert!(text.starts_with("Esa página no existe."), "{text}");
+        for name in ["fecha", "cuenta-atras"] {
+            let text = ask(name, event_options("2028-02-29", "20:30", "-03:00")).await;
+            assert!(text.contains("<t:1835479800:F>"), "{text}");
+        }
+        // El reloj es el real. Estos horarios quedan siempre a cada lado de la consulta.
+        let text = ask("cuenta-atras", event_options("9999-12-31", "23:59", "Z")).await;
+        assert!(text.contains("faltaban"), "{text}");
+        let text = ask("cuenta-atras", event_options("1970-01-01", "00:00", "Z")).await;
+        assert!(text.contains("transcurrido"), "{text}");
+        let text = answer(&gateway, &discord, "estado", "32").await;
+        assert!(text.contains("aceptadas: 7 · denegadas: 0"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn every_help_page_follows_the_current_permissions_and_pauses() {
+    let discord = Discord::start(respond).await;
+    let dir = TestDir::new("paginas");
+    let mut gateway = gateway(10);
+    gateway.mode = Mode::Public(long_source());
+    gateway.store = saved_in(&dir);
+    let page = async |number: usize, permissions: &str| {
+        let data = json!({"options": page_option(number)});
+        immediate(&gateway, &discord, &command("ayuda", permissions, data)).await
+    };
+    let paused = [
+        "antispam",
+        "advertencias",
+        "silenciar",
+        "desilenciar",
+        "expulsar",
+        "banear",
+        "desbanear",
+        "limpiar",
+    ];
+    let shows_paused = |text: &str| listed(text).iter().any(|name| paused.contains(name));
+
+    // Las dos primeras páginas ofrecen moderación.
+    let before = whole_help(&gateway, &discord, "8").await;
+    let first = page(1, "8").await;
+    assert!(shows_paused(&first) && shows_paused(&page(2, "8").await));
+
+    // La pausa llega entre la primera página y las siguientes.
+    module(&gateway, "desactivar", "moderacion").await;
+    let second = page(2, "8").await;
+    assert!(!listed(&second).is_empty(), "{second}");
+    let after = whole_help(&gateway, &discord, "8").await;
+    assert!(!shows_paused(&second) && !shows_paused(&after), "{after}");
+    // Al volver a empezar está todo lo que sigue disponible.
+    let mut current = listed(&before);
+    current.retain(|name| !paused.contains(name));
+    assert_eq!(listed(&after), current);
+    assert!(after.starts_with(&page(1, "8").await));
+
+    // Quien pierde sus permisos tampoco conserva la oferta anterior.
+    let member = whole_help(&gateway, &discord, "0").await;
+    for name in ["estado", "modulos", "encuesta", "sorteo"] {
+        assert!(current.contains(&name) && !listed(&member).contains(&name));
+    }
+    for number in 1..=page_count(&first) {
+        let text = page(number, "0").await;
+        let allowed = listed(&member);
+        assert!(listed(&text).iter().all(|name| allowed.contains(name)));
+        assert!(member.contains(&text) || text.starts_with("Esa página no existe."));
+    }
+
+    module(&gateway, "activar", "moderacion").await;
+    assert_eq!(page(1, "8").await, first);
 }
 
 const LIMIT: usize = 2000;
@@ -899,8 +1009,8 @@ async fn pausing_a_module_survives_a_restart_and_keeps_its_settings() {
         let text = module(&gateway, "desactivar", key).await;
         assert!(text.contains("en pausa"), "{text}");
         gateway.store = saved_in(&dir);
+        let help = whole_help(&gateway, &discord, "8").await;
         gateway.app = Arc::default();
-        let help = answer(&gateway, &discord, "ayuda", "8").await;
         for name in commands {
             // Una sola respuesta inmediata y ningún otro pedido a Discord.
             let text = answer(&gateway, &discord, name, "8").await;
@@ -908,13 +1018,13 @@ async fn pausing_a_module_survives_a_restart_and_keeps_its_settings() {
             assert!(!listed(&help).contains(name), "{help}");
         }
         let text = answer(&gateway, &discord, "estado", "8").await;
-        let counts = format!("aceptadas: 2 · denegadas: {}", commands.len());
+        let counts = format!("aceptadas: 1 · denegadas: {}", commands.len());
         assert!(text.contains(&counts), "{text}");
 
         let text = module(&gateway, "activar", key).await;
         assert!(text.contains("activo"), "{text}");
         gateway.store = saved_in(&dir);
-        let help = answer(&gateway, &discord, "ayuda", "8").await;
+        let help = whole_help(&gateway, &discord, "8").await;
         for name in commands {
             assert!(listed(&help).contains(name), "{help}");
         }
@@ -963,7 +1073,7 @@ async fn with_everything_paused_the_essential_actions_still_work() {
 async fn without_storage_modules_can_be_read_but_not_changed() {
     let discord = Discord::start(respond).await;
     let gateway = gateway(10);
-    let help = answer(&gateway, &discord, "ayuda", "32").await;
+    let help = whole_help(&gateway, &discord, "32").await;
     assert!(listed(&help).contains(&"modulos"), "{help}");
     assert!(help.contains(settings::UNSAVED), "{help}");
     let show = json!({"options": [{"name": "ver", "type": 1, "options": []}]});
@@ -1044,7 +1154,15 @@ async fn paused_roles_are_not_given_by_events_or_existing_panels() {
         assert_eq!(changes.len(), 1, "{changes:?}");
         assert!(changes[0].contains(PAUSED_REPLY), "{changes:?}");
         assert!(changes[0].contains("\"flags\":64"), "{changes:?}");
+        assert!(changes[0].contains("\"parse\":[]"), "{changes:?}");
     }
+    // Lo que no es un panel de esta comunidad no llega a contarse.
+    let mut foreign = button("rol:10", &[]);
+    foreign.guild_id = Some(GuildId::new(43));
+    for ignored in [foreign, button("otro:10", &[])] {
+        gateway.on_button(&discord.http, &ignored).await;
+    }
+    assert!(discord.changes().is_empty());
     let text = answer(&gateway, &discord, "estado", "32").await;
     assert!(text.contains("aceptadas: 1 · denegadas: 2"), "{text}");
 }
@@ -1431,7 +1549,7 @@ async fn a_case_is_opened_answered_and_closed_only_by_those_involved() {
     )
     .await;
     gateway.cases = Some(cases_in(&dir));
-    let help = answer(&gateway, &discord, "ayuda", "32").await;
+    let help = whole_help(&gateway, &discord, "32").await;
     assert!(listed(&help).contains(&"ticket") && listed(&help).contains(&"soporte"));
     let answer = asks(OWNER, 211, "ticket", "responder", reply);
     let text = support(&gateway, &answer).await;
@@ -1472,7 +1590,7 @@ async fn support_needs_public_mode_and_its_own_storage() {
             let text = support(&gateway, request).await;
             assert!(text.contains(reason), "{text}");
         }
-        let help = answer(&gateway, &discord, "ayuda", "32").await;
+        let help = whole_help(&gateway, &discord, "32").await;
         let names = listed(&help);
         assert!(!names.contains(&"ticket") && !names.contains(&"soporte"));
         assert!(names.contains(&"cumple") && help.contains(reason), "{help}");

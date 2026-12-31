@@ -4,17 +4,19 @@
 
 **Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar las fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.7.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar la versión estable para Windows o sus fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.7.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
-La tabla describe el catálogo de la versión 0.7.0. Si actualizás desde una versión anterior, abrí `iniciar.cmd` o volvé a ejecutar el instalador de Linux para registrar los comandos nuevos.
+La tabla muestra los 34 comandos de 0.8.0-dev, con ayuda paginada y consultas de horarios. Si instalaste la versión estable, consultá los [32 comandos de la 0.7.0](https://github.com/ParmenidesEleates/T-CUM3.0/tree/v0.7.0#comandos).
 
 El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
 | Comando | Acceso en modo servidor | Resultado |
 | --- | --- | --- |
-| `/ayuda` | Miembros con acceso a comandos | Lista privada según los permisos de la persona y las funciones de la instancia |
+| `/ayuda [pagina]` | Miembros con acceso a comandos | Lista privada por páginas según tus permisos y las funciones disponibles |
+| `/fecha` | Miembros con acceso a comandos | Convierte un [horario de evento](docs/horarios.md) a la hora local de quien lo lee |
+| `/cuenta-atras` | Miembros con acceso a comandos | Calcula cuánto falta para un evento o cuánto tiempo pasó |
 | `/ping` | Miembros con acceso a comandos | Confirma que el bot responde |
 | `/estado` | Gestión del servidor o administración | Tiempo activo, solicitudes aceptadas y denegadas, sesiones y reanudaciones |
 | `/modulos` | Gestionar servidor | Consulta, activa o pausa funciones de la comunidad sin perder su configuración |

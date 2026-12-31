@@ -1,8 +1,8 @@
 # Política de privacidad de T-CUM3.0
 
-Vigente desde el 30 de diciembre de 2026 · [Términos de servicio](TERMS.md) · [Política de la versión 0.6.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.6.0/PRIVACY.md)
+Versión en desarrollo · [Términos de servicio](TERMS.md) · [Política de la versión 0.7.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.7.0/PRIVACY.md)
 
-La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.7.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.8.0-dev del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
 
 ## Qué datos recibe el bot
 
@@ -12,6 +12,7 @@ Cuando ejecutás un comando o presionás un botón del bot, [Discord envía una 
 | --- | --- |
 | Identificadores de cuenta, servidor y canal, datos de perfil, roles y permisos que incluye Discord | Comprobar el servidor y el acceso y mostrarte los comandos disponibles en `/ayuda`. En modo privado, el bot compara tu identificador con el de la cuenta propietaria. |
 | Comando, identificador de la interacción y credencial temporal de respuesta | Procesar el pedido y enviar a Discord una respuesta visible solo para vos. |
+| Página de ayuda o fecha, hora y desplazamiento UTC que indicás en las consultas de horarios | Preparar la respuesta privada. El bot no guarda esos parámetros ni programa avisos. |
 | Persona elegida en un comando de moderación, sus roles y el motivo | Comprobar la jerarquía de roles y pedir la acción a Discord. |
 | Lista de hasta 100 mensajes recientes del canal al usar `/limpiar` | Elegir qué mensajes borrar según su fecha, su autor y si están fijados. El bot no usa el contenido. |
 | Avisos de Discord cuando alguien entra, sale o cambia su perfil en el servidor, con sus datos de perfil y roles | Publicar la bienvenida o la despedida y dar el rol automático, si la administración los activó. Al recibir una salida se retiran los datos de cumpleaños, soporte, advertencias y seguimiento de ráfagas de esa persona. |
@@ -39,7 +40,9 @@ Desactivar el filtro elimina el seguimiento de personas, los números de mensaje
 
 **Advertencias.** El bot relaciona el identificador de la cuenta con un número de advertencia, un motivo predefinido y el momento del registro. Podés consultar las tuyas con `/mis-avisos`. El personal autorizado con jerarquía suficiente puede consultarlas y retirarlas. Vencen a las 24 horas. También se quitan al detectar tu salida o al reiniciar. Si el bot no recibe el aviso de salida, pueden seguir vigentes hasta que compruebe tu ausencia o venzan.
 
-Para evitar repeticiones, el bot recuerda durante una hora cada pedido autorizado de agregar una advertencia, aunque un límite lo haya rechazado. Guarda solo el identificador del pedido y el momento, sin la persona afectada ni quien lo hizo. Ese registro se conserva aunque se retire la advertencia o la persona salga del servidor.
+Para evitar repeticiones, el bot recuerda durante una hora hasta 4096 pedidos autorizados de agregar una advertencia. Incluye los rechazados por el límite de cinco advertencias por persona o de 1000 por instancia. Si ya recuerda 4096 pedidos, rechaza los nuevos sin registrarlos hasta que se libere espacio.
+
+Este registro guarda solo el identificador y la hora del pedido. No incluye a la persona afectada ni a quien lo hizo. Retirar la advertencia o salir del servidor no acorta ese plazo.
 
 El estado del [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) se mantiene en memoria y no se incluye en las copias locales. Una reconexión del Gateway conserva ese estado.
 

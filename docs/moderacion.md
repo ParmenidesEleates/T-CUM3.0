@@ -55,7 +55,9 @@ Cada advertencia vence a las 24 horas. Desde la tercera el bot sugiere una revis
 
 Cada persona puede tener hasta cinco advertencias vigentes, y la instancia hasta 1000. Si un pedido se rechaza por uno de estos límites, ejecutá el comando de nuevo cuando haya lugar.
 
-Para evitar repeticiones, el bot recuerda durante una hora hasta 4096 pedidos autorizados de agregar advertencias. Con esa memoria llena no agrega otras, pero podés seguir usando `ver`, `retirar` y `/mis-avisos`. También hay un máximo de 1000 comprobaciones simultáneas de `/advertencias`, incluidas las de `ver` y `retirar`. Si el bot te avisa que está ocupado, probá de nuevo.
+El bot recuerda durante una hora hasta 4096 pedidos autorizados de agregar advertencias, incluidos los rechazados por los dos límites anteriores. Si el registro se llena, rechaza los nuevos pedidos de alta sin guardarlos. Podés seguir usando `ver`, `retirar` y `/mis-avisos`.
+
+Hay un máximo de 1000 comprobaciones simultáneas de `/advertencias`, incluidas las de `ver` y `retirar`. Si el bot te avisa que está ocupado, probá de nuevo.
 
 ### Pausa, reconexión y reinicio
 

@@ -183,6 +183,8 @@ impl Gateway {
     }
 
     async fn on_command(&self, http: &Http, command: &CommandInteraction) {
+        // Antes de esperar nada, para que la cuenta parta del momento del pedido.
+        let received = now().max(0).unsigned_abs();
         let Some((operation, capabilities)) = translate::request(command, self.guild) else {
             return;
         };
@@ -190,7 +192,8 @@ impl Gateway {
         let reply = self.app.execute(operation, self.access(capabilities));
         if reply != Reply::Authorized {
             // Estas respuestas son inmediatas. Las acciones avisan antes que van a demorar.
-            let response = translate::response(reply, &self.mode, &self.features());
+            let features = self.features();
+            let response = translate::response(command, reply, &self.mode, &features, received);
             acknowledged(command.create_response(http, response)).await;
             return;
         }
@@ -258,9 +261,8 @@ impl Gateway {
             return;
         };
         let access = self.access(Capabilities::default());
-        let reply = self.app.execute(Operation::ChooseRole, access);
-        if reply != Reply::Authorized {
-            let response = translate::response(reply, &self.mode, &self.features());
+        if let Err(denial) = self.app.authorize_role(access) {
+            let response = translate::refusal(denial, &self.mode);
             acknowledged(button.create_response(http, response)).await;
             return;
         }

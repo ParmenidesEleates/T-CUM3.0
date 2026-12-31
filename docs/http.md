@@ -14,7 +14,7 @@ Quien controla un equipo puede leer su memoria. Elegí a alguien de confianza pa
 
 - Usá una aplicación de Discord propia. Al configurar la dirección HTTP, los comandos dejan de llegar a las instancias que usan el token.
 - El bot aparece desconectado en la lista de miembros, aunque responda. Este modo no recibe mensajes, ingresos ni otros eventos, y no puede moderar, dar la bienvenida, repartir roles ni saludar cumpleaños.
-- `/ayuda` muestra los comandos disponibles sin token. Incluye `/estado` solo si tenés acceso al diagnóstico.
+- `/ayuda` muestra los comandos disponibles sin token. Incluye `/estado` solo si tenés acceso al diagnóstico. En 0.8.0-dev podés pedir una página concreta y consultar [horarios de eventos](horarios.md) con `/fecha` y `/cuenta-atras`.
 - Necesitás un dominio con HTTPS que apunte al equipo.
 
 ## 1. Registrar los comandos
@@ -56,7 +56,9 @@ No registres el contenido de los pedidos. Si usás un túnel que descifra el tr�
 
 ## 4. Conectar con Discord
 
-En **General Information** completá **Interactions Endpoint URL** con `https://tu-dominio/discord` y guardá. Discord envía pedidos de prueba y solo acepta la dirección si el bot valida bien las firmas. Después probá `/ping`, `/fuente` y `/estado`. Si instalaste la versión de desarrollo, registrá también `/ayuda` y verificá que omite las acciones que requieren token.
+En **General Information** completá **Interactions Endpoint URL** con `https://tu-dominio/discord` y guardá. Discord envía pedidos de prueba y solo acepta la dirección si el bot valida bien las firmas. Después probá `/ping`, `/fuente` y `/estado`. Verificá que `/ayuda` omita las acciones que requieren token.
+
+Con 0.8.0-dev, comprobá que `/ayuda pagina:1` muestre `/fecha` y `/cuenta-atras`. Probá ambos comandos con `fecha:2028-02-29 hora:20:30 zona:-03:00`. Las dos respuestas deben ser privadas y mostrar la misma referencia de las 23:30 UTC del 29 de febrero.
 
 Si Discord rechaza la dirección, revisá la clave pública, el certificado y la hora del equipo. El bot descarta pedidos con más de cinco minutos de diferencia.
 

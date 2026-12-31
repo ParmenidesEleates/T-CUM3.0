@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Adaptador de diagnóstico sin red. Nunca comparte estado con el servicio en línea.
 
-use std::{env, process::ExitCode};
+use std::{
+    env,
+    process::ExitCode,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use bot_application::{
-    Access, Application, Capabilities, Operation, Reply, SessionEvent, modules::Modules,
+    Access, Application, Capabilities, Operation, Reply, SessionEvent,
+    event_time::{EventTime, Relative, TimeAction},
+    modules::Modules,
 };
 
 struct Action {
@@ -36,6 +42,16 @@ const ACTIONS: &[Action] = &[
         operation: Some(Operation::GetSource),
     },
     Action {
+        name: "fecha",
+        description: "Convertí una fecha y hora a segundos Unix. Usá AAAA-MM-DD HH:MM ±HH:MM.",
+        operation: Some(Operation::EventTime(TimeAction::Date)),
+    },
+    Action {
+        name: "cuenta-atras",
+        description: "Consultá la diferencia en segundos. Usá AAAA-MM-DD HH:MM ±HH:MM.",
+        operation: Some(Operation::EventTime(TimeAction::Countdown)),
+    },
+    Action {
         name: "reanudar",
         description: "Simulá la reanudación de una sesión.",
         operation: None,
@@ -45,6 +61,7 @@ const ACTIONS: &[Action] = &[
 fn usage() -> ExitCode {
     let names: Vec<_> = ACTIONS.iter().map(|action| action.name).collect();
     eprintln!("Uso: bot-local [--operador] <{}> ...", names.join("|"));
+    eprintln!("Horario de ejemplo: bot-local fecha 2028-02-29 20:30 -03:00");
     ExitCode::from(2)
 }
 
@@ -74,7 +91,7 @@ fn main() -> ExitCode {
     };
     app.observe(SessionEvent::Started);
     let mut code = ExitCode::SUCCESS;
-    for arg in args {
+    while let Some(arg) = args.next() {
         let Some(action) = ACTIONS.iter().find(|action| action.name == arg) else {
             return usage();
         };
@@ -83,6 +100,30 @@ fn main() -> ExitCode {
             continue;
         };
         match app.execute(operation, access) {
+            Reply::EventTime(action) => {
+                let (Some(date), Some(clock), Some(zone)) = (args.next(), args.next(), args.next())
+                else {
+                    return usage();
+                };
+                let Ok(event) = EventTime::parse(&date, &clock, &zone) else {
+                    eprintln!("Fecha, hora o desplazamiento UTC inválido.");
+                    return usage();
+                };
+                match action {
+                    TimeAction::Date => println!("Segundos Unix: {}", event.unix()),
+                    TimeAction::Countdown => {
+                        let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+                            eprintln!("No se pudo leer una hora válida del sistema.");
+                            return ExitCode::FAILURE;
+                        };
+                        match event.relative_to(now.as_secs()) {
+                            Relative::Future(seconds) => println!("Faltan {seconds} s"),
+                            Relative::Now => println!("Es ahora"),
+                            Relative::Past(seconds) => println!("Pasaron {seconds} s"),
+                        }
+                    }
+                }
+            }
             Reply::Help(granted) => help(granted),
             Reply::Alive => println!("Pong"),
             Reply::Diagnostics(stats) => println!(

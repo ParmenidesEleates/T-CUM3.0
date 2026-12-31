@@ -4,11 +4,12 @@
 
 use bot_core::Diagnostics;
 pub use bot_core::{
-    Snapshot, activity, antispam, calendar, community, drawing, modules, schedule, support,
-    warnings,
+    Snapshot, activity, antispam, calendar, community, drawing, event_time, modules, schedule,
+    support, warnings,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
+use event_time::TimeAction;
 use modules::{Module, Modules};
 use schedule::ScheduleAction;
 use support::Scope;
@@ -20,6 +21,8 @@ pub enum Operation {
     CheckHealth,
     ReadDiagnostics,
     GetSource,
+    /// Conversión privada sin crear eventos, recordatorios ni suscripciones.
+    EventTime(TimeAction),
     /// Solo autoriza. El adaptador conoce a las personas y ejecuta la acción.
     Moderate(Moderation),
     Configure(Setting),
@@ -56,6 +59,7 @@ impl Operation {
             Self::Schedule(ScheduleAction::Create) => Some(Module::Reminders),
             Self::GetHelp
             | Self::CheckHealth
+            | Self::EventTime(_)
             | Self::ReadDiagnostics
             | Self::GetSource
             | Self::Configure(Setting::Messages)
@@ -106,6 +110,7 @@ impl Capabilities {
         match operation {
             Operation::GetHelp
             | Operation::CheckHealth
+            | Operation::EventTime(_)
             | Operation::GetSource
             | Operation::ChooseRole
             | Operation::OwnBirthday
@@ -175,6 +180,8 @@ pub enum Reply {
     Alive,
     Diagnostics(Snapshot),
     Source,
+    /// El adaptador puede resolver la consulta con el calendario y su reloj local.
+    EventTime(TimeAction),
     Authorized,
     Denied(Denial),
 }
@@ -192,18 +199,32 @@ impl Application {
         }
     }
 
-    pub fn execute(&self, operation: Operation, access: Access) -> Reply {
+    /// Decide y contabiliza un pedido de rol. El adaptador se ocupa de asignarlo o retirarlo.
+    pub fn authorize_role(&self, access: Access) -> Result<(), Denial> {
+        self.authorize(Operation::ChooseRole, access)
+    }
+
+    fn authorize(&self, operation: Operation, access: Access) -> Result<(), Denial> {
         // La política se evalúa en cada solicitud, incluso si el cliente ocultó la acción.
-        if let Err(denial) = access.check(operation) {
+        let decision = access.check(operation);
+        if decision.is_ok() {
+            self.stats.record_accepted();
+        } else {
             self.stats.record_denied();
+        }
+        decision
+    }
+
+    pub fn execute(&self, operation: Operation, access: Access) -> Reply {
+        if let Err(denial) = self.authorize(operation, access) {
             return Reply::Denied(denial);
         }
-        self.stats.record_accepted();
         match operation {
             Operation::GetHelp => Reply::Help(access),
             Operation::CheckHealth => Reply::Alive,
             Operation::ReadDiagnostics => Reply::Diagnostics(self.stats.snapshot()),
             Operation::GetSource => Reply::Source,
+            Operation::EventTime(action) => Reply::EventTime(action),
             Operation::Moderate(_)
             | Operation::Configure(_)
             | Operation::ChooseRole
@@ -247,7 +268,9 @@ mod tests {
         manage_community: true,
     };
 
-    const OPERATIONS: [Operation; 28] = [
+    const OPERATIONS: [Operation; 30] = [
+        EventTime(TimeAction::Date),
+        EventTime(TimeAction::Countdown),
         AntiSpam,
         ReviewWarnings,
         MyWarnings,
@@ -301,6 +324,43 @@ mod tests {
             }
             assert!(access.check(MyWarnings).is_ok());
         }
+    }
+
+    #[test]
+    fn role_decisions_follow_the_current_pause_and_count_once() {
+        let app = Application::default();
+        let mut access = with(Capabilities::default());
+        assert_eq!(app.authorize_role(access), Ok(()));
+        access.modules.set(Module::Roles, false);
+        assert_eq!(
+            app.authorize_role(access),
+            Err(Denial::Paused(Module::Roles))
+        );
+        access.modules.set(Module::Roles, true);
+        assert_eq!(app.authorize_role(access), Ok(()));
+        let Reply::Diagnostics(stats) = app.execute(ReadDiagnostics, with(EVERYTHING)) else {
+            panic!("Se esperaba el diagnóstico de la instancia");
+        };
+        assert_eq!((stats.accepted, stats.denied), (3, 1));
+    }
+
+    #[test]
+    fn event_times_are_private_queries_independent_of_optional_modules() {
+        let app = Application::default();
+        let mut access = with(Capabilities::default());
+        for module in Module::ALL {
+            access.modules.set(module, false);
+        }
+        for action in [TimeAction::Date, TimeAction::Countdown] {
+            assert_eq!(
+                app.execute(EventTime(action), access),
+                Reply::EventTime(action)
+            );
+        }
+        let Reply::Diagnostics(stats) = app.execute(ReadDiagnostics, with(EVERYTHING)) else {
+            panic!("Se esperaba el diagnóstico de la instancia");
+        };
+        assert_eq!((stats.accepted, stats.denied), (3, 0));
     }
 
     #[test]
