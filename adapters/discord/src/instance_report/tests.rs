@@ -61,6 +61,7 @@ async fn storage_reports_what_is_missing_without_paths() {
         sees_members: true,
         birthdays: true,
         cases: false,
+        history: false,
         grants: Some(4),
     };
     let text = storage(&instance).await;

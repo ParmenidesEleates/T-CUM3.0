@@ -34,7 +34,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
         .collect();
     documented.sort_unstable();
     assert_eq!(names, documented);
-    assert_eq!(names.len(), 39);
+    assert_eq!(names.len(), 44);
     let actions: usize = catalog
         .iter()
         .map(|entry| {
@@ -43,7 +43,57 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             actions.max(1)
         })
         .sum();
-    assert_eq!(actions, 88);
+    assert_eq!(actions, 120);
+    for (command, actions, permission) in [
+        (
+            "registro",
+            "activar destino tipos excluir consultar retencion pausar",
+            Some("32"),
+        ),
+        (
+            "caso",
+            "buscar ver motivo nota relacionar resolver rectificar",
+            Some("1099511627776"),
+        ),
+        (
+            "denuncia",
+            "crear estado ampliar retirar revisar resolver",
+            None,
+        ),
+        (
+            "apelacion",
+            "abrir ver responder asignar decidir cerrar",
+            None,
+        ),
+        (
+            "moderacion",
+            "ban-temporal programar cancelar pendientes revisar historial",
+            Some("4"),
+        ),
+    ] {
+        let spec = catalog
+            .iter()
+            .find(|entry| entry["name"] == command)
+            .unwrap();
+        assert_eq!(
+            spec["default_member_permissions"].as_str(),
+            permission,
+            "{command}"
+        );
+        let options = spec["options"].as_array().unwrap();
+        assert_eq!(options.len(), actions.split_whitespace().count());
+        for action in actions.split_whitespace() {
+            let sub = options.iter().find(|o| o["name"] == action).unwrap();
+            assert_eq!(sub["type"], 1);
+            let mut optional = false;
+            let mut seen = std::collections::HashSet::new();
+            for field in sub["options"].as_array().into_iter().flatten() {
+                assert!(seen.insert(field["name"].as_str().unwrap()));
+                assert!(!optional || field["required"] != true, "{command} {action}");
+                optional |= field["required"] != true;
+            }
+        }
+    }
     let reminder = catalog
         .iter()
         .find(|entry| entry["name"] == "recordatorio")

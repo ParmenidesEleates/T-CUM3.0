@@ -13,7 +13,7 @@ Disponible desde la versión 0.9.0. Funciona solo por Gateway en modo servidor. 
 | `/diagnostico modulos` | Si cada módulo está listo, en pausa, sin configurar o le falta algo a la instalación |
 | `/diagnostico servidor` | Los permisos generales del bot, a qué funciones afecta cada faltante y cuántos roles tiene por debajo |
 | `/diagnostico latencia` | Cuánto tarda una consulta a Discord y si la hora del equipo parece correcta |
-| `/diagnostico almacenamiento` | Si están disponibles los ajustes, los cumpleaños, el soporte y los accesos concedidos |
+| `/diagnostico almacenamiento` | Si están disponibles los ajustes, los cumpleaños, el soporte, el historial de moderación y los accesos concedidos |
 
 Por ejemplo, si `/panel-roles` no te deja ofrecer un rol o los botones no lo entregan, elegí la función y ese rol.
 

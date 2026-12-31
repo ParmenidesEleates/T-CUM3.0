@@ -4,12 +4,15 @@
 pub mod access;
 pub mod activity;
 pub mod antispam;
+pub mod appeals;
 pub mod calendar;
 pub mod community;
 pub mod diagnostics;
 pub mod drawing;
 pub mod event_time;
+pub mod history;
 pub mod modules;
+pub mod sanctions;
 pub mod schedule;
 pub mod support;
 pub mod warnings;

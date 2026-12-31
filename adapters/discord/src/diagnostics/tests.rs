@@ -216,6 +216,7 @@ async fn invalid_requests_are_rejected_without_asking_discord() {
         sees_members: true,
         birthdays: true,
         cases: true,
+        history: true,
         grants: Some(0),
     };
     let panel = || function("panel-roles");
@@ -280,6 +281,7 @@ async fn valid_requests_reach_the_checks_and_hide_their_failures() {
         sees_members: true,
         birthdays: true,
         cases: true,
+        history: true,
         grants: Some(0),
     };
     let ask = async |action, arguments| {

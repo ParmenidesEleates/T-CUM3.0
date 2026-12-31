@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
-    Mode, access_admin, admin, antispam, birthdays, community, configure, diagnostics, draft,
-    drawing, event_time, info, moderation, privacy, reminders, tickets, warnings,
+    Mode, access_admin, admin, antispam, appeals, birthdays, community, configure, diagnostics,
+    draft, drawing, event_time, info, moderation, privacy, record, reminders, sanctions, tickets,
+    warnings,
 };
 use bot_application::{
-    Capabilities, Denial, Moderation, Operation, Reply, Setting, community::CommunityAction,
-    drawing::DrawAction, event_time::TimeAction, modules::Module, schedule::ScheduleAction,
-    support::Scope,
+    Capabilities, Denial, Moderation, Operation, PenaltyAction, Reply, Setting,
+    community::CommunityAction, drawing::DrawAction, event_time::TimeAction, modules::Module,
+    schedule::ScheduleAction, support::Scope,
 };
 use serenity::all::{
     CommandInteraction, CommandType, CreateAllowedMentions, CreateCommand,
@@ -117,6 +118,37 @@ const COMMANDS: &[Command] = &[
         description: "Prepará varios ajustes, revisalos y aplicalos juntos.",
         operation: Operation::Draft,
         needs: Needs::Notices,
+    },
+    Command {
+        name: "registro",
+        description: "Elegí si se guardan las sanciones y por cuánto tiempo.",
+        operation: Operation::ManageRecord,
+        needs: Needs::History,
+    },
+    Command {
+        name: "caso",
+        description: "Buscá, completá o corregí los casos de moderación.",
+        operation: Operation::ReviewCases,
+        needs: Needs::History,
+    },
+    Command {
+        name: "denuncia",
+        description: "Avisá en privado al equipo de moderación y seguí tu denuncia.",
+        operation: Operation::Reports,
+        needs: Needs::Reviews,
+    },
+    Command {
+        name: "apelacion",
+        description: "Pedí que otra persona revise una sanción que recibiste.",
+        operation: Operation::Appeals,
+        needs: Needs::Reviews,
+    },
+    Command {
+        name: "moderacion",
+        description: "Aplicá baneos temporales y revisá los que están pendientes.",
+        // La consulta sigue durante una pausa. `request` distingue las altas.
+        operation: Operation::Penalties(PenaltyAction::Manage),
+        needs: Needs::Penalties,
     },
     Command {
         name: "silenciar",
@@ -281,14 +313,17 @@ fn setting_permission(setting: Setting) -> Permissions {
 pub fn required(operation: Operation) -> Option<Permissions> {
     match operation {
         Operation::AntiSpam => Some(Permissions::MANAGE_GUILD | Permissions::MANAGE_MESSAGES),
-        Operation::ReviewWarnings => Some(Permissions::MODERATE_MEMBERS),
+        Operation::ReviewWarnings | Operation::ReviewCases => Some(Permissions::MODERATE_MEMBERS),
         Operation::MyWarnings | Operation::OwnAccess | Operation::Info | Operation::OwnData => None,
+        Operation::Reports | Operation::Appeals => None,
+        Operation::Penalties(_) => Some(permission(Moderation::Ban)),
         Operation::ManageAccess => Some(Permissions::ADMINISTRATOR),
         Operation::ReadDiagnostics
         | Operation::ManageModules
         | Operation::ReadProtection
         | Operation::Diagnose
         | Operation::Draft
+        | Operation::ManageRecord
         | Operation::Community(CommunityAction::Poll)
         | Operation::Schedule(_)
         | Operation::Draw(DrawAction::Raffle)
@@ -346,6 +381,10 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
                 Operation::Info => info::options(),
                 Operation::OwnData => privacy::options(),
                 Operation::Draft => draft::options(),
+                Operation::ManageRecord => record::options(),
+                Operation::ReviewCases => record::case_options(),
+                Operation::Reports | Operation::Appeals => appeals::options(command.name),
+                Operation::Penalties(_) => sanctions::options(),
                 _ => Vec::new(),
             });
         match required(command.operation) {
@@ -388,6 +427,11 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             | Operation::Info
             | Operation::OwnData
             | Operation::Draft
+            | Operation::ManageRecord
+            | Operation::ReviewCases
+            | Operation::Reports
+            | Operation::Appeals
+            | Operation::Penalties(_)
     ) && !command.data.options.is_empty()
     {
         return None;
@@ -401,10 +445,27 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
     // `/acceso` reúne una consulta propia y la administración, con permisos distintos.
     let operation = if access_admin::manages(command) {
         Operation::ManageAccess
+    } else if spec.operation == Operation::Penalties(PenaltyAction::Manage) {
+        Operation::Penalties(penalty(command))
     } else {
         spec.operation
     };
     Some((operation, capabilities(permissions)))
+}
+
+/// Solo lo que se sabe que no crea sanciones sigue disponible durante una pausa.
+fn penalty(command: &CommandInteraction) -> PenaltyAction {
+    match command.data.options.as_slice() {
+        [action]
+            if matches!(
+                action.name.as_str(),
+                "cancelar" | "pendientes" | "revisar" | "historial"
+            ) =>
+        {
+            PenaltyAction::Manage
+        }
+        _ => PenaltyAction::Create,
+    }
 }
 
 /// Capacidades que otorgan los permisos efectivos de una persona.

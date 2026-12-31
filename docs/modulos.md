@@ -9,6 +9,8 @@ Estos comandos están disponibles en el Gateway desde la versión 0.5.0. Para ca
 3. Comprobá el estado con `/modulos ver` y consultá `/ayuda` con una cuenta que tuviera acceso a esa función.
 4. Para reanudar, usá `/modulos activar` y elegí el mismo módulo.
 
+Al pausar **Moderación**, el bot deja de procesar los vencimientos de baneos temporales. Revisá `/moderacion pendientes`. Cuando reanudes, el bot comprobará los vencimientos atrasados.
+
 Desde la versión 0.9.0 también podés usar estas acciones.
 
 - `/modulos simular` muestra qué comandos se detendrían al pausar un módulo, sin pausarlo.

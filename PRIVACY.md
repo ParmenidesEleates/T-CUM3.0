@@ -1,8 +1,8 @@
 # Política de privacidad de T-CUM3.0
 
-Vigente desde el 31 de diciembre de 2026 · [Términos de servicio](TERMS.md) · [Política de la versión 0.8.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.8.0/PRIVACY.md)
+Versión 0.10.0 · [Términos de servicio](TERMS.md) · [Política de la versión 0.9.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.9.0/PRIVACY.md)
 
-La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.9.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.10.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
 
 ## Qué datos recibe el bot
 
@@ -51,6 +51,16 @@ El estado del [antispam y las advertencias](docs/moderacion.md#antispam-y-advert
 
 **Accesos concedidos.** La administración puede [conceder una función](docs/accesos.md) a un rol o a una persona. El bot guarda en un archivo cifrado el identificador del rol o de la persona, la función, el canal y el vencimiento. No guarda quién lo concedió. Los accesos de una persona vencen en 90 días como máximo y se borran al vencer, al quitarlos o al recibir el aviso de su salida. Si falla el disco, el acceso deja de valer enseguida y el bot vuelve a intentar el borrado. Si el proceso termina antes de guardarlo, el acceso puede reaparecer al reiniciar, hasta su vencimiento o hasta que la administración lo quite. Este archivo no se incluye en las copias que crea el bot.
 
+**Denuncias y apelaciones.** El bot guarda identificadores, categorías, fechas, referencias a mensajes y las intervenciones necesarias para revisar la solicitud. No copia el contenido de los mensajes señalados. Pueden consultar los datos que les correspondan el titular y quienes revisan los pedidos. La persona denunciada no recibe la identidad del denunciante. Quien administra el equipo puede acceder a los datos. Una solicitud abierta vence a los 60 días. Una finalizada se conserva 30 días desde el cierre y una denuncia retirada se elimina al cabo de un día. Se guardan cifradas por comunidad y entran en las copias.
+
+**Sanciones temporales.** Las tareas registran identificadores de la operación, del canal, de la persona afectada y del responsable, fechas, una marca de verificación y el estado. Están cifradas en el equipo del bot. Se conservan mientras estén pendientes, incluso si requieren revisión manual. Al cerrarse se aplica el plazo del historial. Las administra el equipo con permiso para banear.
+
+Las revisiones y la cola de tareas quedan fuera de la exportación y el borrado de `/privacidad`. Usá `/denuncia` o `/apelacion` para consultar tus solicitudes y contactá a la administración para otras consultas.
+
+**Historial de moderación.** Empieza apagado. Si la administración activa el [historial](docs/historial.md), el bot guarda un caso por cada sanción hecha con sus comandos: la cuenta afectada, quién actuó, la acción, el canal, la fecha, el resultado y un motivo elegido de una lista. El equipo de moderación puede agregar notas y correcciones, que registran a su autor. No guarda mensajes ni el texto libre del motivo.
+
+Pueden leer los casos quienes tengan permiso para aislar temporalmente a miembros y quien controla el equipo del bot. Cada caso se conserva entre 7 y 90 días, según elija la administración, y 30 si no lo cambia. Salir del servidor o usar `/privacidad borrar` no lo elimina antes, para que una sanción se pueda revisar. Con `/privacidad exportar` ves los casos sobre vos, sin las notas ni quién actuó. Para corregir un error, escribile a la administración. El archivo está cifrado y se incluye en las copias.
+
 **Borradores.** `/configurar` relaciona en memoria tu cuenta con los ajustes que preparás, durante 15 minutos o hasta que los aplicás o se reinicia el proceso. Para poder revertir, recuerda los ajustes anteriores durante 24 horas, sin anotar quién los cambió.
 
 El bot procesa cada interacción en memoria mientras la atiende. Mantiene los contadores y, en modo privado, el identificador de la cuenta propietaria hasta que se cierra el proceso. Si el servidor pide aceptar reglas, recuerda en memoria el identificador de cada persona nueva hasta que las acepta, sale o se cierra el proceso. La consola muestra el estado de la conexión y errores generales. La aplicación conserva en disco los ajustes, los avisos pendientes, los casos de soporte y los cumpleaños que se detallan a continuación.
@@ -71,19 +81,19 @@ Podés consultar tu fecha con `/cumple ver`. Con `/cumple borrar` eliminás tu r
 
 Si falla el disco al confirmar una salida, el bot deja de usar la fecha en memoria y vuelve a intentar borrarla del archivo. Si el proceso termina antes de guardarlo, la fecha puede volver a cargarse al reiniciar. Con `/cumple borrar` esperá la confirmación del bot. Si la operación falla, volvé a intentarlo o pedí ayuda a la administración.
 
-Al moderar, Discord guarda en el registro de auditoría del servidor la acción, la persona afectada, quién la pidió y el motivo. El bot no conserva una copia. Discord también registra los roles que entrega el bot. El modo HTTP no permite moderar ni usar la bienvenida, los roles, los cumpleaños, el soporte privado o los [comandos de módulos y participación](docs/modulos.md).
+Al moderar, Discord guarda en el registro de auditoría del servidor la acción, la persona afectada, quién la pidió y el motivo. El bot no conserva una copia de ese texto. Discord también registra los roles que entrega el bot. El modo HTTP no permite moderar ni usar la bienvenida, los roles, los cumpleaños, el soporte privado o los [comandos de módulos y participación](docs/modulos.md).
 
 En el modo HTTP, el equipo que aloja el bot no recibe el token, pero recibe los mismos datos de cada interacción mientras la atiende. Para rechazar pedidos repetidos, el bot recuerda en memoria el identificador de cada interacción durante unos minutos. El proxy o túnel que descifra la conexión también puede ver esos datos. La administración debe informar qué servicio usa.
 
 Discord procesa los comandos, las respuestas y los mensajes de soporte según su [política de privacidad](https://discord.com/privacy). El bot no transmite tus interacciones a GitHub. Si abrís los enlaces al código o a la documentación, GitHub procesa tu visita según su [política de privacidad](https://docs.github.com/es/site-policy/privacy-policies/github-general-privacy-statement).
 
-La administración puede hacer [copias](docs/almacenamiento.md) de los ajustes, la agenda, los cumpleaños y los casos de soporte. Los cumpleaños y los casos siguen cifrados en la copia. Los ajustes y la agenda se pueden leer sin la clave. El bot no envía las copias a otro lugar ni las borra. Un dato que borraste puede seguir en una copia anterior y volver a usarse si la administración la recupera. Podés pedirle que también lo elimine de ahí.
+La administración puede hacer [copias](docs/almacenamiento.md) de los ajustes, la agenda, los cumpleaños, los casos de soporte, el historial de moderación y las revisiones. Los cuatro últimos siguen cifrados en la copia. La copia excluye la cola de sanciones para evitar que se repitan operaciones. Los ajustes y la agenda se pueden leer sin la clave. El bot no envía las copias a otro lugar ni las borra. Un dato que borraste puede seguir en una copia anterior y volver a usarse si la administración la recupera. Podés pedirle que también lo elimine de ahí.
 
 ## Consultas, corrección y eliminación
 
 **Mensaje privado a la administración del servidor de Discord donde se usa el bot.**
 
-Con `/privacidad resumen` consultás qué guarda el bot sobre vos. `/privacidad exportar` te entrega un archivo con tu cumpleaños, tus casos, tus accesos delegados y tus advertencias vigentes. Discord aloja ese archivo y lo muestra solo para vos, pero quien reciba el archivo o su enlace puede leerlo. `/privacidad borrar` elimina el cumpleaños, los casos y los accesos delegados, y te indica si alguna parte falló. Las advertencias vencen solas. Las copias que hizo la administración no cambian.
+Con `/privacidad resumen` consultás qué guarda el bot sobre vos. `/privacidad exportar` te entrega un archivo con tu cumpleaños, tus casos de soporte, tus accesos delegados, tus advertencias vigentes y los casos de moderación sobre vos. Discord aloja ese archivo y lo muestra solo para vos, pero quien reciba el archivo o su enlace puede leerlo. `/privacidad borrar` elimina el cumpleaños, los casos y los accesos delegados, y te indica si alguna parte falló. Las advertencias vencen solas. Las copias que hizo la administración no cambian.
 
 A la administración también podés pedirle acceso, corrección o eliminación de tus datos y avisar de un incidente. Indicá el comando y la hora aproximada si sirven para identificar el caso. Evitá compartir información sensible o publicar detalles en GitHub. La administración revisará el pedido y te dirá qué datos conserva y qué medidas tomó. Para gestionar datos que solo conserva Discord, usá el [soporte de Discord](https://support.discord.com/hc/es/requests/new).
 

@@ -94,13 +94,13 @@ if (-not $SoloComprobar -and $version -ne '0.3.0') {
             if ($env:BOT_DATA_KEY -notmatch '\A[0-9a-fA-F]{64}\z') { throw 'Clave invalida.' }
         } catch {
             $env:BOT_DATA_KEY = $null
-            Write-Warning 'No se pudo abrir la clave de los datos privados. Recupera .local\datos.credential.xml. Continuo sin cumpleanos ni soporte privado.'
+            Write-Warning 'No se pudo abrir la clave de los datos privados. Recupera .local\datos.credential.xml. Continuo sin cumpleanos, soporte, accesos ni historial.'
         }
     } elseif ((Test-Path -LiteralPath $local -PathType Container) -and
         (Get-ChildItem -LiteralPath $local -File -Force |
-            Where-Object { $_.Name -like 'cumples-*.bin' -or $_.Name -like 'soporte-*.bin' } |
+            Where-Object { $_.Name -match '\A(cumples|soporte|accesos|historial|revisiones|sanciones)-.*\.bin\z' } |
             Select-Object -First 1)) {
-        Write-Warning 'Ya hay datos cifrados. Recupera .local\datos.credential.xml para habilitar los cumpleanos y el soporte privado. No se creo otra clave.'
+        Write-Warning 'Ya hay datos cifrados. Recupera .local\datos.credential.xml para habilitar los cumpleanos, el soporte, los accesos y el historial. No se creo otra clave.'
     } else {
         $bytes = New-Object byte[] 32
         $random = [System.Security.Cryptography.RandomNumberGenerator]::Create()

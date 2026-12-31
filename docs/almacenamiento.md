@@ -9,9 +9,12 @@ El bot guarda los datos de cada servidor en su [carpeta local](bienvenida.md#dó
 | `ajustes-ID.json` | Canales, roles, textos, módulos en pausa y agenda | **Sin cifrar** |
 | `cumples-ID.bin` | [Cumpleaños](cumpleanos.md) | Cifrado con la clave de datos |
 | `soporte-ID.bin` | [Casos de soporte](soporte.md) | Cifrado con la clave de datos |
+| `historial-ID.bin` | [Historial de moderación](historial.md) | Cifrado con la clave de datos |
+| `revisiones-ID.bin` | Denuncias y apelaciones | Cifrado con la clave de datos |
+| `sanciones-ID.bin` | Tareas de moderación | Cifrado con la clave de datos. **No se copia** |
 | `accesos-ID.bin` | [Accesos concedidos](accesos.md) | Cifrado con la clave de datos. **No se copia** |
 
-Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de los tres primeros y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen los accesos concedidos, la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
+Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de los cinco primeros y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen las tareas de moderación, los accesos concedidos, la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
 
 ## Antes de empezar
 
@@ -19,7 +22,7 @@ Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan
 2. Usá carpetas locales de confianza en las que ningún otro programa o persona escriba durante la operación.
 3. Comprobá de qué instalación salió cada archivo y que el ID de su nombre sea el de tu servidor. Repetilo antes de recuperar una copia.
 4. Elegí un destino que todavía no exista y esté fuera de la carpeta de origen. Es obligatorio, y la carpeta que lo contiene sí debe existir. Por privacidad, te recomendamos que también esté fuera del proyecto.
-5. Si hay cumpleaños o casos de soporte, prepará la clave de datos original. Hace falta para crear, verificar y recuperar.
+5. Si hay cumpleaños, casos de soporte, historial o revisiones, prepará la clave de datos original. Hace falta para crear, verificar y recuperar.
 
 > [!IMPORTANT]
 > Los ajustes de la versión 0.5.0 o anteriores no indican a qué servidor pertenecen. Hasta el primer guardado con la versión nueva, [solo el nombre del archivo los asocia](modulos.md#qué-guarda-el-bot). Si alguien lo renombró con otro ID antes de la copia, la creación y la verificación no pueden detectarlo. Copiar o recuperar no agrega ese dato.
@@ -67,17 +70,18 @@ El comando termina con el código 0 si la operación se completó y con otro có
 > Una copia antigua puede traer de vuelta avisos cancelados, cumpleaños borrados, casos eliminados y datos de personas que ya salieron del servidor. Al iniciar, el bot puede publicar los avisos y saludos pendientes. Revisá la fecha de la copia y los pedidos de borrado posteriores antes de usarla.
 
 1. Detené el bot.
-2. Mové los archivos actuales de ese servidor, `ajustes-ID.json`, `cumples-ID.bin` y `soporte-ID.bin`, a otra carpeta protegida. No los borres hasta terminar.
+2. Mové los archivos actuales de ese servidor, `ajustes-ID.json`, `cumples-ID.bin`, `soporte-ID.bin`, `historial-ID.bin` y `revisiones-ID.bin`, a otra carpeta protegida. No los borres hasta terminar.
 3. Copiá los archivos recuperados a la carpeta de datos. No cambies las credenciales que haya en ella.
 4. Comprobá que la instalación use la misma clave de datos que la copia. Otra clave no abre los archivos cifrados.
 5. Iniciá el bot y revisá los ajustes con los comandos de administración. Si algo falla, detenelo y devolvé los archivos anteriores a su lugar.
-6. Revisá `/acceso listar`. Si recuperaste los datos en otra carpeta, volvé a conceder los accesos que sigan haciendo falta.
+6. Las tareas de moderación se excluyen para que restaurar una copia vieja no reactive una sanción cancelada. Antes de migrar, revisá `/moderacion pendientes` y conservá la instalación original detenida. En un equipo nuevo, conciliá los baneos en Discord. Sin la cola activa, los temporales pueden seguir vigentes hasta que los retires manualmente.
+7. Revisá `/acceso listar`. Si recuperaste los datos en otra carpeta, volvé a conceder los accesos que sigan haciendo falta.
 
 En un servicio de Linux, los archivos deben conservar el propietario y los permisos de los que reemplazan.
 
 ## Guardar la clave por separado
 
-La copia no contiene la clave. Sin ella, los cumpleaños y los casos no se pueden recuperar.
+La copia no contiene la clave. Sin ella, los cumpleaños, los casos de soporte, el historial y las revisiones no se pueden recuperar.
 
 - En Windows, `datos.credential.xml` solo se puede abrir con el mismo usuario en el mismo equipo. Copiar ese archivo a otra computadora no alcanza para recuperar los datos.
 - En Linux, la credencial cifrada por systemd puede depender del equipo original. No cuentes con abrirla en otro.

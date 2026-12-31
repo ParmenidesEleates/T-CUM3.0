@@ -4,11 +4,11 @@
 
 **Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar la versión para Windows o sus fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.9.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar la versión para Windows o sus fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.10.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
-La versión 0.9.0 tiene 39 comandos. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
+La tabla muestra los 44 comandos de la versión 0.10.0, con 120 acciones en total. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
 
 El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
@@ -21,9 +21,14 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 | `/estado` | Gestión del servidor o administración | Tiempo activo, solicitudes aceptadas y denegadas, sesiones y reanudaciones |
 | `/diagnostico` | Gestionar servidor | Explica por qué falla una función, qué permiso falta y qué no se pudo comprobar. Ver [diagnóstico](docs/diagnostico.md) |
 | `/acceso` | Miembros con acceso a comandos | Muestra en privado qué funciones podés usar. La administración también puede [conceder funciones](docs/accesos.md) a un rol o a una persona |
-| `/privacidad` | Miembros con acceso a comandos | Muestra, descarga o borra lo que el bot guarda sobre vos |
+| `/privacidad` | Miembros con acceso a comandos | Consultá tus datos y las opciones de exportación y borrado |
 | `/info` | Miembros con acceso a comandos | Muestra datos del servidor, una cuenta, un rol, un canal, un emoji o el bot |
 | `/configurar` | Gestionar servidor | Prepara varios ajustes juntos para revisarlos antes de aplicarlos. Ver [configuración](docs/configurar.md) |
+| `/registro` | Gestionar servidor | Activa o pausa el historial de sanciones y define su plazo. Empieza apagado. Ver [historial](docs/historial.md) |
+| `/caso` | Aislar temporalmente a miembros | Busca, completa o corrige los casos de moderación guardados |
+| `/denuncia` | Miembros, revisión reservada a moderación | Presentá y seguí una denuncia privada |
+| `/apelacion` | Persona afectada y equipo de moderación | Pedí que otra persona revise una sanción |
+| `/moderacion` | Banear miembros | Gestioná los baneos temporales y revisá tareas pendientes |
 | `/modulos` | Gestionar servidor | Consulta, activa, pausa o simula la pausa de funciones sin perder su configuración |
 | `/proteccion` | Gestionar servidor | Muestra ráfagas de comandos e ingresos sin aplicar sanciones |
 | `/antispam` | Gestionar servidor y gestionar mensajes | Observa ráfagas en el canal y permite activar una protección temporal |
@@ -89,7 +94,7 @@ flowchart LR
 
 - El [núcleo](crates/core/src/lib.rs) mide [actividad](crates/core/src/activity.rs) con reloj monotónico y contiene las reglas de [calendario](crates/core/src/calendar.rs), [módulos](crates/core/src/modules.rs) y [participación](crates/core/src/community.rs). No tiene dependencias externas.
 - La [aplicación](crates/application/src/lib.rs) evalúa capacidades en cada solicitud y devuelve resultados tipados.
-- El [almacenamiento local](crates/storage/src/lib.rs) comparte las lecturas y escrituras de los tres almacenes. Solo depende de la biblioteca estándar de Rust. El adaptador determina el formato y separa los datos por comunidad.
+- El [almacenamiento local](crates/storage/src/lib.rs) comparte las lecturas y escrituras de los almacenes. Solo depende de la biblioteca estándar de Rust. El adaptador determina el formato y separa los datos por comunidad.
 - El [traductor de Discord](adapters/discord/src/translate.rs) interpreta comandos y permisos efectivos. El [cliente](adapters/discord/src/gateway.rs) gestiona la conexión y los eventos. La [consola](adapters/local/src/main.rs) mantiene su propio estado.
 
 La integración con Backspace queda para próximas versiones. La agenda se guarda con los ajustes. Los cumpleaños y los casos de soporte se guardan en archivos cifrados separados. Desde la versión 0.6.0 podés hacer [copias verificables y recuperarlas en una carpeta nueva](docs/almacenamiento.md).

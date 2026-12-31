@@ -34,6 +34,7 @@ pub struct Instance<'a> {
     pub birthdays: bool,
     /// Existe el almacén de los casos de soporte.
     pub cases: bool,
+    pub history: bool,
     /// Accesos concedidos. `None` sin su almacén.
     pub grants: Option<usize>,
 }

@@ -191,7 +191,7 @@ fn simulate(module: Module, settings: &Settings) -> String {
         .collect();
     let effect = match module {
         Module::Moderation => {
-            "El antispam deja de actuar. Las sanciones y advertencias vigentes siguen.".into()
+            "El antispam deja de actuar. Las sanciones y advertencias vigentes siguen. Los baneos temporales pueden prolongarse hasta reactivar el módulo.".into()
         }
         Module::Notices => "Nadie recibe bienvenida ni despedida.".into(),
         Module::Roles => {
@@ -230,10 +230,14 @@ pub async fn run(command: &CommandInteraction, store: &Store) -> String {
             match store.change(|s| s.modules.set(module, enabled)).await {
                 Ok(()) => {
                     let state = if enabled { "activo" } else { "en pausa" };
-                    format!(
+                    let mut text = format!(
                         "{} · {state}. Se conservaron los ajustes.",
                         describe(module).1
-                    )
+                    );
+                    if !enabled && module == Module::Moderation {
+                        text.push_str(" Los baneos temporales pueden prolongarse hasta reactivar el módulo. Revisá `/moderacion pendientes`.");
+                    }
+                    text
                 }
                 Err(error) => error.into(),
             }
@@ -334,7 +338,12 @@ mod tests {
         for m in Module::ALL {
             let option = module(describe(m).0);
             let off = request("desactivar", json!([option]));
-            assert!(run(&off, &store).await.contains("en pausa"));
+            let response = run(&off, &store).await;
+            assert!(response.contains("en pausa"));
+            assert_eq!(
+                response.contains("baneos temporales"),
+                m == Module::Moderation
+            );
             assert!(!open(42).get().await.modules.enabled(m));
             assert!(open(43).get().await.modules.enabled(m));
             let on = request("activar", json!([option]));

@@ -25,6 +25,12 @@ pub enum Needs {
     Agenda,
     /// Un almacén cifrado para los casos. La prueba privada no lo abre.
     Support,
+    /// Un almacén cifrado para el historial. La prueba privada no lo abre.
+    History,
+    /// El historial y el almacén de denuncias y apelaciones.
+    Reviews,
+    /// El historial y el almacén de sanciones con vencimiento.
+    Penalties,
 }
 
 const TITLE: &str = "**Comandos que podés usar**";
@@ -56,6 +62,12 @@ pub struct Features {
     pub agenda: bool,
     /// Existe el almacén cifrado para los casos, aunque la recepción esté en pausa.
     pub support: bool,
+    /// Existe el almacén cifrado del historial, aunque el registro esté en pausa.
+    pub history: bool,
+    /// Se pueden recibir y revisar denuncias y apelaciones.
+    pub reviews: bool,
+    /// Se pueden guardar y vencer sanciones temporales.
+    pub penalties: bool,
     /// La administración activó los saludos de cumpleaños.
     pub greetings: bool,
     /// Motivo por el que no actúa cuando entra o sale gente.
@@ -71,6 +83,9 @@ impl Features {
             Needs::Vault => self.acts && self.birthdays,
             Needs::Agenda => self.acts && self.agenda,
             Needs::Support => self.acts && self.support,
+            Needs::History => self.acts && self.history,
+            Needs::Reviews => self.acts && self.reviews,
+            Needs::Penalties => self.acts && self.penalties,
             Needs::Greetings => self.acts && self.saves && self.birthdays,
         }
     }

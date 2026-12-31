@@ -6,6 +6,7 @@ use crate::{
 };
 use bot_application::{
     access::Function,
+    history::{Act, Error, Kind, Reason, Reserved},
     support::{Actor, Request},
 };
 use std::path::Path;
@@ -20,6 +21,7 @@ struct Stores {
     vault: Vault,
     cases: CaseStore,
     access: AccessStore,
+    history: HistoryStore,
     warnings: Warnings,
 }
 
@@ -29,6 +31,7 @@ impl Stores {
             vault: Vault::open(dir, GUILD, KEY).unwrap(),
             cases: CaseStore::open(dir, GUILD, KEY).unwrap(),
             access: AccessStore::open(dir, GUILD, KEY).unwrap(),
+            history: HistoryStore::open(dir, GUILD, KEY).unwrap(),
             warnings: Warnings::default(),
         }
     }
@@ -38,6 +41,7 @@ impl Stores {
             vault: Some(&self.vault),
             cases: Some(&self.cases),
             access: Some(&self.access),
+            history: Some(&self.history),
             warnings: &self.warnings,
         }
     }
@@ -66,6 +70,28 @@ impl Stores {
                 .await;
             assert!(given.unwrap().is_ok());
         }
+        // Cada persona sancionó a la otra.
+        let edit = self.history.change(|h| {
+            let mut rules = h.rules().clone();
+            rules.enabled = true;
+            h.configure(rules)?;
+            for (event, target, author) in [(21, ANA, BETO), (22, BETO, ANA)] {
+                let act = Act {
+                    event,
+                    kind: Kind::Timeout,
+                    target: Some(target.get()),
+                    author: author.get(),
+                    channel: 102,
+                    at: NOW,
+                };
+                let Reserved::New(id) = h.reserve(act, Reason::Spam)? else {
+                    return Err(Error::Invalid);
+                };
+                h.annotate(id, author.get(), "nota del equipo", NOW)?;
+            }
+            Ok(())
+        });
+        assert!(edit.await.unwrap().is_ok());
     }
 }
 
@@ -98,6 +124,11 @@ async fn an_export_has_everything_of_one_person_and_nothing_of_another() {
     assert_eq!(file["soporte"][0]["mensajes"][0]["texto"], "secreto de 104");
     assert_eq!(file["accesos"][0]["funcion"], "encuestas");
     assert_eq!(file["no_disponible"], json!([]));
+    let record = file["moderacion"].as_array().unwrap();
+    assert_eq!(record.len(), 1);
+    assert_eq!(record[0]["accion"], "silenciar");
+    assert_eq!(record[0]["motivo"], "spam");
+    assert!(!file.to_string().contains("nota del equipo"));
     assert!(!file.to_string().contains("105"), "{file}");
     let (text, file) = ask(&stores.sources(), "resumen", json!([])).await;
     assert!(
@@ -125,6 +156,13 @@ async fn deleting_needs_confirmation_and_only_affects_whoever_asks() {
     assert!(reopened.vault.get(BETO).await.is_some());
     assert_eq!(reopened.cases.owned(BETO, NOW).await.len(), 1);
     assert_eq!(reopened.access.current().entries().len(), 1);
+    // Una persona sancionada no borra su historial.
+    assert_eq!(reopened.history.read(|h| h.entries().1.len()).await, 2);
+    assert!(text.contains("no se borran a pedido"), "{text}");
+    assert!(
+        text.contains("denuncias, apelaciones y tareas de moderación"),
+        "{text}"
+    );
 }
 
 #[tokio::test]
