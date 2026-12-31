@@ -133,6 +133,35 @@ fn diagnostics_keep_permissions_and_omit_gateway_sessions() {
 }
 
 #[test]
+fn containment_has_no_side_effects_or_data_over_signed_http() {
+    for (name, action) in [
+        ("canal", "cerrar"),
+        ("antiraid", "contener"),
+        ("integridad", "inventario"),
+    ] {
+        let mut input = payload(name);
+        input["data"]["options"] = json!([{"name": action, "type": 1, "options": []}]);
+        for (permission, expected) in [
+            ("0", "No tenés el permiso"),
+            ("8", "necesita una instalación con token"),
+        ] {
+            input["member"]["permissions"] = json!(permission);
+            let answer = send(&endpoint(), &input, NOW).unwrap();
+            assert_eq!(answer["data"]["flags"], 64);
+            assert!(
+                answer["data"]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains(expected),
+                "{answer}"
+            );
+        }
+        input["data"]["guild_id"] = json!("43");
+        assert_eq!(send(&endpoint(), &input, NOW), Err(StatusCode::BAD_REQUEST));
+    }
+}
+
+#[test]
 fn help_lists_exactly_what_works_without_a_token() {
     let endpoint = endpoint();
     let mut id = 300;
@@ -166,6 +195,9 @@ fn help_lists_exactly_what_works_without_a_token() {
             "denuncia",
             "apelacion",
             "moderacion",
+            "canal",
+            "antiraid",
+            "integridad",
         ] {
             assert!(!listed(&help).contains(&name), "{help}");
         }

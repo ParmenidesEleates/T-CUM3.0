@@ -34,7 +34,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
         .collect();
     documented.sort_unstable();
     assert_eq!(names, documented);
-    assert_eq!(names.len(), 44);
+    assert_eq!(names.len(), 47);
     let actions: usize = catalog
         .iter()
         .map(|entry| {
@@ -43,7 +43,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             actions.max(1)
         })
         .sum();
-    assert_eq!(actions, 120);
+    assert_eq!(actions, 138);
     for (command, actions, permission) in [
         (
             "registro",
@@ -69,6 +69,21 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             "moderacion",
             "ban-temporal programar cancelar pendientes revisar historial",
             Some("4"),
+        ),
+        (
+            "canal",
+            "lento bloquear desbloquear cerrar reabrir revisar",
+            Some("16"),
+        ),
+        (
+            "antiraid",
+            "observar umbrales alertas estado contener levantar",
+            Some("32"),
+        ),
+        (
+            "integridad",
+            "inventario vigilar cambios alertas incidente comparar",
+            Some("8"),
         ),
     ] {
         let spec = catalog

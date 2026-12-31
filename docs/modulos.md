@@ -21,7 +21,7 @@ Para preparar la bienvenida, la despedida y el rol automático juntos, usá [un 
 
 | Módulo | Qué queda en pausa | Qué se conserva |
 | --- | --- | --- |
-| Moderación | Sanciones, limpieza, [antispam y gestión de advertencias](moderacion.md#antispam-y-advertencias) | Las sanciones previas siguen vigentes. Cada miembro puede consultar sus propias advertencias. La pausa no detiene los plazos |
+| Moderación | Sanciones, limpieza, [antispam y gestión de advertencias](moderacion.md#antispam-y-advertencias) | Las sanciones previas siguen vigentes. Cada miembro puede consultar sus propias advertencias. Se suspenden los desbaneos automáticos y las nuevas restricciones de [contención](contencion.md). La restauración de canales y los avisos siguen activos |
 | Bienvenida y despedida | Mensajes de ingreso y salida, y su configuración | Canales y textos elegidos |
 | Roles automáticos y paneles | Asignación automática, publicación de paneles y botones de paneles existentes | Roles ya entregados, paneles publicados y configuración |
 | Encuestas | Publicación de encuestas nuevas con el bot | Encuestas que ya se publicaron en Discord |

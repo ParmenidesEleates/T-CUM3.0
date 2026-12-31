@@ -46,7 +46,7 @@ export DISCORD_GUILD_ID DISCORD_TOKEN
 unset DISCORD_TOKEN
 ```
 
-Para guardar la configuración de la [bienvenida y los roles](bienvenida.md), exportá `BOT_DATA_DIR` con la ruta de una carpeta antes de ejecutar `run`. Los [cumpleaños](cumpleanos.md), el [soporte privado](soporte.md), los accesos y el [historial](historial.md) también necesitan `BOT_DATA_KEY`. Si hay archivos cifrados pero falta la clave original, el instalador del Gateway se detiene antes de modificar el servicio.
+Para guardar la configuración de la [bienvenida y los roles](bienvenida.md), exportá `BOT_DATA_DIR` con la ruta de una carpeta antes de ejecutar `run`. Los [cumpleaños](cumpleanos.md), el [soporte privado](soporte.md), los accesos, el [historial](historial.md) y la [contención](contencion.md) también necesitan `BOT_DATA_KEY`. Si hay archivos cifrados pero falta la clave original, el instalador del Gateway se detiene antes de modificar el servicio.
 
 Conservá la clave de datos protegida y separada de las copias. La credencial cifrada de systemd puede depender del equipo original. Antes de migrar, comprobá que podés abrir los archivos cifrados en el destino. Las [herramientas de recuperación](almacenamiento.md#uso-directo) no están probadas con el servicio de systemd. Ensayá la restauración en una carpeta aparte y conservá los originales.
 

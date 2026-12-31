@@ -313,7 +313,7 @@ impl Target {
 }
 
 /// Lo que se supo del canal.
-enum Place {
+pub enum Place {
     Read(Box<GuildChannel>),
     /// Discord no deja que el bot lo lea.
     Hidden,
@@ -346,13 +346,13 @@ async fn consult<T>(
 }
 
 /// Un rol que el servidor no informó podría cambiar el resultado.
-fn is_complete(guild: &PartialGuild, member: &Member, user: UserId) -> bool {
+pub fn is_complete(guild: &PartialGuild, member: &Member, user: UserId) -> bool {
     let everyone = RoleId::new(guild.id.get());
     let known = |role| guild.roles.contains_key(role);
     member.user.id == user && known(&everyone) && member.roles.iter().all(known)
 }
 
-async fn read_channel(http: &Http, guild: GuildId, id: ChannelId) -> serenity::Result<Place> {
+pub async fn read_channel(http: &Http, guild: GuildId, id: ChannelId) -> serenity::Result<Place> {
     let route = Route::Channel { channel_id: id };
     let answer = http.fire::<Value>(Request::new(route, LightMethod::Get));
     let data = match answer.await {
@@ -436,7 +436,7 @@ async fn survey(
 }
 
 /// Permisos en el canal o, sin él, en todo el servidor. No descuenta la falta de acceso al canal.
-fn permissions(
+pub fn permissions(
     guild: &PartialGuild,
     channel: Option<&GuildChannel>,
     member: &Member,

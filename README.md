@@ -4,11 +4,11 @@
 
 **Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar la versión para Windows o sus fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.10.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar la versión para Windows o sus fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.11.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
-La tabla muestra los 44 comandos de la versión 0.10.0, con 120 acciones en total. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
+La tabla muestra los 47 comandos de la versión 0.11.0, con 138 acciones en total. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
 
 El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
@@ -30,6 +30,9 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 | `/apelacion` | Persona afectada y equipo de moderación | Pedí que otra persona revise una sanción |
 | `/moderacion` | Banear miembros | Gestioná los baneos temporales y revisá tareas pendientes |
 | `/modulos` | Gestionar servidor | Consulta, activa, pausa o simula la pausa de funciones sin perder su configuración |
+| `/canal` | Gestionar canales | Aplica modo lento, restringe la escritura o recupera el estado anterior. [Guía](docs/contencion.md) |
+| `/antiraid` | Gestionar servidor | Detecta oleadas y permite contenerlas con confirmación. [Guía](docs/contencion.md) |
+| `/integridad` | Administrador | Compara roles, permisos, canales y webhooks. [Guía](docs/contencion.md) |
 | `/proteccion` | Gestionar servidor | Muestra ráfagas de comandos e ingresos sin aplicar sanciones |
 | `/antispam` | Gestionar servidor y gestionar mensajes | Observa ráfagas en el canal y permite activar una protección temporal |
 | `/advertencias` | Aislar temporalmente a miembros | Registra, consulta o retira advertencias temporales |

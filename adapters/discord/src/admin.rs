@@ -191,7 +191,7 @@ fn simulate(module: Module, settings: &Settings) -> String {
         .collect();
     let effect = match module {
         Module::Moderation => {
-            "El antispam deja de actuar. Las sanciones y advertencias vigentes siguen. Los baneos temporales pueden prolongarse hasta reactivar el módulo.".into()
+            "El antispam deja de actuar. Las sanciones y advertencias vigentes siguen. Los baneos temporales pueden prolongarse hasta reactivar el módulo. Los canales se siguen restaurando.".into()
         }
         Module::Notices => "Nadie recibe bienvenida ni despedida.".into(),
         Module::Roles => {
