@@ -7,6 +7,8 @@ mod cases;
 mod community;
 mod config;
 mod configure;
+mod diagnostic_checks;
+mod diagnostics;
 mod dispatch;
 mod drawing;
 mod event_time;

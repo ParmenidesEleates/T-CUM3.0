@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
-    Mode, admin, antispam, birthdays, community, configure, drawing, event_time, moderation,
-    reminders, tickets, warnings,
+    Mode, admin, antispam, birthdays, community, configure, diagnostics, drawing, event_time,
+    moderation, reminders, tickets, warnings,
 };
 use bot_application::{
     Capabilities, Denial, Moderation, Operation, Reply, Setting, community::CommunityAction,
@@ -86,6 +86,18 @@ const COMMANDS: &[Command] = &[
         description: "Consultá el tiempo de actividad y las solicitudes de esta instancia.",
         operation: Operation::ReadDiagnostics,
         needs: Needs::Nothing,
+    },
+    Command {
+        name: "diagnostico",
+        description: "Averiguá por qué falla una función y qué permiso falta.",
+        operation: Operation::Diagnose,
+        needs: Needs::PublicGateway,
+    },
+    Command {
+        name: "acceso",
+        description: "Consultá qué funciones podés usar con tus permisos.",
+        operation: Operation::OwnAccess,
+        needs: Needs::PublicGateway,
     },
     Command {
         name: "silenciar",
@@ -247,14 +259,15 @@ fn setting_permission(setting: Setting) -> Permissions {
 }
 
 /// Permiso que Discord exige para mostrar el comando. `None` si es para todas las personas.
-fn required(operation: Operation) -> Option<Permissions> {
+pub fn required(operation: Operation) -> Option<Permissions> {
     match operation {
         Operation::AntiSpam => Some(Permissions::MANAGE_GUILD | Permissions::MANAGE_MESSAGES),
         Operation::ReviewWarnings => Some(Permissions::MODERATE_MEMBERS),
-        Operation::MyWarnings => None,
+        Operation::MyWarnings | Operation::OwnAccess => None,
         Operation::ReadDiagnostics
         | Operation::ManageModules
         | Operation::ReadProtection
+        | Operation::Diagnose
         | Operation::Community(CommunityAction::Poll)
         | Operation::Schedule(_)
         | Operation::Draw(DrawAction::Raffle)
@@ -303,6 +316,8 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
                 Operation::Schedule(action) => reminders::options(action),
                 Operation::Draw(action) => drawing::options(action),
                 Operation::Support(scope) => tickets::options(scope),
+                Operation::Diagnose => diagnostics::options(),
+                Operation::OwnAccess => diagnostics::access_options(),
                 _ => Vec::new(),
             });
         match required(command.operation) {
@@ -340,6 +355,8 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             | Operation::Schedule(_)
             | Operation::Draw(_)
             | Operation::Support(_)
+            | Operation::Diagnose
+            | Operation::OwnAccess
     ) && !command.data.options.is_empty()
     {
         return None;
@@ -350,20 +367,28 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
         .as_ref()
         .and_then(|member| member.permissions)
         .unwrap_or(Permissions::empty());
+    Some((spec.operation, capabilities(permissions)))
+}
+
+/// Capacidades que otorgan los permisos efectivos de una persona.
+pub fn capabilities(permissions: Permissions) -> Capabilities {
     let has = |required| permissions.intersects(required | Permissions::ADMINISTRATOR);
-    Some((
-        spec.operation,
-        Capabilities {
-            inspect_runtime: has(Permissions::MANAGE_GUILD),
-            timeout_members: has(permission(Moderation::Timeout)),
-            kick_members: has(permission(Moderation::Kick)),
-            ban_members: has(permission(Moderation::Ban)),
-            manage_messages: has(permission(Moderation::ManageMessages)),
-            configure_messages: has(setting_permission(Setting::Messages)),
-            configure_roles: has(setting_permission(Setting::Roles)),
-            manage_community: has(Permissions::MANAGE_GUILD),
-        },
-    ))
+    Capabilities {
+        inspect_runtime: has(Permissions::MANAGE_GUILD),
+        timeout_members: has(permission(Moderation::Timeout)),
+        kick_members: has(permission(Moderation::Kick)),
+        ban_members: has(permission(Moderation::Ban)),
+        manage_messages: has(permission(Moderation::ManageMessages)),
+        configure_messages: has(setting_permission(Setting::Messages)),
+        configure_roles: has(setting_permission(Setting::Roles)),
+        manage_community: has(Permissions::MANAGE_GUILD),
+    }
+}
+
+/// Operación de un comando registrado.
+pub fn operation(name: &str) -> Option<Operation> {
+    let command = COMMANDS.iter().find(|command| command.name == name)?;
+    Some(command.operation)
 }
 
 /// Límite de Discord para el contenido de un mensaje.

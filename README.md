@@ -8,7 +8,7 @@
 
 ## Comandos
 
-La tabla muestra los 34 comandos de la versión 0.8.0. Si actualizás desde una versión anterior, abrí `iniciar.cmd` o volvé a ejecutar el instalador de Linux para registrar los comandos nuevos.
+La tabla muestra los 36 comandos de 0.9.0-dev, con ayuda paginada, consultas de horarios y diagnóstico de permisos. Si instalaste la versión estable, consultá los [34 comandos de la 0.8.0](https://github.com/ParmenidesEleates/T-CUM3.0/tree/v0.8.0#comandos).
 
 El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
@@ -19,6 +19,8 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 | `/cuenta-atras` | Miembros con acceso a comandos | Calcula cuánto falta para un evento o cuánto tiempo pasó |
 | `/ping` | Miembros con acceso a comandos | Confirma que el bot responde |
 | `/estado` | Gestión del servidor o administración | Tiempo activo, solicitudes aceptadas y denegadas, sesiones y reanudaciones |
+| `/diagnostico` | Gestionar servidor | Explica por qué falla una función, qué permiso falta y qué no se pudo comprobar. Ver [diagnóstico](docs/diagnostico.md) |
+| `/acceso` | Miembros con acceso a comandos | Muestra en privado qué funciones podés usar con tus permisos |
 | `/modulos` | Gestionar servidor | Consulta, activa o pausa funciones de la comunidad sin perder su configuración |
 | `/proteccion` | Gestionar servidor | Muestra ráfagas de comandos e ingresos sin aplicar sanciones |
 | `/antispam` | Gestionar servidor y gestionar mensajes | Observa ráfagas en el canal y permite activar una protección temporal |

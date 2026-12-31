@@ -11,7 +11,7 @@ use serenity::all::{
 use crate::settings::Store;
 
 // Las claves se guardan en disco. Las etiquetas del menú se pueden traducir.
-fn describe(module: Module) -> (&'static str, &'static str) {
+pub fn describe(module: Module) -> (&'static str, &'static str) {
     match module {
         Module::Moderation => ("moderacion", "Moderación"),
         Module::Notices => ("avisos", "Bienvenida y despedida"),

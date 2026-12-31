@@ -21,8 +21,8 @@ use tokio::{
 
 use crate::{
     Mode, admin, antispam::AntiSpam, birthdays, cases::CaseStore, community, config,
-    config::Config, configure, drawing, members, moderation, reminders, report, roles,
-    settings::Store,
+    config::Config, configure, diagnostic_checks::Instance, diagnostics, drawing, members,
+    moderation, reminders, report, roles, settings::Store,
 };
 use crate::{
     dispatch::Dispatches,
@@ -42,6 +42,8 @@ pub const NEEDS_INTENT: &str = "\n⚠️ Todavía no va a funcionar. Activá **S
 const PAUSED: &str = "\n⏸️ Bienvenida, despedida o roles están en pausa. Consultá `/modulos ver`.";
 
 const PRIVATE_SAFETY: &str = "El antispam y las advertencias no funcionan en la prueba privada.";
+
+const PRIVATE_DIAGNOSTICS: &str = "El diagnóstico no funciona en la prueba privada.";
 
 /// Margen para despedirse de Discord y terminar los envíos antes de guardar lo pendiente.
 const CLOSING: Duration = Duration::from_secs(3);
@@ -227,6 +229,18 @@ impl Gateway {
             {
                 Ok(PRIVATE_SAFETY.into())
             }
+            Operation::Diagnose | Operation::OwnAccess if matches!(self.mode, Mode::Private(_)) => {
+                Ok(PRIVATE_DIAGNOSTICS.into())
+            }
+            Operation::Diagnose => {
+                let instance = Instance {
+                    store: &self.store,
+                    sees_members: self.sees_members,
+                    birthdays: self.vault.is_some(),
+                };
+                Ok(diagnostics::run(http, command, self.guild, &instance).await)
+            }
+            Operation::OwnAccess => Ok(diagnostics::own_access(command, self.access(capabilities))),
             Operation::AntiSpam => {
                 let antispam = &self.safety.antispam;
                 antispam.run(http, command, self.guild, &self.store).await

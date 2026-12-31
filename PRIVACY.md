@@ -2,7 +2,7 @@
 
 Vigente desde el 31 de diciembre de 2026 · [Términos de servicio](TERMS.md) · [Política de la versión 0.7.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.7.0/PRIVACY.md)
 
-La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.8.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.9.0-dev del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
 
 ## Qué datos recibe el bot
 
@@ -16,6 +16,7 @@ Cuando ejecutás un comando o presionás un botón del bot, [Discord envía una 
 | Persona elegida en un comando de moderación, sus roles y el motivo | Comprobar la jerarquía de roles y pedir la acción a Discord. |
 | Lista de hasta 100 mensajes recientes del canal al usar `/limpiar` | Elegir qué mensajes borrar según su fecha, su autor y si están fijados. El bot no usa el contenido. |
 | Avisos de Discord cuando alguien entra, sale o cambia su perfil en el servidor, con sus datos de perfil y roles | Publicar la bienvenida o la despedida y dar el rol automático, si la administración los activó. Al recibir una salida se retiran los datos de cumpleaños, soporte, advertencias y seguimiento de ráfagas de esa persona. |
+| Función, canal y rol elegidos en `/diagnostico`, tus roles y los del bot, y los permisos del servidor y del canal | Explicar por qué falla una función. El bot consulta estos datos en el momento, responde en privado y no los guarda. |
 | Rol elegido en un panel y tus roles actuales | Darte el rol o quitártelo. |
 | Tu día y mes de cumpleaños, si usás `/cumple guardar` | Publicar ese día un saludo que te menciona y que ve todo el canal. El bot no pide el año. |
 | Tiempo de actividad y totales de solicitudes aceptadas y denegadas, sesiones y reanudaciones | Mostrar diagnósticos agregados a quienes pueden gestionar el servidor. |

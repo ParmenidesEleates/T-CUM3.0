@@ -5,6 +5,7 @@ pub mod activity;
 pub mod antispam;
 pub mod calendar;
 pub mod community;
+pub mod diagnostics;
 pub mod drawing;
 pub mod event_time;
 pub mod modules;

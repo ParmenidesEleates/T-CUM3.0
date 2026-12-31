@@ -4,8 +4,8 @@
 
 use bot_core::Diagnostics;
 pub use bot_core::{
-    Snapshot, activity, antispam, calendar, community, drawing, event_time, modules, schedule,
-    support, warnings,
+    Snapshot, activity, antispam, calendar, community, diagnostics, drawing, event_time, modules,
+    schedule, support, warnings,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
@@ -45,6 +45,10 @@ pub enum Operation {
     Draw(DrawAction),
     /// Casos privados. El alcance separa a quien consulta de quien atiende.
     Support(Scope),
+    /// Explica por qué falla una función. Solo lee y nunca depende de un módulo.
+    Diagnose,
+    /// Cada persona consulta qué puede usar con sus propios permisos.
+    OwnAccess,
 }
 
 impl Operation {
@@ -67,6 +71,8 @@ impl Operation {
             | Self::ManageModules
             | Self::ReadProtection
             | Self::MyWarnings
+            | Self::Diagnose
+            | Self::OwnAccess
             // Durante una pausa hay que poder revisar y cancelar lo pendiente.
             | Self::Schedule(ScheduleAction::Agenda)
             // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
@@ -115,6 +121,7 @@ impl Capabilities {
             | Operation::ChooseRole
             | Operation::OwnBirthday
             | Operation::MyWarnings
+            | Operation::OwnAccess
             | Operation::Community(
                 CommunityAction::Dice | CommunityAction::Coin | CommunityAction::Pick,
             )
@@ -122,6 +129,7 @@ impl Capabilities {
             | Operation::Support(Scope::Personal) => true,
             Operation::ManageModules
             | Operation::ReadProtection
+            | Operation::Diagnose
             | Operation::Community(CommunityAction::Poll)
             | Operation::Schedule(_)
             | Operation::Draw(DrawAction::Raffle)
@@ -237,7 +245,9 @@ impl Application {
             | Operation::Support(_)
             | Operation::AntiSpam
             | Operation::ReviewWarnings
-            | Operation::MyWarnings => Reply::Authorized,
+            | Operation::MyWarnings
+            | Operation::Diagnose
+            | Operation::OwnAccess => Reply::Authorized,
         }
     }
 }
@@ -268,7 +278,9 @@ mod tests {
         manage_community: true,
     };
 
-    const OPERATIONS: [Operation; 30] = [
+    const OPERATIONS: [Operation; 32] = [
+        Diagnose,
+        OwnAccess,
         EventTime(TimeAction::Date),
         EventTime(TimeAction::Countdown),
         AntiSpam,
@@ -527,6 +539,7 @@ mod tests {
         for operation in [
             ManageModules,
             ReadProtection,
+            Diagnose,
             Community(CommunityAction::Poll),
             Schedule(ScheduleAction::Create),
             Schedule(ScheduleAction::Agenda),
@@ -543,6 +556,7 @@ mod tests {
             Community(CommunityAction::Pick),
             Draw(DrawAction::Teams),
             Support(Scope::Personal),
+            OwnAccess,
         ] {
             assert_eq!(app.execute(operation, with(none)), Reply::Authorized);
         }

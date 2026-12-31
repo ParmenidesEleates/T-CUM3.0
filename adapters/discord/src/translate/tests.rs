@@ -112,6 +112,7 @@ fn source_for(mode: &Mode) -> String {
 fn catalog_matches_gateway_requests_and_default_permissions() {
     let guild = Some("32");
     let expected = [
+        ("acceso", None),
         ("advertencias", Some("1099511627776")),
         ("agenda", guild),
         ("ajustes", guild),
@@ -126,6 +127,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("desbanear", Some("4")),
         ("desilenciar", Some("1099511627776")),
         ("despedida", guild),
+        ("diagnostico", guild),
         ("elegir", None),
         ("encuesta", guild),
         ("equipos", None),
@@ -172,6 +174,8 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
 fn only_actions_with_data_accept_options() {
     for (name, accepted) in [
         ("proteccion", false),
+        ("diagnostico", true),
+        ("acceso", true),
         ("antispam", true),
         ("advertencias", true),
         ("mis-avisos", false),
@@ -380,8 +384,10 @@ fn help_lists_what_each_person_can_run() {
         "equipos",
         "ticket",
         "mis-avisos",
+        "acceso",
     ];
     let manager = [
+        "diagnostico",
         "estado",
         "bienvenida",
         "despedida",
@@ -612,6 +618,7 @@ fn help_without_storage_keeps_only_what_works() {
         "elegir",
         "equipos",
         "mis-avisos",
+        "acceso",
     ];
     for (permissions, extra, explained) in [
         ("0", &[][..], false),
@@ -619,6 +626,7 @@ fn help_without_storage_keeps_only_what_works() {
         (
             "32",
             &[
+                "diagnostico",
                 "estado",
                 "ajustes",
                 "modulos",
@@ -741,6 +749,9 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         "ticket",
         "soporte",
         "mis-avisos",
+        // Sirven para entender una pausa.
+        "diagnostico",
+        "acceso",
     ];
     let mut modules = Modules::ALL_ENABLED;
     for module in Module::ALL {
@@ -763,6 +774,7 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
             "ping",
             "fecha",
             "cuenta-atras",
+            "acceso",
             "cumple",
             "ticket"
         ]
@@ -782,7 +794,13 @@ fn protection_needs_both_permissions_and_only_appears_in_public_gateway_help() {
         help_for(json!("8"), &private, &COMPLETE),
         help_for(json!("8"), &public, &Features::default()),
     ] {
-        for name in ["antispam", "advertencias", "mis-avisos"] {
+        for name in [
+            "antispam",
+            "advertencias",
+            "mis-avisos",
+            "diagnostico",
+            "acceso",
+        ] {
             assert!(!listed(&text).contains(&name));
         }
     }
