@@ -148,14 +148,16 @@ fn time_left(remaining: Duration) -> String {
     }
 }
 
+pub fn label(reason: Reason) -> &'static str {
+    let found = REASONS.iter().find(|(_, _, other)| *other == reason);
+    found.map_or("Otro", |(label, _, _)| label)
+}
+
 fn describe(warnings: &[Warning<InteractionId>]) -> String {
     warnings
         .iter()
         .map(|warning| {
-            let label = REASONS
-                .iter()
-                .find(|(_, _, reason)| *reason == warning.reason)
-                .map_or("Otro", |(label, _, _)| label);
+            let label = label(warning.reason);
             let left = time_left(warning.remaining);
             format!("\n• `{}` · {label} · vence en {left}", warning.id)
         })
@@ -272,9 +274,14 @@ impl Warnings {
         }
     }
 
-    fn own(&self, user: UserId) -> String {
+    /// Advertencias vigentes de una persona.
+    pub fn current(&self, user: UserId) -> Vec<Warning<InteractionId>> {
         let (mut book, now) = self.book();
-        let warnings = book.list(now, user);
+        book.list(now, user)
+    }
+
+    fn own(&self, user: UserId) -> String {
+        let warnings = self.current(user);
         if warnings.is_empty() {
             return "No tenés advertencias vigentes.".into();
         }

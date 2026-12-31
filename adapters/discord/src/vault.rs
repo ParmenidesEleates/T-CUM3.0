@@ -190,6 +190,13 @@ impl Vault {
         found.map(|(_, record)| record.date)
     }
 
+    /// Todo lo guardado sobre una persona: su fecha y el último día en que se la saludó.
+    pub async fn saved(&self, user: UserId) -> Option<(Birthday, Option<String>)> {
+        let people = &self.state.lock().await.people;
+        let found = people.iter().find(|(id, _)| *id == user);
+        found.map(|(_, record)| (record.date, record.greeted.clone()))
+    }
+
     pub async fn matching(&self, matches: impl Fn(Birthday) -> bool) -> Vec<UserId> {
         let people = &self.state.lock().await.people;
         let found = people.iter().filter(|(_, record)| matches(record.date));

@@ -118,10 +118,11 @@ pub struct CaseStore {
     state: Mutex<State>,
 }
 
-/// Deriva una clave propia. La original solo cifra los cumpleaños.
-fn derive(key: &[u8; 32]) -> Option<LessSafeKey> {
+/// Deriva una clave propia para cada uso. La original solo cifra los cumpleaños.
+pub fn derive(key: &[u8; 32], purpose: &[u8]) -> Option<LessSafeKey> {
     let secret = Salt::new(HKDF_SHA256, b"T-CUM3.0").extract(key);
-    let derived = secret.expand(&[b"soporte"], &CHACHA20_POLY1305).ok()?;
+    let purpose = [purpose];
+    let derived = secret.expand(&purpose, &CHACHA20_POLY1305).ok()?;
     Some(LessSafeKey::new(UnboundKey::from(derived)))
 }
 
@@ -130,7 +131,7 @@ impl CaseStore {
     pub fn open(directory: &Path, guild: GuildId, key: [u8; 32]) -> Result<Self, &'static str> {
         let mut store = Self {
             path: directory.join(format!("soporte-{guild}.bin")),
-            key: derive(&key).ok_or(UNREADABLE)?,
+            key: derive(&key, b"soporte").ok_or(UNREADABLE)?,
             guild,
             state: Mutex::default(),
         };
@@ -214,7 +215,15 @@ impl CaseStore {
         Ok(result)
     }
 
-    /// Borra los casos de quien dejó el servidor. Vale en memoria aunque falle el disco,
+    /// Casos vigentes de una persona, para que pueda llevárselos.
+    pub async fn owned(&self, owner: UserId, now: i64) -> Vec<Case<UserId, InteractionId>> {
+        let mut desk = self.state.lock().await.desk.clone();
+        desk.expire(now);
+        let own = desk.cases().iter().filter(|case| case.owner == owner);
+        own.cloned().collect()
+    }
+
+    /// Borra los casos de quien dejó el servidor o lo pidió. Vale en memoria aunque falle el disco,
     /// y `maintain` lo reintenta.
     pub async fn depart(&self, owner: UserId) -> Result<(), &'static str> {
         let mut state = self.state.lock().await;

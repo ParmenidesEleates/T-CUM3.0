@@ -4,6 +4,7 @@ use std::{collections::HashSet, convert::Infallible, io, sync::Arc, time::Durati
 
 use bot_application::{
     Access, Application, Capabilities, Operation, Reply, SessionEvent, Setting,
+    access::{Function, Granted, Holder},
     activity::{Activity, ActivityEvent},
     modules::Module,
 };
@@ -20,9 +21,10 @@ use tokio::{
 };
 
 use crate::{
-    Mode, admin, antispam::AntiSpam, birthdays, cases::CaseStore, community, config,
-    config::Config, configure, drawing, members, moderation, reminders, report, roles,
-    settings::Store,
+    Mode, access_admin, access_store::AccessStore, admin, antispam::AntiSpam, birthdays,
+    cases::CaseStore, community, config, config::Config, configure, diagnostic_checks::Instance,
+    diagnostics, draft::Drafts, drawing, info, instance_report, members, moderation, privacy,
+    reminders, report, roles, settings::Store,
 };
 use crate::{
     dispatch::Dispatches,
@@ -43,6 +45,10 @@ const PAUSED: &str = "\n⏸️ Bienvenida, despedida o roles están en pausa. Co
 
 const PRIVATE_SAFETY: &str = "El antispam y las advertencias no funcionan en la prueba privada.";
 
+const PRIVATE_DIAGNOSTICS: &str = "El diagnóstico no funciona en la prueba privada.";
+
+const PRIVATE_DATA: &str = "Los accesos y los datos personales no se usan en la prueba privada.";
+
 /// Margen para despedirse de Discord y terminar los envíos antes de guardar lo pendiente.
 const CLOSING: Duration = Duration::from_secs(3);
 
@@ -62,6 +68,8 @@ struct Gateway {
     vault: Option<Arc<Vault>>,
     /// Casos privados de soporte, con las mismas condiciones.
     cases: Option<Arc<CaseStore>>,
+    /// Funciones concedidas con `/acceso`, con las mismas condiciones.
+    grants: Option<Arc<AccessStore>>,
     /// Discord solo avisa quién entra y sale si la aplicación tiene habilitado ese permiso.
     sees_members: bool,
     /// Personas que todavía no aceptaron las reglas. Reciben el rol automático al hacerlo.
@@ -69,17 +77,19 @@ struct Gateway {
     safety: Safety,
 }
 
-/// Estado temporal de moderación. Se conserva al reconectar y nunca se escribe en el disco.
+/// Estado temporal de moderación y borradores de ajustes. Se conserva al reconectar y nunca se escribe en el disco.
 #[derive(Clone, Default)]
 struct Safety {
     antispam: Arc<AntiSpam>,
     warnings: Arc<Warnings>,
+    drafts: Arc<Drafts>,
 }
 
 impl Safety {
     async fn depart(&self, user: UserId) {
         self.antispam.depart(user);
         self.warnings.depart(user).await;
+        self.drafts.depart(user);
     }
 
     /// Retira los datos vencidos de forma periódica. No necesita una sesión.
@@ -159,9 +169,17 @@ impl Gateway {
             .filter(|_| matches!(self.mode, Mode::Public(_)))
     }
 
-    fn access(&self, capabilities: Capabilities) -> Access {
+    /// La prueba privada tampoco usa accesos concedidos.
+    fn grants(&self) -> Option<&AccessStore> {
+        self.grants
+            .as_deref()
+            .filter(|_| matches!(self.mode, Mode::Public(_)))
+    }
+
+    fn access(&self, capabilities: Capabilities, granted: Granted) -> Access {
         Access {
             capabilities,
+            granted,
             modules: self.store.status().modules,
         }
     }
@@ -184,12 +202,19 @@ impl Gateway {
 
     async fn on_command(&self, http: &Http, command: &CommandInteraction) {
         // Antes de esperar nada, para que la cuenta parta del momento del pedido.
+        let arrival = instance_report::millis(Timestamp::now());
         let received = now().max(0).unsigned_abs();
         let Some((operation, capabilities)) = translate::request(command, self.guild) else {
             return;
         };
         self.activity.observe(ActivityEvent::Command);
-        let reply = self.app.execute(operation, self.access(capabilities));
+        let mut granted = access_admin::granted(self.grants(), command, now());
+        if tickets::switches(command) {
+            // Una concesión permite atender los casos, no abrir ni cerrar el servicio.
+            granted.set(Function::Support, false);
+        }
+        let access = self.access(capabilities, granted);
+        let reply = self.app.execute(operation, access);
         if reply != Reply::Authorized {
             // Estas respuestas son inmediatas. Las acciones avisan antes que van a demorar.
             let features = self.features();
@@ -200,6 +225,7 @@ impl Gateway {
         if !acknowledged(command.defer_ephemeral(http)).await {
             return;
         }
+        let mut attachment = None;
         let result = match operation {
             Operation::Moderate(_) => moderation::run(http, command, self.guild).await,
             Operation::OwnBirthday => {
@@ -227,6 +253,48 @@ impl Gateway {
             {
                 Ok(PRIVATE_SAFETY.into())
             }
+            Operation::Diagnose | Operation::OwnAccess if matches!(self.mode, Mode::Private(_)) => {
+                Ok(PRIVATE_DIAGNOSTICS.into())
+            }
+            Operation::ManageAccess | Operation::OwnData
+                if matches!(self.mode, Mode::Private(_)) =>
+            {
+                Ok(PRIVATE_DATA.into())
+            }
+            Operation::ManageAccess => {
+                Ok(access_admin::run(command, self.guild, self.grants(), now()).await)
+            }
+            Operation::Info => info::run(http, command, self.guild).await,
+            Operation::OwnData => {
+                let sources = privacy::Sources {
+                    vault: self.vault.as_deref(),
+                    cases: self.desk(),
+                    access: self.grants(),
+                    warnings: &self.safety.warnings,
+                };
+                let (text, file) = privacy::run(command, self.guild, &sources, now()).await;
+                attachment = file;
+                Ok(text)
+            }
+            Operation::Draft => {
+                let roles = capabilities.configure_roles;
+                let (drafts, warning) = (&self.safety.drafts, self.warning());
+                let store = &self.store;
+                drafts
+                    .run(http, command, self.guild, store, roles, warning)
+                    .await
+            }
+            Operation::Diagnose => {
+                let instance = Instance {
+                    store: &self.store,
+                    sees_members: self.sees_members,
+                    birthdays: self.vault.is_some(),
+                    cases: self.desk().is_some(),
+                    grants: self.grants().map(|grants| grants.valid(now())),
+                };
+                Ok(diagnostics::run(http, command, self.guild, &instance, arrival).await)
+            }
+            Operation::OwnAccess => Ok(diagnostics::own_access(command, access)),
             Operation::AntiSpam => {
                 let antispam = &self.safety.antispam;
                 antispam.run(http, command, self.guild, &self.store).await
@@ -248,7 +316,11 @@ impl Gateway {
                 configure::run(http, command, self.guild, &self.store, &warning, birthdays).await
             }
         };
-        if let Err(error) = command.edit_response(http, self.edit(result)).await {
+        let mut answer = self.edit(result);
+        if let Some(file) = attachment {
+            answer = answer.new_attachment(file);
+        }
+        if let Err(error) = command.edit_response(http, answer).await {
             report("informar el resultado", error);
         }
     }
@@ -260,7 +332,7 @@ impl Gateway {
         let Some(role) = roles::from_button(&button.data.custom_id) else {
             return;
         };
-        let access = self.access(Capabilities::default());
+        let access = self.access(Capabilities::default(), Granted::NONE);
         if let Err(denial) = self.app.authorize_role(access) {
             let response = translate::refusal(denial, &self.mode);
             acknowledged(button.create_response(http, response)).await;
@@ -340,6 +412,11 @@ impl Gateway {
         }
         if let Some(cases) = self.desk()
             && let Err(error) = cases.depart(user.id).await
+        {
+            eprintln!("{error}");
+        }
+        if let Some(grants) = self.grants()
+            && let Err(error) = grants.take(Holder::Person(user.id.get()), None).await
         {
             eprintln!("{error}");
         }
@@ -427,6 +504,9 @@ pub async fn run(config: Config, store: Store) -> serenity::Result<()> {
             cases: open_cases(config.guild)
                 .inspect_err(|reason| eprintln!("{reason} Continúo sin el soporte privado."))
                 .ok(),
+            grants: open_grants(config.guild)
+                .inspect_err(|reason| eprintln!("{reason} Continúo sin los accesos concedidos."))
+                .ok(),
         },
         Mode::Private(_) => Private::default(),
     };
@@ -439,6 +519,7 @@ pub async fn run(config: Config, store: Store) -> serenity::Result<()> {
 struct Private {
     vault: Option<Arc<Vault>>,
     cases: Option<Arc<CaseStore>>,
+    grants: Option<Arc<AccessStore>>,
 }
 
 fn open_vault(guild: GuildId) -> Result<Arc<Vault>, &'static str> {
@@ -452,8 +533,32 @@ fn open_cases(guild: GuildId) -> Result<Arc<CaseStore>, &'static str> {
     CaseStore::open(&directory, guild, key).map(Arc::new)
 }
 
+fn open_grants(guild: GuildId) -> Result<Arc<AccessStore>, &'static str> {
+    let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
+    let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
+    AccessStore::open(&directory, guild, key).map(Arc::new)
+}
+
 fn now() -> i64 {
     Timestamp::now().unix_timestamp()
+}
+
+/// Retira los accesos vencidos, que ya no valen, y reintenta lo pendiente.
+async fn tidy_grants(grants: Option<&AccessStore>) -> Infallible {
+    let Some(grants) = grants else {
+        return std::future::pending().await;
+    };
+    let mut failing = false;
+    loop {
+        let result = grants.maintain(now()).await;
+        if let Err(error) = result
+            && !failing
+        {
+            eprintln!("{error}");
+        }
+        failing = result.is_err();
+        sleep(UPKEEP).await;
+    }
 }
 
 /// Retira los casos vencidos al iniciar y cada minuto. No necesita una sesión.
@@ -482,6 +587,13 @@ async fn save_pending(private: &Private) {
     {
         eprintln!(
             "Quedó sin guardar el borrado de casos de soporte. Revisá la carpeta de datos antes de volver a iniciar."
+        );
+    }
+    if let Some(grants) = &private.grants
+        && grants.maintain(now()).await.is_err()
+    {
+        eprintln!(
+            "Quedó sin guardar la baja de un acceso concedido. Al volver a iniciar, revisá /acceso listar."
         );
     }
     if let Some(vault) = &private.vault
@@ -565,7 +677,8 @@ async fn connect(
     };
     let tasks = async {
         let upkeep = tidy(private.cases.as_deref());
-        tokio::select! { never = publications => never, never = upkeep => never, never = safety.tidy(UPKEEP) => never }
+        let grants = tidy_grants(private.grants.as_deref());
+        tokio::select! { never = publications => never, never = upkeep => never, never = grants => never, never = safety.tidy(UPKEEP) => never }
     };
     tokio::pin!(tasks);
     let mut sees_members = true;
@@ -583,6 +696,7 @@ async fn connect(
                     store: store.clone(),
                     vault: private.vault.clone(),
                     cases: private.cases.clone(),
+                    grants: private.grants.clone(),
                     sees_members,
                     screening: Mutex::default(),
                     safety: safety.clone(),

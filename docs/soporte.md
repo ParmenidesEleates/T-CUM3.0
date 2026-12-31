@@ -4,7 +4,7 @@ Disponible en el Gateway en modo público desde la versión 0.5.0. Empieza desac
 
 ## Si necesitás ayuda
 
-Tu consulta será visible para vos y para **quienes tengan el permiso Gestionar servidor**. Quien controla el equipo del bot también puede acceder a los datos. Evitá enviar contraseñas, tokens u otros secretos.
+Tu consulta será visible para vos, para **quienes tengan el permiso Gestionar servidor** y para las personas o roles que la administración haya [autorizado a atender casos](accesos.md). Quien controla el equipo del bot también puede acceder a los datos. Evitá enviar contraseñas, tokens u otros secretos.
 
 1. Usá `/ticket abrir` con el mensaje. Conservá el número de caso. Con `/ticket listar` podés recuperarlo.
 2. Volvé a `/ticket ver` para consultar la última respuesta. Elegí una página para leer un mensaje anterior. Las respuestas son privadas. El bot no crea canales, no envía mensajes directos ni avisa cuando llega una respuesta.
@@ -13,7 +13,9 @@ Tu consulta será visible para vos y para **quienes tengan el permiso Gestionar 
 
 ## Si atendés consultas
 
-Con **Gestionar servidor** usá `/soporte activar` para habilitar el servicio. Revisá `/soporte pendientes` periódicamente. La lista no incluye textos. Elegí un caso y usá `/soporte ver`, `/soporte responder` o `/soporte cerrar`. Para pausar la recepción usá `/soporte desactivar`. La pausa impide abrir casos y agregar mensajes. La consulta, el cierre y el borrado de los casos propios se conservan.
+Con **Gestionar servidor** usá `/soporte activar` para habilitar el servicio. Revisá `/soporte pendientes` periódicamente. La lista no incluye textos. Elegí un caso y usá `/soporte ver`, `/soporte responder` o `/soporte cerrar`. Para delegar la atención sin dar ese permiso, la administración puede [conceder el acceso](accesos.md). Quien lo recibe lee y responde todos los casos vigentes, pero no puede activar ni desactivar el servicio.
+
+Para pausar la recepción usá `/soporte desactivar`. La pausa impide abrir casos y agregar mensajes. La consulta, el cierre y el borrado de los casos propios se conservan.
 
 ## Límites y conservación
 

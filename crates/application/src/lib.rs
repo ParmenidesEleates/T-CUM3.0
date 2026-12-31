@@ -2,10 +2,11 @@
 //! Contrato común. Cada adaptador verifica el origen y traduce sus permisos
 //! efectivos a capacidades antes de llamar a la aplicación.
 
+use access::{Function, Granted};
 use bot_core::Diagnostics;
 pub use bot_core::{
-    Snapshot, activity, antispam, calendar, community, drawing, event_time, modules, schedule,
-    support, warnings,
+    Snapshot, access, activity, antispam, calendar, community, diagnostics, drawing, event_time,
+    modules, schedule, support, warnings,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
@@ -45,6 +46,18 @@ pub enum Operation {
     Draw(DrawAction),
     /// Casos privados. El alcance separa a quien consulta de quien atiende.
     Support(Scope),
+    /// Explica por qué falla una función. Solo lee y nunca depende de un módulo.
+    Diagnose,
+    /// Cada persona consulta qué puede usar con sus propios permisos.
+    OwnAccess,
+    /// Conceder o quitar funciones a otras personas. Solo la administración.
+    ManageAccess,
+    /// Datos del servidor que cualquier miembro ya puede ver.
+    Info,
+    /// Cada persona consulta, descarga o borra lo que el bot guarda sobre ella.
+    OwnData,
+    /// Preparar varios ajustes juntos y aplicarlos después de revisarlos.
+    Draft,
 }
 
 impl Operation {
@@ -67,10 +80,27 @@ impl Operation {
             | Self::ManageModules
             | Self::ReadProtection
             | Self::MyWarnings
+            | Self::Diagnose
+            | Self::OwnAccess
+            | Self::ManageAccess
+            | Self::Info
+            | Self::OwnData
+            | Self::Draft
             // Durante una pausa hay que poder revisar y cancelar lo pendiente.
             | Self::Schedule(ScheduleAction::Agenda)
             // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
             | Self::Support(_) => None,
+        }
+    }
+
+    /// Función que la administración puede conceder a quien no gestiona el servidor.
+    pub const fn grantable(self) -> Option<Function> {
+        match self {
+            Self::Community(CommunityAction::Poll) => Some(Function::Polls),
+            Self::Draw(DrawAction::Raffle) => Some(Function::Raffles),
+            Self::Schedule(_) => Some(Function::Reminders),
+            Self::Support(Scope::Staff) => Some(Function::Support),
+            _ => None,
         }
     }
 }
@@ -103,6 +133,8 @@ pub struct Capabilities {
     pub configure_roles: bool,
     /// Módulos, protección, encuestas, recordatorios, sorteos y soporte.
     pub manage_community: bool,
+    /// Administración completa del servidor.
+    pub administer: bool,
 }
 
 impl Capabilities {
@@ -115,6 +147,9 @@ impl Capabilities {
             | Operation::ChooseRole
             | Operation::OwnBirthday
             | Operation::MyWarnings
+            | Operation::OwnAccess
+            | Operation::Info
+            | Operation::OwnData
             | Operation::Community(
                 CommunityAction::Dice | CommunityAction::Coin | CommunityAction::Pick,
             )
@@ -122,10 +157,13 @@ impl Capabilities {
             | Operation::Support(Scope::Personal) => true,
             Operation::ManageModules
             | Operation::ReadProtection
+            | Operation::Diagnose
+            | Operation::Draft
             | Operation::Community(CommunityAction::Poll)
             | Operation::Schedule(_)
             | Operation::Draw(DrawAction::Raffle)
             | Operation::Support(Scope::Staff) => self.manage_community,
+            Operation::ManageAccess => self.administer,
             Operation::Configure(Setting::Messages | Setting::Notices) => self.configure_messages,
             Operation::Configure(Setting::Roles) => self.configure_roles,
             Operation::ReadDiagnostics => self.inspect_runtime,
@@ -146,10 +184,12 @@ pub enum Denial {
     Paused(Module),
 }
 
-/// Lo que se sabe de una solicitud: los permisos de la persona y los módulos de su comunidad.
+/// Lo que se sabe de una solicitud: los permisos de la persona, lo que le concedieron y los
+/// módulos de su comunidad.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Access {
     pub capabilities: Capabilities,
+    pub granted: Granted,
     pub modules: Modules,
 }
 
@@ -157,7 +197,10 @@ impl Access {
     /// Única política, tanto para ejecutar una operación como para mostrarla.
     /// Quien no tiene permiso no se entera de qué está en pausa.
     pub fn check(self, operation: Operation) -> Result<(), Denial> {
-        if !self.capabilities.allows(operation) {
+        let granted = operation
+            .grantable()
+            .is_some_and(|function| self.granted.contains(function));
+        if !granted && !self.capabilities.allows(operation) {
             return Err(Denial::Forbidden);
         }
         match operation.module() {
@@ -237,7 +280,13 @@ impl Application {
             | Operation::Support(_)
             | Operation::AntiSpam
             | Operation::ReviewWarnings
-            | Operation::MyWarnings => Reply::Authorized,
+            | Operation::MyWarnings
+            | Operation::Diagnose
+            | Operation::OwnAccess
+            | Operation::ManageAccess
+            | Operation::Info
+            | Operation::OwnData
+            | Operation::Draft => Reply::Authorized,
         }
     }
 }
@@ -253,6 +302,7 @@ mod tests {
     fn with(capabilities: Capabilities) -> Access {
         Access {
             capabilities,
+            granted: Granted::NONE,
             modules: Modules::ALL_ENABLED,
         }
     }
@@ -266,9 +316,16 @@ mod tests {
         configure_messages: true,
         configure_roles: true,
         manage_community: true,
+        administer: true,
     };
 
-    const OPERATIONS: [Operation; 30] = [
+    const OPERATIONS: [Operation; 36] = [
+        ManageAccess,
+        Info,
+        OwnData,
+        Draft,
+        Diagnose,
+        OwnAccess,
         EventTime(TimeAction::Date),
         EventTime(TimeAction::Countdown),
         AntiSpam,
@@ -527,6 +584,8 @@ mod tests {
         for operation in [
             ManageModules,
             ReadProtection,
+            Diagnose,
+            Draft,
             Community(CommunityAction::Poll),
             Schedule(ScheduleAction::Create),
             Schedule(ScheduleAction::Agenda),
@@ -543,6 +602,9 @@ mod tests {
             Community(CommunityAction::Pick),
             Draw(DrawAction::Teams),
             Support(Scope::Personal),
+            OwnAccess,
+            Info,
+            OwnData,
         ] {
             assert_eq!(app.execute(operation, with(none)), Reply::Authorized);
         }
@@ -555,6 +617,7 @@ mod tests {
             modules.set(module, false);
             let access = Access {
                 capabilities: EVERYTHING,
+                granted: Granted::NONE,
                 modules,
             };
             let paused: &[Operation] = match module {
@@ -596,9 +659,51 @@ mod tests {
         modules.set(Module::Moderation, false);
         let access = Access {
             capabilities: Capabilities::default(),
+            granted: Granted::NONE,
             modules,
         };
         let reply = Application::default().execute(Moderate(Moderation::Ban), access);
         assert_eq!(reply, FORBIDDEN);
+    }
+
+    #[test]
+    fn a_grant_opens_only_its_function_and_respects_the_pause() {
+        for function in Function::ALL {
+            let mut granted = Granted::NONE;
+            granted.set(function, true);
+            let mut access = Access {
+                granted,
+                ..with(Capabilities::default())
+            };
+            let without = with(Capabilities::default());
+            for operation in OPERATIONS {
+                let opened = operation.grantable() == Some(function);
+                let expected = opened || without.check(operation).is_ok();
+                assert_eq!(access.check(operation).is_ok(), expected, "{operation:?}");
+            }
+            for module in Module::ALL {
+                access.modules.set(module, false);
+            }
+            let paused = access.check(Community(CommunityAction::Poll));
+            let expected = if function == Function::Polls {
+                Denial::Paused(Module::Polls)
+            } else {
+                Denial::Forbidden
+            };
+            assert_eq!(paused, Err(expected));
+        }
+    }
+
+    #[test]
+    fn only_the_administration_manages_access() {
+        let app = Application::default();
+        let mut manager = EVERYTHING;
+        manager.administer = false;
+        assert_eq!(app.execute(ManageAccess, with(manager)), FORBIDDEN);
+        assert_eq!(
+            app.execute(ManageAccess, with(EVERYTHING)),
+            Reply::Authorized
+        );
+        assert_eq!(ManageAccess.grantable(), None);
     }
 }

@@ -1,8 +1,8 @@
 # Política de privacidad de T-CUM3.0
 
-Vigente desde el 31 de diciembre de 2026 · [Términos de servicio](TERMS.md) · [Política de la versión 0.7.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.7.0/PRIVACY.md)
+Vigente desde el 31 de diciembre de 2026 · [Términos de servicio](TERMS.md) · [Política de la versión 0.8.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.8.0/PRIVACY.md)
 
-La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.8.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.9.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
 
 ## Qué datos recibe el bot
 
@@ -15,7 +15,10 @@ Cuando ejecutás un comando o presionás un botón del bot, [Discord envía una 
 | Página de ayuda o fecha, hora y desplazamiento UTC que indicás en las consultas de horarios | Preparar la respuesta privada. El bot no guarda esos parámetros ni programa avisos. |
 | Persona elegida en un comando de moderación, sus roles y el motivo | Comprobar la jerarquía de roles y pedir la acción a Discord. |
 | Lista de hasta 100 mensajes recientes del canal al usar `/limpiar` | Elegir qué mensajes borrar según su fecha, su autor y si están fijados. El bot no usa el contenido. |
-| Avisos de Discord cuando alguien entra, sale o cambia su perfil en el servidor, con sus datos de perfil y roles | Publicar la bienvenida o la despedida y dar el rol automático, si la administración los activó. Al recibir una salida se retiran los datos de cumpleaños, soporte, advertencias y seguimiento de ráfagas de esa persona. |
+| Avisos de Discord cuando alguien entra, sale o cambia su perfil en el servidor, con sus datos de perfil y roles | Publicar la bienvenida o la despedida y dar el rol automático, si la administración los activó. Al recibir una salida se retiran los datos de cumpleaños, soporte, accesos delegados, borradores, advertencias y seguimiento de ráfagas de esa persona. |
+| Función, canal y rol elegidos en `/diagnostico`, tus roles y los del bot, y los permisos del servidor y del canal | Explicar por qué falla una función. El bot consulta estos datos en el momento, responde en privado y no los guarda. |
+| Cuenta, rol o canal elegido en `/info` | Mostrar en privado datos que Discord envía con el pedido o que el bot consulta en el momento. No los guarda. |
+| Rol o persona, función, canal y vencimiento elegidos en `/acceso` | Permitir que alguien use una función sin gestionar el servidor. |
 | Rol elegido en un panel y tus roles actuales | Darte el rol o quitártelo. |
 | Tu día y mes de cumpleaños, si usás `/cumple guardar` | Publicar ese día un saludo que te menciona y que ve todo el canal. El bot no pide el año. |
 | Tiempo de actividad y totales de solicitudes aceptadas y denegadas, sesiones y reanudaciones | Mostrar diagnósticos agregados a quienes pueden gestionar el servidor. |
@@ -46,6 +49,10 @@ Este registro guarda solo el identificador y la hora del pedido. No incluye a la
 
 El estado del [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) se mantiene en memoria y no se incluye en las copias locales. Una reconexión del Gateway conserva ese estado.
 
+**Accesos concedidos.** La administración puede [conceder una función](docs/accesos.md) a un rol o a una persona. El bot guarda en un archivo cifrado el identificador del rol o de la persona, la función, el canal y el vencimiento. No guarda quién lo concedió. Los accesos de una persona vencen en 90 días como máximo y se borran al vencer, al quitarlos o al recibir el aviso de su salida. Si falla el disco, el acceso deja de valer enseguida y el bot vuelve a intentar el borrado. Si el proceso termina antes de guardarlo, el acceso puede reaparecer al reiniciar, hasta su vencimiento o hasta que la administración lo quite. Este archivo no se incluye en las copias que crea el bot.
+
+**Borradores.** `/configurar` relaciona en memoria tu cuenta con los ajustes que preparás, durante 15 minutos o hasta que los aplicás o se reinicia el proceso. Para poder revertir, recuerda los ajustes anteriores durante 24 horas, sin anotar quién los cambió.
+
 El bot procesa cada interacción en memoria mientras la atiende. Mantiene los contadores y, en modo privado, el identificador de la cuenta propietaria hasta que se cierra el proceso. Si el servidor pide aceptar reglas, recuerda en memoria el identificador de cada persona nueva hasta que las acepta, sale o se cierra el proceso. La consola muestra el estado de la conexión y errores generales. La aplicación conserva en disco los ajustes, los avisos pendientes, los casos de soporte y los cumpleaños que se detallan a continuación.
 
 La administración controla el equipo y la configuración local. Si opta por recordarlos, el lanzador de Windows guarda el ID del servidor y el token cifrado del bot en un archivo local hasta que la administración lo elimine o reemplace. En Linux, el instalador guarda el ID y el token cifrado con una clave del equipo hasta que se desinstala el bot. La [guía de instalación](docs/discord.md) explica cómo borrarlo. Nunca tenés que enviar tu contraseña ni un token personal para usar el bot.
@@ -54,7 +61,7 @@ El bot guarda en un archivo local los canales, roles, textos y módulos en pausa
 
 La agenda se guarda sin cifrar en el archivo de ajustes. Quienes tienen acceso al archivo pueden leer los avisos. En Discord, quienes pueden gestionar el servidor y usar los comandos en el canal pueden consultar y cancelar los pendientes de ese canal. El bot borra el aviso al cancelar o antes de intentar publicarlo. Si pasó más de una hora desde el horario previsto, lo elimina en la próxima revisión, incluso si el módulo está en pausa. Si el bot está apagado o falla el disco, el borrado puede demorarse hasta que el bot vuelva a funcionar y pueda guardar los cambios. Evitá incluir información sensible.
 
-Si abrís un [caso de soporte](docs/soporte.md), vos y quienes tengan permiso para gestionar el servidor pueden consultar su contenido. También puede acceder quien controla el equipo que aloja el bot. El archivo local se guarda cifrado por comunidad. Podés cerrar el caso o borrarlo con `/ticket borrar` incluso durante una pausa. Cerrar conserva el historial hasta que lo borres o se cumplan 30 días desde la apertura. Los casos vencidos dejan de mostrarse y se retiran durante la limpieza.
+Si abrís un [caso de soporte](docs/soporte.md), vos, quienes tengan permiso para gestionar el servidor y las personas o roles que la administración autorice pueden consultar su contenido. Quien recibe esa autorización también puede leer los casos anteriores que sigan vigentes. También puede acceder quien controla el equipo que aloja el bot. El archivo local se guarda cifrado por comunidad. Podés cerrar el caso o borrarlo con `/ticket borrar` incluso durante una pausa. Cerrar conserva el historial hasta que lo borres o se cumplan 30 días desde la apertura. Los casos vencidos dejan de mostrarse y se retiran durante la limpieza.
 
 El bot también intenta borrar los casos cuando recibe el aviso de salida del titular. Si está desconectado o no tiene acceso a los eventos de miembros, puede perderse ese aviso. Si falla el disco y el proceso termina antes de guardar una baja, el caso puede reaparecer al reiniciar. Si el bot no funciona en modo servidor o falta la clave, la limpieza queda pendiente. Podés pedir el borrado a la administración, que también gestiona las copias de seguridad.
 
@@ -76,6 +83,8 @@ La administración puede hacer [copias](docs/almacenamiento.md) de los ajustes, 
 
 **Mensaje privado a la administración del servidor de Discord donde se usa el bot.**
 
-Podés solicitar acceso, corrección o eliminación de tus datos y avisar de un incidente. Indicá el comando y la hora aproximada si sirven para identificar el caso. Evitá compartir información sensible o publicar detalles en GitHub. La administración revisará el pedido y te dirá qué datos conserva y qué medidas tomó. Para gestionar datos que solo conserva Discord, usá el [soporte de Discord](https://support.discord.com/hc/es/requests/new).
+Con `/privacidad resumen` consultás qué guarda el bot sobre vos. `/privacidad exportar` te entrega un archivo con tu cumpleaños, tus casos, tus accesos delegados y tus advertencias vigentes. Discord aloja ese archivo y lo muestra solo para vos, pero quien reciba el archivo o su enlace puede leerlo. `/privacidad borrar` elimina el cumpleaños, los casos y los accesos delegados, y te indica si alguna parte falló. Las advertencias vencen solas. Las copias que hizo la administración no cambian.
+
+A la administración también podés pedirle acceso, corrección o eliminación de tus datos y avisar de un incidente. Indicá el comando y la hora aproximada si sirven para identificar el caso. Evitá compartir información sensible o publicar detalles en GitHub. La administración revisará el pedido y te dirá qué datos conserva y qué medidas tomó. Para gestionar datos que solo conserva Discord, usá el [soporte de Discord](https://support.discord.com/hc/es/requests/new).
 
 Los cambios en el tratamiento de datos se reflejarán en esta página con su fecha de vigencia.

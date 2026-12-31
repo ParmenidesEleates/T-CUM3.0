@@ -17,15 +17,15 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
-const WELCOME: &str =
+pub const WELCOME: &str =
     "¡Bienvenido/a, {persona}! Ya sos parte de {servidor}. Pasá por las reglas y elegí tus roles.";
-const FAREWELL: &str = "{persona} se fue de {servidor}.";
+pub const FAREWELL: &str = "{persona} se fue de {servidor}.";
 const BIRTHDAY: &str = "🎂 ¡Feliz CUMpleaños, {personas}!";
 const ZONES: std::ops::RangeInclusive<i8> = -11..=13;
 const HOURS: std::ops::RangeInclusive<u8> = 0..=23;
 const CHANNELS: [ChannelType; 2] = [ChannelType::Text, ChannelType::News];
 const DEFAULT_HOUR: u8 = 9;
-const MAX_TEXT: u16 = 1000;
+pub const MAX_TEXT: u16 = 1000;
 const MAX_ROLES: usize = 10;
 
 fn role_name(number: usize) -> String {
@@ -149,7 +149,7 @@ enum Change {
     Disable,
 }
 
-fn text(value: &str) -> Option<String> {
+pub fn text(value: &str) -> Option<String> {
     // El límite registrado se aplica a lo que escribió la persona.
     if value.chars().count() > MAX_TEXT.into() {
         return None;
@@ -255,13 +255,13 @@ fn parse_activation(
     }
 }
 
-struct Server {
+pub struct Server {
     details: PartialGuild,
     bot: Member,
 }
 
 impl Server {
-    async fn load(
+    pub async fn load(
         http: &Http,
         guild: GuildId,
         command: &CommandInteraction,
@@ -273,7 +273,7 @@ impl Server {
         })
     }
 
-    async fn can_write(&self, http: &Http, channel: ChannelId) -> serenity::Result<bool> {
+    pub async fn can_write(&self, http: &Http, channel: ChannelId) -> serenity::Result<bool> {
         let Channel::Guild(channel) = http.get_channel(channel).await? else {
             return Ok(false);
         };
@@ -282,7 +282,7 @@ impl Server {
         Ok(channel.guild_id == self.details.id && granted.contains(needed))
     }
 
-    fn offerable(
+    pub fn offerable(
         &self,
         actor: &Member,
         role: RoleId,
@@ -292,7 +292,7 @@ impl Server {
     }
 }
 
-fn cannot_write(channel: ChannelId) -> String {
+pub fn cannot_write(channel: ChannelId) -> String {
     format!("No puedo escribir en <#{channel}>. Dame permiso para ver el canal y enviar mensajes.")
 }
 

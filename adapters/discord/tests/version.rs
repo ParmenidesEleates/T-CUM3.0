@@ -34,7 +34,16 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
         .collect();
     documented.sort_unstable();
     assert_eq!(names, documented);
-    assert_eq!(names.len(), 34);
+    assert_eq!(names.len(), 39);
+    let actions: usize = catalog
+        .iter()
+        .map(|entry| {
+            let options = entry["options"].as_array();
+            let actions = options.map_or(0, |all| all.iter().filter(|o| o["type"] == 1).count());
+            actions.max(1)
+        })
+        .sum();
+    assert_eq!(actions, 88);
     let reminder = catalog
         .iter()
         .find(|entry| entry["name"] == "recordatorio")

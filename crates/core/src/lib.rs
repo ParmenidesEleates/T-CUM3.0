@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reglas compartidas y diagnóstico, sin E/S ni protocolos de plataforma.
 
+pub mod access;
 pub mod activity;
 pub mod antispam;
 pub mod calendar;
 pub mod community;
+pub mod diagnostics;
 pub mod drawing;
 pub mod event_time;
 pub mod modules;

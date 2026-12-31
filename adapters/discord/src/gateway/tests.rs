@@ -60,6 +60,7 @@ fn gateway(auto_role: u64) -> Gateway {
         store: Store::fixed(configured(auto_role)),
         vault: None,
         cases: None,
+        grants: None,
         sees_members: true,
         screening: Mutex::default(),
         safety: Safety::default(),
@@ -398,6 +399,7 @@ async fn retrying_without_the_members_intent_keeps_the_same_instance() {
 
 fn only(vault: Arc<Vault>) -> Private {
     Private {
+        grants: None,
         vault: Some(vault),
         cases: None,
     }
@@ -579,6 +581,9 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
             "ping",
             "fecha",
             "cuenta-atras",
+            "acceso",
+            "privacidad",
+            "info",
             "cumple",
             "dado",
             "moneda",
@@ -1649,6 +1654,7 @@ async fn expired_cases_are_removed_at_the_start_and_departures_at_the_end() {
     assert_eq!(saved_cases(&dir, old).await, 1);
     let cases = cases_in(&dir);
     let private = Private {
+        grants: None,
         vault: None,
         cases: Some(cases.clone()),
     };
@@ -2061,6 +2067,7 @@ async fn expired_messages_are_removed_without_a_session() {
     let discord = Discord::start(moderated).await;
     let (antispam, time) = timed();
     let safety = Safety {
+        drafts: Arc::default(),
         antispam: Arc::new(antispam),
         warnings: Arc::default(),
     };
@@ -2098,4 +2105,231 @@ async fn expired_warnings_are_removed_without_a_session() {
     seconds.store(0, Ordering::SeqCst);
     let (text, _) = deferred(&gateway, &own).await;
     assert!(text.contains("No tenés advertencias"), "{text}");
+}
+
+/// Diagnostica con un Discord que cuenta las escrituras. Devuelve la única respuesta final.
+async fn diagnose(
+    gateway: &Gateway,
+    name: &str,
+    bot_position: u16,
+    actor: Permissions,
+    options: Value,
+) -> String {
+    let discord = Discord::start(move |method: &str, path: &str| match (method, path) {
+        ("GET", "/guilds/42") => {
+            let bot = Permissions::MANAGE_ROLES | Permissions::SEND_MESSAGES;
+            let seen = Permissions::VIEW_CHANNEL.bits();
+            let roles = [
+                role("42", 0, seen),
+                role("10", 5, 0),
+                role("20", 8, actor.bits()),
+                role("30", bot_position, bot.bits()),
+            ];
+            (200, fake::guild(&roles))
+        }
+        ("GET", "/guilds/42/members/101") => (200, fake::member("101", "30")),
+        ("GET", "/guilds/42/members/104") => (200, fake::member("104", "20")),
+        ("GET", "/channels/102") => (
+            200,
+            json!({
+                "id": "102", "type": 0, "name": "canal", "position": 0,
+                "guild_id": "42", "permission_overwrites": []
+            }),
+        ),
+        _ => respond(method, path),
+    })
+    .await;
+    discord.http.set_application_id(101.into());
+    // Discord envía el rol elegido junto al pedido.
+    let resolved = json!({"roles": {"10": role("10", 5, 0)}});
+    let data = json!({"options": options, "resolved": resolved});
+    let command = command(name, "268435488", data);
+    gateway.on_command(&discord.http, &command).await;
+    let changes = discord.changes();
+    // Solo la demora y la respuesta. Un diagnóstico no cambia nada en el servidor.
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert!(changes[0].contains("/callback") && changes[0].contains("\"flags\":64"));
+    assert!(changes[1].contains("/messages/@original"), "{changes:?}");
+    let body = changes[1].splitn(3, ' ').nth(2).unwrap();
+    let body: Value = serde_json::from_str(body.trim_end()).unwrap();
+    assert_eq!(body["allowed_mentions"]["parse"], json!([]));
+    body["content"].as_str().unwrap().to_owned()
+}
+
+fn panel_review() -> Value {
+    let options = json!([
+        {"name": "funcion", "type": 3, "value": "panel-roles"},
+        {"name": "rol", "type": 8, "value": "10"}
+    ]);
+    json!([{"name": "permisos", "type": 1, "options": options}])
+}
+
+const MANAGER: Permissions = Permissions::MANAGE_GUILD.union(Permissions::MANAGE_ROLES);
+
+#[tokio::test]
+async fn a_failing_role_panel_is_explained_and_counted_once() {
+    let mut gateway = gateway(10);
+    let text = diagnose(&gateway, "diagnostico", 5, MANAGER, panel_review()).await;
+    assert!(text.contains("1 problema"), "{text}");
+    assert!(text.contains("El rol del bot no supera a <@&10>"), "{text}");
+    let text = diagnose(&gateway, "diagnostico", 6, MANAGER, panel_review()).await;
+    assert!(text.contains("No encontré problemas en"), "{text}");
+    assert!(!text.contains("Sin verificar"), "{text}");
+
+    // El diagnóstico funciona aunque el módulo investigado esté en pausa.
+    let mut settings = configured(10);
+    settings.modules.set(Module::Roles, false);
+    gateway.store = Store::fixed(settings);
+    let text = diagnose(&gateway, "diagnostico", 6, MANAGER, panel_review()).await;
+    assert!(text.contains("está en pausa"), "{text}");
+
+    let access = gateway.access(
+        Capabilities {
+            inspect_runtime: true,
+            ..Capabilities::default()
+        },
+        Granted::NONE,
+    );
+    let Reply::Diagnostics(stats) = gateway.app.execute(Operation::ReadDiagnostics, access) else {
+        panic!("Se esperaba el diagnóstico de la instancia");
+    };
+    assert_eq!((stats.accepted, stats.denied), (4, 0));
+}
+
+#[tokio::test]
+async fn a_role_revoked_during_the_review_hides_the_result() {
+    let gateway = gateway(10);
+    let none = Permissions::empty();
+    let text = diagnose(&gateway, "diagnostico", 5, none, panel_review()).await;
+    assert!(text.contains("permisos actuales"), "{text}");
+    assert!(
+        !text.contains("<@&10>") && !text.contains("jerarquía"),
+        "{text}"
+    );
+    // Con acceso al servidor pero no a los roles, solo se nombra el permiso propio.
+    let only_guild = Permissions::MANAGE_GUILD;
+    let text = diagnose(&gateway, "diagnostico", 5, only_guild, panel_review()).await;
+    assert!(text.contains("No tenés permiso"), "{text}");
+    assert!(!text.contains("<@&10>"), "{text}");
+}
+
+#[tokio::test]
+async fn diagnostics_need_permission_and_a_public_gateway() {
+    let discord = Discord::start(respond).await;
+    let mut gateway = gateway(10);
+    let data = json!({"options": panel_review(), "resolved": {}});
+    let text = immediate(&gateway, &discord, &command("diagnostico", "0", data)).await;
+    assert!(text.contains("No tenés el permiso"), "{text}");
+
+    let own = json!([{"name": "comprobar", "type": 1, "options": []}]);
+    let text = diagnose(&gateway, "acceso", 6, MANAGER, own.clone()).await;
+    assert!(text.contains("`/panel-roles`") && text.contains("No comprueba al bot"));
+
+    gateway.mode = Mode::Private(UserId::new(104));
+    for (name, options) in [("diagnostico", panel_review()), ("acceso", own)] {
+        let text = diagnose(&gateway, name, 6, MANAGER, options).await;
+        assert!(text.contains(PRIVATE_DIAGNOSTICS), "{text}");
+    }
+}
+
+/// Pide algo sin permisos de gestión. Devuelve la respuesta, sea inmediata o demorada.
+async fn request_as(gateway: &Gateway, name: &str, permissions: &str, options: Value) -> String {
+    let discord = Discord::start(respond).await;
+    discord.http.set_application_id(101.into());
+    let resolved = json!({
+        "roles": {"20": role("20", 1, 0)},
+        "users": {"300": {"id": "300", "username": "ana"}}
+    });
+    let data = json!({"options": options, "resolved": resolved});
+    gateway
+        .on_command(&discord.http, &command(name, permissions, data))
+        .await;
+    discord.changes().join("\n")
+}
+
+fn action(name: &str, options: Value) -> Value {
+    json!([{"name": name, "type": 1, "options": options}])
+}
+
+#[tokio::test]
+async fn a_granted_function_works_until_it_is_removed() {
+    let dir = TestDir::new("accesos-gateway");
+    let mut gateway = gateway(10);
+    let grants = Arc::new(AccessStore::open(&dir, GUILD, [7; 32]).unwrap());
+    gateway.grants = Some(grants.clone());
+    gateway.cases = Some(Arc::new(CaseStore::open(&dir, GUILD, [7; 32]).unwrap()));
+    let refused = "No tenés el permiso";
+    let pending = action("pendientes", json!([]));
+    let give = json!([
+        {"name": "funcion", "type": 3, "value": "soporte"},
+        {"name": "rol", "type": 8, "value": "20"}
+    ]);
+    // Gestionar el servidor no alcanza para conceder.
+    for permissions in ["0", "32"] {
+        let text = request_as(
+            &gateway,
+            "acceso",
+            permissions,
+            action("asignar", give.clone()),
+        )
+        .await;
+        assert!(text.contains(refused), "{text}");
+    }
+    assert!(grants.current().entries().is_empty());
+    let text = request_as(&gateway, "acceso", "8", action("asignar", give.clone())).await;
+    assert!(text.contains("Acceso concedido"), "{text}");
+
+    // Quien hace el pedido no tiene roles. Una persona se delega aparte.
+    let text = request_as(&gateway, "soporte", "0", pending.clone()).await;
+    assert!(text.contains(refused), "{text}");
+    let holder = Holder::Person(104);
+    let given = grants.give(1.into(), holder, Function::Support, None, Some(1), now());
+    assert!(given.await.unwrap().is_ok());
+    let text = request_as(&gateway, "soporte", "0", pending.clone()).await;
+    assert!(!text.contains(refused), "{text}");
+    // Atender no permite abrir el servicio, configurar ni usar otras funciones.
+    for (name, options) in [
+        ("soporte", action("activar", json!([]))),
+        ("agenda", action("ver", json!([]))),
+        ("modulos", action("ver", json!([]))),
+        ("acceso", action("listar", json!([]))),
+        ("configurar", action("revisar", json!([]))),
+    ] {
+        let text = request_as(&gateway, name, "0", options).await;
+        assert!(text.contains(refused), "{name} {text}");
+    }
+    grants.take(holder, None).await.unwrap();
+    let text = request_as(&gateway, "soporte", "0", pending).await;
+    assert!(text.contains(refused), "{text}");
+}
+
+#[tokio::test]
+async fn leaving_the_server_removes_the_delegations() {
+    let dir = TestDir::new("accesos-salida");
+    let discord = Discord::start(respond).await;
+    let mut gateway = gateway(10);
+    let grants = Arc::new(AccessStore::open(&dir, GUILD, [7; 32]).unwrap());
+    gateway.grants = Some(grants.clone());
+    for holder in [Holder::Person(300), Holder::Role(300)] {
+        let given = grants.give(1.into(), holder, Function::Polls, None, Some(1), now());
+        assert!(given.await.unwrap().is_ok());
+    }
+    let user = joining(false, false).user;
+    gateway.on_leave(&discord.http, GUILD, &user).await;
+    // Un rol con el mismo número no se toca.
+    let left = grants.current();
+    assert!(left.entries().len() == 1 && left.entries()[0].holder == Holder::Role(300));
+}
+
+#[tokio::test]
+async fn personal_data_is_only_attached_when_request_as() {
+    let gateway = gateway(10);
+    let text = request_as(&gateway, "privacidad", "0", action("exportar", json!([]))).await;
+    assert!(text.contains("mis-datos.json"), "{text}");
+    assert!(text.contains("\"cuenta\": \"104\""), "{text}");
+    let text = request_as(&gateway, "privacidad", "0", action("resumen", json!([]))).await;
+    assert!(text.contains("no disponible en esta instalación"), "{text}");
+    assert!(!text.contains("mis-datos.json"), "{text}");
+    let text = request_as(&gateway, "info", "0", action("bot", json!([]))).await;
+    assert!(text.contains("T-CUM3.0"), "{text}");
 }

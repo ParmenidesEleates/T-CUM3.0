@@ -8,10 +8,13 @@ use serenity::all::{
     CommandDataOptionValue, CommandInteraction, CommandOptionType, CreateCommandOption,
 };
 
-use crate::settings::Store;
+use crate::{
+    settings::{Settings, Store},
+    translate,
+};
 
 // Las claves se guardan en disco. Las etiquetas del menú se pueden traducir.
-fn describe(module: Module) -> (&'static str, &'static str) {
+pub fn describe(module: Module) -> (&'static str, &'static str) {
     match module {
         Module::Moderation => ("moderacion", "Moderación"),
         Module::Notices => ("avisos", "Bienvenida y despedida"),
@@ -69,12 +72,34 @@ pub fn options() -> Vec<CreateCommandOption> {
         ),
         change("activar", "Habilitá un módulo."),
         change("desactivar", "Pausá un módulo sin borrar sus ajustes."),
+        change("simular", "Consultá qué se detendría al pausar un módulo."),
+        CreateCommandOption::new(
+            CommandOptionType::SubCommand,
+            "dependencias",
+            "Consultá qué necesita cada módulo.",
+        ),
+        CreateCommandOption::new(
+            CommandOptionType::SubCommand,
+            "restablecer",
+            "Volvé a activar todos los módulos.",
+        )
+        .add_sub_option(
+            CreateCommandOption::new(
+                CommandOptionType::Boolean,
+                "confirmar",
+                "Elegí verdadero para activarlos.",
+            )
+            .required(true),
+        ),
     ]
 }
 
 enum Action {
     Show,
     Set(Module, bool),
+    Simulate(Module),
+    Dependencies,
+    Reset(bool),
 }
 
 fn parse(command: &CommandInteraction) -> Option<Action> {
@@ -89,11 +114,20 @@ fn parse(command: &CommandInteraction) -> Option<Action> {
     };
     match (action.name.as_str(), args.as_slice()) {
         ("ver", []) => Some(Action::Show),
-        ("activar" | "desactivar", [option]) if option.name == "modulo" => {
+        ("dependencias", []) => Some(Action::Dependencies),
+        ("restablecer", [option]) if option.name == "confirmar" => match option.value {
+            CommandDataOptionValue::Boolean(confirmed) => Some(Action::Reset(confirmed)),
+            _ => None,
+        },
+        ("activar" | "desactivar" | "simular", [option]) if option.name == "modulo" => {
             let CommandDataOptionValue::String(key) = &option.value else {
                 return None;
             };
-            Some(Action::Set(resolve(key)?, action.name == "activar"))
+            let module = resolve(key)?;
+            Some(match action.name.as_str() {
+                "simular" => Action::Simulate(module),
+                name => Action::Set(module, name == "activar"),
+            })
         }
         _ => None,
     }
@@ -117,8 +151,80 @@ fn overview(modules: Modules, can_save: bool) -> String {
     output
 }
 
+/// Lo que hace falta para que un módulo funcione, además de estar activo.
+fn requirement(module: Module) -> &'static str {
+    match module {
+        Module::Moderation => {
+            "permisos del bot para cada sanción y un rol superior al de la persona"
+        }
+        Module::Notices => "**Server Members Intent**, carpeta de datos y permiso para escribir",
+        Module::Roles => {
+            "**Gestionar roles** y un rol superior. El automático también usa **Server Members Intent** y la carpeta de datos"
+        }
+        Module::Polls => "permisos para escribir y crear encuestas en el canal",
+        Module::Utilities => "nada más",
+        Module::Draws => "permiso para escribir, solo en los sorteos",
+        Module::Reminders => "carpeta de datos y permiso para escribir",
+    }
+}
+
+fn dependencies() -> String {
+    let mut text = String::from("**Qué necesita cada módulo**");
+    for module in Module::ALL {
+        text.push_str(&format!(
+            "\n{} · {}",
+            describe(module).1,
+            requirement(module)
+        ));
+    }
+    text + "\nNingún módulo depende de otro. Comprobá el estado con `/diagnostico modulos`."
+}
+
+/// Lo que cambiaría al pausar, sin cambiar nada.
+fn simulate(module: Module, settings: &Settings) -> String {
+    let name = describe(module).1;
+    if !settings.modules.enabled(module) {
+        return format!("**{name}** ya está en pausa. No cambié nada.");
+    }
+    let commands: Vec<_> = translate::commands_of(module)
+        .map(|command| format!("`/{command}`"))
+        .collect();
+    let effect = match module {
+        Module::Moderation => {
+            "El antispam deja de actuar. Las sanciones y advertencias vigentes siguen.".into()
+        }
+        Module::Notices => "Nadie recibe bienvenida ni despedida.".into(),
+        Module::Roles => {
+            "No se entregan roles y los botones ya publicados dejan de responder.".into()
+        }
+        Module::Polls => "Las encuestas publicadas siguen abiertas.".into(),
+        Module::Utilities | Module::Draws => "No hay nada pendiente que se pierda.".into(),
+        Module::Reminders => format!(
+            "Hay {} avisos pendientes. Los que venzan durante la pausa se pierden si pasa más de una hora. `/agenda` sigue disponible.",
+            settings.reminders.entries().len()
+        ),
+    };
+    format!(
+        "**Si pausás {name}**\nDejan de funcionar: {}\n{effect}\nLos ajustes se conservan. No cambié nada.",
+        commands.join(", ")
+    )
+}
+
 pub async fn run(command: &CommandInteraction, store: &Store) -> String {
     match parse(command) {
+        Some(Action::Dependencies) => dependencies(),
+        Some(Action::Simulate(module)) => simulate(module, &store.get().await),
+        Some(Action::Reset(false)) => {
+            "No cambié nada. Para confirmar, elegí verdadero en `confirmar`.".into()
+        }
+        Some(Action::Reset(true)) => {
+            match store.change(|s| s.modules = Modules::ALL_ENABLED).await {
+                Ok(()) => {
+                    "Listo. Todos los módulos están activos. Los demás ajustes no cambiaron.".into()
+                }
+                Err(error) => error.into(),
+            }
+        }
         Some(Action::Show) => overview(store.status().modules, store.can_save()),
         Some(Action::Set(module, enabled)) => {
             match store.change(|s| s.modules.set(module, enabled)).await {
@@ -266,5 +372,45 @@ mod tests {
         assert_eq!(store.status().modules, Modules::ALL_ENABLED);
         let shown = run(&request("ver", json!([])), &store).await;
         assert!(shown.contains("Roles automáticos y paneles · activo"));
+    }
+
+    #[tokio::test]
+    async fn simulating_changes_nothing_and_names_what_would_stop() {
+        let dir = TestDir::new("modulos-simular");
+        let store = Store::at(Some(&dir), GuildId::new(42)).unwrap();
+        for m in Module::ALL {
+            let text = run(&request("simular", json!([module(describe(m).0)])), &store).await;
+            assert!(text.contains(describe(m).1), "{text}");
+            assert!(text.contains("`/"), "{text}");
+        }
+        let roles = run(&request("simular", json!([module("roles")])), &store).await;
+        assert!(roles.contains("`/panel-roles`") && !roles.contains("`/banear`"));
+        let needs = run(&request("dependencias", json!([])), &store).await;
+        assert_eq!(needs.matches(" · ").count(), Module::ALL.len(), "{needs}");
+        assert!(needs.encode_utf16().count() < 1500);
+        assert!(!dir.join("ajustes-42.json").exists());
+    }
+
+    #[tokio::test]
+    async fn resetting_needs_confirmation_and_keeps_the_other_settings() {
+        let dir = TestDir::new("modulos-restablecer");
+        let store = Store::at(Some(&dir), GuildId::new(42)).unwrap();
+        let change = store.change(|settings| {
+            settings.auto_role = Some(77.into());
+            for m in Module::ALL {
+                settings.modules.set(m, false);
+            }
+        });
+        change.await.unwrap();
+        let confirm = |value: Value| json!([{"type": 5, "name": "confirmar", "value": value}]);
+        for options in [json!([]), confirm(json!(false))] {
+            run(&request("restablecer", options), &store).await;
+            assert!(!store.status().modules.enabled(Module::Roles));
+        }
+        let text = run(&request("restablecer", confirm(json!(true))), &store).await;
+        assert!(text.starts_with("Listo."), "{text}");
+        let settings = store.get().await;
+        assert_eq!(settings.modules, Modules::ALL_ENABLED);
+        assert_eq!(settings.auto_role.unwrap().get(), 77);
     }
 }

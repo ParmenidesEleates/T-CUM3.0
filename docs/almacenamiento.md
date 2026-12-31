@@ -9,8 +9,9 @@ El bot guarda los datos de cada servidor en su [carpeta local](bienvenida.md#dó
 | `ajustes-ID.json` | Canales, roles, textos, módulos en pausa y agenda | **Sin cifrar** |
 | `cumples-ID.bin` | [Cumpleaños](cumpleanos.md) | Cifrado con la clave de datos |
 | `soporte-ID.bin` | [Casos de soporte](soporte.md) | Cifrado con la clave de datos |
+| `accesos-ID.bin` | [Accesos concedidos](accesos.md) | Cifrado con la clave de datos. **No se copia** |
 
-Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de esos tres y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
+Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de los tres primeros y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen los accesos concedidos, la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
 
 ## Antes de empezar
 
@@ -70,6 +71,7 @@ El comando termina con el código 0 si la operación se completó y con otro có
 3. Copiá los archivos recuperados a la carpeta de datos. No cambies las credenciales que haya en ella.
 4. Comprobá que la instalación use la misma clave de datos que la copia. Otra clave no abre los archivos cifrados.
 5. Iniciá el bot y revisá los ajustes con los comandos de administración. Si algo falla, detenelo y devolvé los archivos anteriores a su lugar.
+6. Revisá `/acceso listar`. Si recuperaste los datos en otra carpeta, volvé a conceder los accesos que sigan haciendo falta.
 
 En un servicio de Linux, los archivos deben conservar el propietario y los permisos de los que reemplazan.
 
