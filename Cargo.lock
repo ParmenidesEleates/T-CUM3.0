@@ -75,18 +75,18 @@ dependencies = [
 
 [[package]]
 name = "bot-application"
-version = "0.9.0-dev"
+version = "0.9.0"
 dependencies = [
  "bot-core",
 ]
 
 [[package]]
 name = "bot-core"
-version = "0.9.0-dev"
+version = "0.9.0"
 
 [[package]]
 name = "bot-discord"
-version = "0.9.0-dev"
+version = "0.9.0"
 dependencies = [
  "bot-application",
  "bot-storage",
@@ -107,14 +107,14 @@ dependencies = [
 
 [[package]]
 name = "bot-local"
-version = "0.9.0-dev"
+version = "0.9.0"
 dependencies = [
  "bot-application",
 ]
 
 [[package]]
 name = "bot-storage"
-version = "0.9.0-dev"
+version = "0.9.0"
 
 [[package]]
 name = "bumpalo"
