@@ -164,7 +164,9 @@ impl Admissions {
 
     /// La plataforma confirmó el acceso. No hace falta recordar nada más.
     pub fn admitted(&mut self, person: u64) -> bool {
-        self.undelivered(person) | self.queue.depart(person, i64::MAX)
+        self.undelivered(person)
+            | self.queue.depart(person, i64::MAX)
+            | forget(&mut self.refused, |other, _| other != person)
     }
 
     /// La plataforma rechazó la entrega. Un pedido en espera sigue ahí.

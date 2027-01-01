@@ -71,7 +71,7 @@ Si el bot sabe que alguien quitó el rol durante el plazo, cancela la tarea. Tam
 1. Sin `confirmar`, muestra a cuántas personas alcanza y no cambia nada.
 2. Para aplicarlo, repetí el mismo comando con `confirmar:True` antes de dos minutos.
 
-Se aplica solo a las personas de la vista previa, hasta 100 por orden y sin bots. Antes de cada cambio vuelve a comprobar que la persona cumpla las condiciones. Omite a quienes tengan un rol incompatible o no hayan aceptado las reglas en Discord. Se detiene si fallan tres cambios, si perdés el permiso o si el rol deja de ser seguro, e informa cuántos cambios hizo. Revisa hasta 10 000 miembros. Lo que quitó o dio no se deshace solo.
+Se aplica solo a las personas de la vista previa, hasta 100 por orden y sin bots. Antes de cada cambio vuelve a comprobar que la persona cumpla las condiciones. Omite a quienes tengan un rol incompatible o no hayan aceptado las reglas en Discord. Los requisitos y los máximos de los paneles no se aplican, porque la decisión la toma el equipo. Se detiene si fallan tres cambios. Al empezar y cada diez personas comprueba que conserves el permiso y que el rol siga siendo seguro. Si no, también se detiene. Al final informa cuántos cambios hizo. Revisa hasta 10 000 miembros. Lo que quitó o dio no se deshace solo.
 
 ## Pausas, datos y copias
 

@@ -91,6 +91,18 @@ fn an_unconfirmed_delivery_keeps_the_request_until_it_is_confirmed() {
 }
 
 #[test]
+fn access_forgets_an_earlier_refusal() {
+    let mut desk = Admissions::default();
+    let id = desk.ask(300, NOW).unwrap();
+    desk.refuse(id, NOW);
+    let other = desk.ask(301, NOW).unwrap();
+    desk.refuse(other, NOW);
+    assert!(desk.admitted(300));
+    let (refused, _) = desk.notes();
+    assert_eq!(refused, [(301, NOW)]);
+}
+
+#[test]
 fn departures_forget_one_person_and_everything_expires() {
     let mut desk = Admissions::default();
     for person in [300, 301] {

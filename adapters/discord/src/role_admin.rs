@@ -1018,7 +1018,7 @@ impl<'a> Desk<'a> {
                 Sent::Refused => rejected += 1,
                 Sent::Lost => lost += 1,
             }
-            if lost == MAX_FAILURES || rejected == MAX_FAILURES {
+            if lost + rejected == MAX_FAILURES {
                 stopped = Some("Discord falló varias veces.");
                 break;
             }

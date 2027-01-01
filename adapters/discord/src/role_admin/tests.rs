@@ -260,6 +260,25 @@ async fn a_batch_has_a_limit_expires_and_reports_partial_failures() {
 }
 
 #[tokio::test]
+async fn a_batch_adds_up_different_failures() {
+    let mut world = World::new("lote-mixto").await;
+    for id in 1000..1010 {
+        world.model().people.insert(id, person(&[13]));
+    }
+    world
+        .send("roles", "lote", batch("dar", 10, 13, false))
+        .await;
+    world.model().forced = [(1000, 500), (1001, 403), (1002, 500)]
+        .map(|(id, status)| (format!("PUT /guilds/42/members/{id}/"), status, false))
+        .to_vec();
+    let answer = world
+        .send("roles", "lote", batch("dar", 10, 13, true))
+        .await;
+    assert!(answer.contains("a 0 de 10"), "{answer}");
+    assert!(answer.contains("7: no llegué"), "{answer}");
+}
+
+#[tokio::test]
 async fn a_batch_stops_if_the_role_becomes_powerful() {
     let mut world = World::new("lote-escalado").await;
     world.model().people.insert(300, person(&[13]));
