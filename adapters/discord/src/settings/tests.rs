@@ -192,6 +192,15 @@ fn settings_that_cannot_be_kept_whole_are_refused_untouched() {
         r#"{"birthdays":{"channel":"1","text":"a","hour":9,"offset":0,"dato-privado":1}}"#,
         r#"{"reminders":[{"id":"1","channel":"7","due":1,"text":"a","dato-privado":1}]}"#,
         r#"{"version":1,"guild":"42","disabled_modules":["dato-privado"]}"#,
+        // Lo que solo existe desde el formato 2, o fuera de sus márgenes.
+        r#"{"version":1,"guild":"42","antispam":{"roles":["7"]}}"#,
+        r#"{"antispam":{"roles":["7"]}}"#,
+        r#"{"version":2,"guild":"42","dato-privado":1}"#,
+        r#"{"version":2,"guild":"42","antispam":{"dato-privado":1}}"#,
+        r#"{"version":2,"guild":"42","antispam":{"roles":["7","7"]}}"#,
+        r#"{"version":2,"guild":"42","antispam":{"limits":[{"channel":"1","messages":0,"seconds":10}]}}"#,
+        r#"{"version":2,"guild":"42","antispam":{"limits":[{"channel":"1","messages":5,"seconds":5},{"channel":"1","messages":6,"seconds":5}]}}"#,
+        r#"{"version":2,"guild":"42","automod":[{"observed":true}]}"#,
         // La raíz tiene que ser un único objeto.
         "",
         "null",
@@ -201,7 +210,7 @@ fn settings_that_cannot_be_kept_whole_are_refused_untouched() {
     ];
     let cases = damaged.map(|data| (data, DAMAGED)).into_iter().chain([
         (r#"{"version":0,"guild":"42"}"#, VERSIONED),
-        (r#"{"version":2,"guild":"42","dato-privado":1}"#, VERSIONED),
+        (r#"{"version":3,"guild":"42","dato-privado":1}"#, VERSIONED),
         (r#"{"version":1,"guild":"43"}"#, FOREIGN),
     ]);
     for (data, reason) in cases {
@@ -224,4 +233,48 @@ async fn a_copy_under_another_name_is_refused_once_it_has_an_identity() {
     fs::copy(dir.join("ajustes-42.json"), dir.join("ajustes-43.json")).unwrap();
     let error = Store::at(Some(&dir), GuildId::new(43)).err();
     assert_eq!(error, Some(FOREIGN));
+}
+
+/// Un archivo como los que escribe la versión 0.11.0.
+const ELEVEN: &str = r#"{"version":1,"guild":"42","disabled_modules":[],"reminders":[],"welcome":null,"farewell":null,"auto_role":"7","birthdays":null}"#;
+
+#[tokio::test]
+async fn the_new_format_is_only_used_when_it_has_something_new() {
+    let dir = TestDir::new("formato");
+    let file = dir.join("ajustes-42.json");
+    fs::write(&file, ELEVEN).unwrap();
+    let open = || Store::at(Some(&dir), GuildId::new(42)).unwrap();
+    let store = open();
+    let before = store.get().await;
+    assert_eq!(before.auto_role, Some(RoleId::new(7)));
+    assert_eq!(fs::read_to_string(&file).unwrap(), ELEVEN);
+    // Sin reglas nuevas, la versión anterior todavía puede leerlo.
+    let role = |id| move |settings: &mut Settings| settings.auto_role = Some(RoleId::new(id));
+    store.change(role(8)).await.unwrap();
+    let mut expected: Value = serde_json::from_str(ELEVEN).unwrap();
+    expected["auto_role"] = "8".into();
+    assert_eq!(json(&file), expected);
+
+    let policy = Policy {
+        roles: vec![RoleId::new(20)],
+        ..Policy::default()
+    };
+    let old = store.policy();
+    store.change(role(9)).await.unwrap();
+    assert!(Arc::ptr_eq(&old, &store.policy()));
+    let next = Arc::new(policy);
+    store
+        .change(|settings| settings.antispam = next.clone())
+        .await
+        .unwrap();
+    assert!(Arc::ptr_eq(&next, &store.policy()));
+    assert_eq!(json(&file)["version"], 2);
+    let reopened = open();
+    assert_eq!(reopened.get().await, store.get().await);
+    assert_eq!(*reopened.policy(), *next);
+    store
+        .change(|settings| settings.antispam = Arc::default())
+        .await
+        .unwrap();
+    assert_eq!(json(&file)["version"], 1);
 }

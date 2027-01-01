@@ -12,6 +12,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serenity::all::{ChannelId, GuildId, RoleId};
 use tokio::sync::{Mutex, watch};
 
+use crate::{
+    antispam::policy::Policy,
+    automod::{self, native::Saved},
+};
+
 #[cfg(test)]
 mod tests;
 
@@ -47,9 +52,16 @@ pub struct Settings {
     pub farewell: Option<Notice>,
     pub auto_role: Option<RoleId>,
     pub birthdays: Option<Greeting>,
+    /// Límites y exclusiones del antispam. La vigilancia no se guarda.
+    pub antispam: Arc<Policy>,
+    /// Reglas nativas que creó el bot, como las dejó.
+    pub automod: Arc<Vec<Saved>>,
 }
 
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
+/// Formato sin límites del antispam ni reglas nativas. Se sigue usando mientras no haya ninguno,
+/// para que una versión anterior pueda leerlo.
+const PREVIOUS: u64 = 1;
 
 /// Se lee antes que el resto, para distinguir un formato posterior de un archivo dañado.
 #[derive(Deserialize)]
@@ -75,6 +87,21 @@ struct Document {
     farewell: Option<Notice>,
     auto_role: Option<RoleId>,
     birthdays: Option<Greeting>,
+    #[serde(skip_serializing_if = "is_default")]
+    antispam: Policy,
+    #[serde(skip_serializing_if = "is_default")]
+    automod: Vec<Saved>,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+impl Document {
+    /// Lo que solo existe desde el formato 2.
+    fn is_extended(&self) -> bool {
+        !(is_default(&self.antispam) && is_default(&self.automod))
+    }
 }
 
 /// Un `null` explícito no equivale a un campo ausente.
@@ -90,7 +117,10 @@ fn decode(data: &[u8], guild: GuildId) -> Result<Settings, &'static str> {
         return Err(DAMAGED);
     }
     let header: Header = serde_json::from_slice(data).map_err(|_| DAMAGED)?;
-    if header.version.is_some_and(|version| version != VERSION) {
+    if header
+        .version
+        .is_some_and(|version| !(PREVIOUS..=VERSION).contains(&version))
+    {
         return Err(VERSIONED);
     }
     let document: Document = serde_json::from_slice(data).map_err(|_| DAMAGED)?;
@@ -101,6 +131,13 @@ fn decode(data: &[u8], guild: GuildId) -> Result<Settings, &'static str> {
         (Some(_), Some(_)) => return Err(FOREIGN),
         _ => return Err(DAMAGED),
     }
+    if document.is_extended()
+        && (document.version != Some(VERSION)
+            || !document.antispam.is_valid()
+            || !automod::are_valid(&document.automod))
+    {
+        return Err(DAMAGED);
+    }
     Ok(Settings {
         modules: document.disabled_modules,
         reminders: document.reminders,
@@ -108,6 +145,8 @@ fn decode(data: &[u8], guild: GuildId) -> Result<Settings, &'static str> {
         farewell: document.farewell,
         auto_role: document.auto_role,
         birthdays: document.birthdays,
+        antispam: Arc::new(document.antispam),
+        automod: Arc::new(document.automod),
     })
 }
 
@@ -120,9 +159,11 @@ fn encode(settings: &Settings, guild: GuildId) -> serde_json::Result<Vec<u8>> {
         farewell,
         auto_role,
         birthdays,
+        antispam,
+        automod,
     } = settings.clone();
-    serde_json::to_vec_pretty(&Document {
-        version: Some(VERSION),
+    let mut document = Document {
+        version: Some(PREVIOUS),
         guild: Some(guild),
         disabled_modules: modules,
         reminders,
@@ -130,7 +171,13 @@ fn encode(settings: &Settings, guild: GuildId) -> serde_json::Result<Vec<u8>> {
         farewell,
         auto_role,
         birthdays,
-    })
+        antispam: Arc::unwrap_or_clone(antispam),
+        automod: Arc::unwrap_or_clone(automod),
+    };
+    if document.is_extended() {
+        document.version = Some(VERSION);
+    }
+    serde_json::to_vec_pretty(&document)
 }
 
 pub const UNSAVED: &str = "Esta instalación no puede guardar ajustes. Definí BOT_DATA_DIR.";
@@ -159,6 +206,8 @@ pub struct Store {
     current: Arc<Mutex<Settings>>,
     /// Copia del último estado guardado. El disco nunca la retiene.
     status: Arc<watch::Sender<Status>>,
+    /// Lo mismo para el antispam, que lo consulta en cada mensaje.
+    policy: Arc<watch::Sender<Arc<Policy>>>,
 }
 
 /// `STATE_DIRECTORY` es la carpeta privada que systemd asigna al servicio.
@@ -189,6 +238,7 @@ impl Store {
         Self {
             file,
             status: Arc::new(watch::Sender::new(Status::from(&settings))),
+            policy: Arc::new(watch::Sender::new(settings.antispam.clone())),
             current: Arc::new(Mutex::new(settings)),
         }
     }
@@ -206,6 +256,11 @@ impl Store {
     /// Último estado guardado, sin esperar a un cambio en curso.
     pub fn status(&self) -> Status {
         *self.status.borrow()
+    }
+
+    /// Último antispam guardado. Es el mismo puntero mientras no cambie.
+    pub fn policy(&self) -> Arc<Policy> {
+        self.policy.borrow().clone()
     }
 
     pub async fn get(&self) -> Settings {
@@ -240,6 +295,7 @@ impl Store {
             .map_err(|_| "No pude guardar los ajustes en el equipo del bot.")?;
         // Se publica con los ajustes todavía retenidos, para conservar el orden de los cambios.
         self.status.send_replace(Status::from(&next));
+        self.policy.send_replace(next.antispam.clone());
         *current = next;
         Ok(result)
     }

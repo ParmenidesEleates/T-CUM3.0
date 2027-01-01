@@ -191,7 +191,7 @@ fn simulate(module: Module, settings: &Settings) -> String {
         .collect();
     let effect = match module {
         Module::Moderation => {
-            "El antispam deja de actuar. Las sanciones y advertencias vigentes siguen. Los baneos temporales pueden prolongarse hasta reactivar el módulo. Los canales se siguen restaurando.".into()
+            "El antispam deja de actuar. Las sanciones y advertencias vigentes siguen. Los baneos temporales pueden prolongarse hasta reactivar el módulo. Los canales se siguen restaurando. Las reglas de AutoMod activas siguen funcionando en Discord.".into()
         }
         Module::Notices => "Nadie recibe bienvenida ni despedida.".into(),
         Module::Roles => {
@@ -235,7 +235,8 @@ pub async fn run(command: &CommandInteraction, store: &Store) -> String {
                         describe(module).1
                     );
                     if !enabled && module == Module::Moderation {
-                        text.push_str(" Los baneos temporales pueden prolongarse hasta reactivar el módulo. Revisá `/moderacion pendientes`.");
+                        text.push_str(" Los baneos temporales pueden prolongarse hasta reactivar el módulo. Revisá `/moderacion pendientes`. ");
+                        text.push_str(crate::automod::STILL_ACTIVE);
                     }
                     text
                 }

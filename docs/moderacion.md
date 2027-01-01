@@ -10,8 +10,9 @@ Para las acciones de esta tabla, tanto el bot como quien las usa necesitan el pe
 | `/banear` | persona o ID, motivo, mensajes recientes a borrar | Banear miembros |
 | `/desbanear` | ID, motivo | Banear miembros |
 | `/limpiar` | cantidad de 1 a 100, persona, motivo | Gestionar mensajes |
+| `/purga` | filtros, intervalo y cantidad, con [vista previa](reglas.md#borrar-solo-lo-que-revisaste) | Gestionar mensajes y Leer el historial de mensajes |
 
-Para guardar un caso de cada sanción, con su motivo y su resultado, activá el [historial](historial.md).
+Para guardar un caso de cada sanción, con su motivo y su resultado, activá el [historial](historial.md). Para que Discord bloquee palabras, invitaciones, enlaces o menciones, configurá [reglas de AutoMod](reglas.md#reglas-de-automod).
 
 ## Antispam y advertencias
 
@@ -24,7 +25,8 @@ Necesitás **Gestionar servidor** y **Gestionar mensajes** en el canal. Empezá 
 1. Ejecutá `/antispam observar`. El bot cuenta las ráfagas sin borrar mensajes. Si ya había protección, vuelve a observación.
 2. Consultá `/antispam estado` mientras el canal tiene actividad normal. Más de ocho mensajes de una misma persona en diez segundos pueden ocurrir durante un juego o una conversación legítima.
 3. Si decidís intervenir, avisá al canal y ejecutá `/antispam proteger confirmar:True`. El bot necesita **Gestionar mensajes**. Durante 15 minutos intentará borrar únicamente cada mensaje nuevo que exceda el límite. Después vuelve a observación.
-4. Para terminar la vigilancia y descartar los recuentos usá `/antispam desactivar`. Los mensajes ya borrados no se recuperan.
+4. Desde la versión 0.12.0 podés [simular y cambiar el límite](reglas.md#ajustar-el-antispam) de cada canal y excluir roles o canales.
+5. Para terminar la vigilancia y descartar los recuentos usá `/antispam desactivar`. Los mensajes ya borrados no se recuperan.
 
 El filtro usa frecuencia y tiempos, sin analizar el texto. Ignora bots, webhooks y mensajes de sistema. Las cifras pueden incluir personas del equipo de moderación, pero están exentas de borrado junto con el propietario. Si no se pueden comprobar los permisos, se conserva el mensaje. Un borrado sin confirmar podría haber llegado a Discord.
 
@@ -65,7 +67,7 @@ Hay un máximo de 1000 comprobaciones simultáneas de `/advertencias`, incluidas
 
 Pausar moderación suspende el filtro y la gestión de advertencias. La consulta personal sigue disponible y los plazos continúan. Si reactivás el módulo antes de que venza una protección, puede volver a intervenir. Para terminar la protección de forma definitiva, desactivala en el canal antes de pausar el módulo.
 
-Una reconexión conserva el estado. Reiniciar el proceso borra las advertencias y deja el antispam apagado. La salida de una persona elimina sus advertencias cuando el bot recibe el evento. Para eso necesita [los eventos de miembros](bienvenida.md#preparar-el-bot). Podés consultar la política de privacidad en las fuentes de tu versión con `/fuente`.
+Una reconexión conserva el estado. Reiniciar el proceso borra las advertencias y deja el antispam apagado. Se conservan los límites y las exclusiones. La salida de una persona elimina sus advertencias cuando el bot recibe el evento. Para eso necesita [los eventos de miembros](bienvenida.md#preparar-el-bot). Podés consultar la política de privacidad en las fuentes de tu versión con `/fuente`.
 
 ## Preparar el bot
 

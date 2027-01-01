@@ -138,6 +138,8 @@ fn containment_has_no_side_effects_or_data_over_signed_http() {
         ("canal", "cerrar"),
         ("antiraid", "contener"),
         ("integridad", "inventario"),
+        ("automod", "activar"),
+        ("purga", "ejecutar"),
     ] {
         let mut input = payload(name);
         input["data"]["options"] = json!([{"name": action, "type": 1, "options": []}]);
@@ -198,6 +200,8 @@ fn help_lists_exactly_what_works_without_a_token() {
             "canal",
             "antiraid",
             "integridad",
+            "automod",
+            "purga",
         ] {
             assert!(!listed(&help).contains(&name), "{help}");
         }

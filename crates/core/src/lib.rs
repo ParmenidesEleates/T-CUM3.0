@@ -5,6 +5,7 @@ pub mod access;
 pub mod activity;
 pub mod antispam;
 pub mod appeals;
+pub mod automod;
 pub mod calendar;
 pub mod community;
 pub mod containment;

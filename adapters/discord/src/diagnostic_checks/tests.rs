@@ -194,6 +194,8 @@ fn configured() -> Settings {
             offset: -3,
             greeted: None,
         }),
+        antispam: Arc::default(),
+        automod: Arc::default(),
     }
 }
 

@@ -2,7 +2,7 @@
 //! Opciones de un subcomando. Se retiran de a una y al final no puede sobrar ninguna, así que
 //! una opción repetida, ajena o de otro tipo anula el pedido.
 use serenity::all::{
-    ChannelId, CommandDataOption, CommandDataOptionValue, CommandInteraction, UserId,
+    ChannelId, CommandDataOption, CommandDataOptionValue, CommandInteraction, RoleId, UserId,
 };
 
 pub const INVALID: &str = "Revisá los datos del comando.";
@@ -70,6 +70,14 @@ impl<'a> Args<'a> {
         let channels = &self.command.data.resolved.channels;
         self.take(name, |value| match value {
             CommandDataOptionValue::Channel(id) if channels.contains_key(id) => Some(*id),
+            _ => None,
+        })
+    }
+
+    pub fn role(&mut self, name: &str) -> Option<RoleId> {
+        let roles = &self.command.data.resolved.roles;
+        self.take(name, |value| match value {
+            CommandDataOptionValue::Role(id) if roles.contains_key(id) => Some(*id),
             _ => None,
         })
     }

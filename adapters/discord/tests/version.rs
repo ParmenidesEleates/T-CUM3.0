@@ -34,7 +34,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
         .collect();
     documented.sort_unstable();
     assert_eq!(names, documented);
-    assert_eq!(names.len(), 47);
+    assert_eq!(names.len(), 49);
     let actions: usize = catalog
         .iter()
         .map(|entry| {
@@ -43,7 +43,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             actions.max(1)
         })
         .sum();
-    assert_eq!(actions, 138);
+    assert_eq!(actions, 157);
     for (command, actions, permission) in [
         (
             "registro",
@@ -84,6 +84,21 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             "integridad",
             "inventario vigilar cambios alertas incidente comparar",
             Some("8"),
+        ),
+        (
+            "purga",
+            "prever bots enlaces adjuntos autor intervalo ejecutar",
+            Some("8192"),
+        ),
+        (
+            "antispam",
+            "observar estado proteger desactivar configurar excluir simular metricas restablecer",
+            Some("8224"),
+        ),
+        (
+            "automod",
+            "listar regla probar excepcion activar desactivar sincronizar",
+            Some("32"),
         ),
     ] {
         let spec = catalog

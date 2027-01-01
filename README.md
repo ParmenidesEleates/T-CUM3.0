@@ -4,11 +4,11 @@
 
 **Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar la versión para Windows o sus fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.11.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar la versión para Windows o sus fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.12.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
-La tabla muestra los 47 comandos de la versión 0.11.0, con 138 acciones en total. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
+La tabla muestra los 49 comandos de la versión 0.12.0, con 157 acciones en total. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
 
 El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
@@ -34,7 +34,8 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 | `/antiraid` | Gestionar servidor | Detecta oleadas y permite contenerlas con confirmación. [Guía](docs/contencion.md) |
 | `/integridad` | Administrador | Compara roles, permisos, canales y webhooks. [Guía](docs/contencion.md) |
 | `/proteccion` | Gestionar servidor | Muestra ráfagas de comandos e ingresos sin aplicar sanciones |
-| `/antispam` | Gestionar servidor y gestionar mensajes | Observa ráfagas en el canal y permite activar una protección temporal |
+| `/antispam` | Gestionar servidor y gestionar mensajes | Observa ráfagas en el canal, permite activar una protección temporal y [ajustar sus límites](docs/reglas.md#ajustar-el-antispam) |
+| `/automod` | Gestionar servidor | Crea, prueba y activa reglas nativas de Discord, sin tocar las ajenas. [Guía](docs/reglas.md#reglas-de-automod) |
 | `/advertencias` | Aislar temporalmente a miembros | Registra, consulta o retira advertencias temporales |
 | `/mis-avisos` | Miembros con acceso a comandos | Muestra tus propias advertencias en privado |
 | `/encuesta` | Gestionar servidor | Publica una encuesta en el canal actual |
@@ -49,6 +50,7 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 | `/expulsar` | Expulsar miembros | Saca a una persona del servidor |
 | `/banear`, `/desbanear` | Banear miembros | Impide que una persona vuelva a entrar, o lo revierte |
 | `/limpiar` | Gestionar mensajes | Borra hasta 100 mensajes recientes del canal |
+| `/purga` | Gestionar mensajes | Busca mensajes con filtros, muestra qué borraría y borra solo ese conjunto. [Guía](docs/reglas.md) |
 | `/bienvenida`, `/despedida`, `/ajustes` | Gestionar servidor | Publica un mensaje cuando alguien entra o sale, y muestra la configuración |
 | `/rol-automatico`, `/panel-roles` | Gestionar roles | Da un rol a cada persona nueva y ofrece roles con botones |
 | `/cumple` | Miembros con acceso a comandos | Guarda, muestra o borra tu día y mes de cumpleaños |
@@ -57,7 +59,7 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 
 Las confirmaciones son privadas. Las encuestas, los ganadores, los recordatorios, los paneles y los saludos se publican en sus canales. La [guía de módulos](docs/modulos.md) explica cómo pausar funciones, [hacer un sorteo](docs/modulos.md#sorteos-y-equipos), [programar avisos](docs/modulos.md#recordatorios-del-canal) y leer los recuentos de actividad.
 
-El Gateway en modo servidor recibe eventos de mensajes. El antispam compara tiempos e identificadores en los canales vigilados. El comando `/limpiar` consulta la lista de mensajes recientes. Ninguno analiza el texto. La [guía de moderación](docs/moderacion.md) explica los permisos y límites. La [guía de bienvenida y roles](docs/bienvenida.md) indica qué activar en Discord. La [guía de cumpleaños](docs/cumpleanos.md) explica cómo se protegen las fechas. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
+El Gateway en modo servidor recibe eventos de mensajes. El antispam compara tiempos e identificadores en los canales vigilados. El comando `/limpiar` consulta la lista de mensajes recientes. Ninguno analiza el texto. Los filtros de enlaces y adjuntos de `/purga` miran el contenido solo durante la orden y si Discord lo entrega. La [guía de moderación](docs/moderacion.md) explica los permisos y límites. La [guía de bienvenida y roles](docs/bienvenida.md) indica qué activar en Discord. La [guía de cumpleaños](docs/cumpleanos.md) explica cómo se protegen las fechas. Las solicitudes aceptadas incluyen la consulta actual. Los contadores se reinician al cerrar el proceso.
 
 ## Probar sin Discord
 

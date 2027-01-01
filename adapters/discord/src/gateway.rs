@@ -22,11 +22,11 @@ use tokio::{
 
 use crate::{
     Mode, access_admin, access_store::AccessStore, admin, antiraid, antispam::AntiSpam, appeals,
-    appeals::Inbox, birthdays, cases::CaseStore, channels, community, config, config::Config,
-    configure, containment_store::ContainmentStore, diagnostic_checks::Instance, diagnostics,
-    draft::Drafts, drawing, history_store::HistoryStore, info, instance_report, inventory, members,
-    moderation, privacy, record, reminders, report, roles, sanctions, sanctions::Jobs,
-    settings::Store,
+    appeals::Inbox, automod, birthdays, cases::CaseStore, channels, community, config,
+    config::Config, configure, containment_store::ContainmentStore, diagnostic_checks::Instance,
+    diagnostics, draft::Drafts, drawing, history_store::HistoryStore, info, instance_report,
+    inventory, members, moderation, privacy, purge, record, reminders, report, roles, sanctions,
+    sanctions::Jobs, settings::Store,
 };
 use crate::{
     dispatch::Dispatches,
@@ -101,6 +101,9 @@ struct Safety {
     warnings: Arc<Warnings>,
     drafts: Arc<Drafts>,
     watch: Arc<antiraid::Watch>,
+    /// Vistas previas de `/purga` sin confirmar.
+    purges: Arc<purge::Plans>,
+    rules: Arc<automod::Board>,
 }
 
 impl Safety {
@@ -108,6 +111,8 @@ impl Safety {
         self.antispam.depart(user);
         self.warnings.depart(user).await;
         self.drafts.depart(user);
+        self.purges.retain(|(owner, _)| *owner != user);
+        self.rules.tidy(Some(user));
     }
 
     /// Retira los datos vencidos de forma periódica. No necesita una sesión.
@@ -116,6 +121,8 @@ impl Safety {
             sleep(every).await;
             self.antispam.cleanup();
             self.warnings.cleanup().await;
+            self.purges.retain(|_| true);
+            self.rules.tidy(None);
         }
     }
 }
@@ -273,7 +280,7 @@ impl Gateway {
         }
         let mut attachment = None;
         let result = match operation {
-            Operation::Moderate(_) if matches!(self.mode, Mode::Public(_))
+            Operation::Moderate(_) | Operation::Purge if matches!(self.mode, Mode::Public(_))
                 && self.history().is_none()
                 && missing_history_blocks(settings::directory().as_deref(), self.guild) => {
                 Ok("No pude abrir el historial existente. No apliqué la medida. Revisá el archivo y la clave de datos.".into())
@@ -319,6 +326,8 @@ impl Gateway {
             | Operation::Channels(_)
             | Operation::AntiRaid(_)
             | Operation::Integrity
+            | Operation::Purge
+            | Operation::AutoMod(_)
                 if matches!(self.mode, Mode::Private(_)) =>
             {
                 Ok(PRIVATE_DATA.into())
@@ -362,6 +371,27 @@ impl Gateway {
                     }
                     None => Ok(NO_CONTAINMENT.into()),
                 }
+            }
+            Operation::Purge => {
+                let desk = purge::Desk {
+                    http,
+                    command,
+                    guild: self.guild,
+                    store: &self.store,
+                    history: self.history(),
+                    plans: &self.safety.purges,
+                };
+                Box::pin(purge::run(&desk)).await
+            }
+            Operation::AutoMod(_) => {
+                let desk = automod::Desk {
+                    http,
+                    command,
+                    guild: self.guild,
+                    store: &self.store,
+                    board: &self.safety.rules,
+                };
+                Box::pin(automod::run(&desk)).await
             }
             Operation::Info => info::run(http, command, self.guild).await,
             Operation::OwnData => {
