@@ -98,3 +98,19 @@ fn numbers_are_written_without_scientific_notation() {
         assert_eq!(display(value, digits), expected, "{value}");
     }
 }
+
+#[test]
+fn a_rounded_result_is_recognized() {
+    for (text, rounded) in [
+        ("1/3", true),
+        ("-2/3", true),
+        ("123456789012345,5", true),
+        ("0,1+0,2", false),
+        ("1/8", false),
+        ("3,14159265358979", false),
+        ("10^15", false),
+        ("0", false),
+    ] {
+        assert_eq!(is_rounded(calculate(text).unwrap(), 15), rounded, "{text}");
+    }
+}

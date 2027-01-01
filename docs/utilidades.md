@@ -14,7 +14,7 @@ Cualquiera puede usar `/utilidad` en una instalación del Gateway, también en l
 
 ## Cuentas y medidas
 
-`calcular` admite `+`, `-`, `*`, `/`, `^`, `%` y paréntesis. El `%` da el resto de una división. Los decimales van con coma o con punto, y no se usa separador de miles: `1.500` es uno y medio. Una cuenta tiene hasta 200 caracteres, 30 niveles de paréntesis y un resultado de hasta mil billones. Los resultados muestran 15 cifras como máximo y se redondean.
+`calcular` admite `+`, `-`, `*`, `/`, `^`, `%` y paréntesis. El `%` da el resto de una división. Los decimales van con coma o con punto, y no se usa separador de miles: `1.500` es uno y medio. Una cuenta tiene hasta 200 caracteres, 30 niveles de paréntesis y un resultado de hasta mil billones. Los resultados muestran 15 cifras como máximo. Si hubo que redondear, aparece `≈` en lugar de `=`.
 
 `convertir` ofrece una lista cerrada de unidades. No convierte monedas, porque el bot no consulta cotizaciones.
 

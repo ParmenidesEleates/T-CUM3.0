@@ -433,7 +433,7 @@ impl Desk<'_> {
                     .filter(|i| i.joins > 0 && view.sees(i.channel));
                 lines.extend(own.map(|i| format!("Invitación `{}`: {}", i.id, i.joins)));
                 lines.push(format!(
-                    "Con otras invitaciones: {}\nSin origen conocido: {}",
+                    "En todo el servidor:\nCon otras invitaciones: {}\nSin origen conocido: {}",
                     counts.others, counts.unknown
                 ));
             }

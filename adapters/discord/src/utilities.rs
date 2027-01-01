@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `/utilidad`: cuentas y conversiones privadas. No guarda nada y solo `enlace` usa la red.
 use bot_application::{
-    calculator::{self, CalcError, DIGITS, calculate, display},
+    calculator::{self, CalcError, DIGITS, calculate, display, is_rounded},
     colors::Color,
     community::draw,
     units::{self, UNITS, UnitError},
@@ -101,11 +101,20 @@ pub fn options() -> Vec<CreateCommandOption> {
     ]
 }
 
+fn equals(value: f64, digits: usize) -> char {
+    if is_rounded(value, digits) {
+        '≈'
+    } else {
+        '='
+    }
+}
+
 fn solve(text: &str) -> String {
     match calculate(text) {
         Ok(value) => format!(
-            "`{}` = **{}**",
+            "`{}` {} **{}**",
             text.replace('`', ""),
+            equals(value, DIGITS),
             display(value, DIGITS)
         ),
         Err(error) => match error {
@@ -140,9 +149,10 @@ fn convert(value: f64, from: &str, to: &str) -> String {
     let name = |key| units::find(key).map_or("", |unit| unit.name);
     match units::convert(value, from, to) {
         Ok(result) => format!(
-            "{} ({}) = **{}** ({})",
+            "{} ({}) {} **{}** ({})",
             display(value, DIGITS),
             name(from),
+            equals(result, SHOWN),
             display(result, SHOWN),
             name(to)
         ),

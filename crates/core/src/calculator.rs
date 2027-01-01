@@ -231,3 +231,19 @@ pub fn display(value: f64, digits: usize) -> String {
     };
     text.replace('.', ",")
 }
+
+/// Si [`display`] tuvo que recortar cifras con ese máximo.
+pub fn is_rounded(value: f64, digits: usize) -> bool {
+    if value.fract() == 0.0 {
+        return false;
+    }
+    let shown = display(value, digits);
+    let digit = |c: &char| c.is_ascii_digit();
+    let used = shown
+        .chars()
+        .filter(digit)
+        .skip_while(|c| *c == '0')
+        .count();
+    // Con cifras de sobra, la diferencia es ruido del cálculo, como en 0,1 + 0,2.
+    used >= digits && shown.replace(',', ".").parse() != Ok(value)
+}

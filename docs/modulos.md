@@ -86,7 +86,7 @@ El archivo local `ajustes-ID.json` contiene los ajustes de esa comunidad. El cam
 
 Desde la versión 0.6.0, el primer guardado correcto agrega `version` (formato 1) y `guild` (ID del servidor). Abrir un archivo anterior conserva sus bytes. En esos archivos solo el nombre identifica al servidor, así que comprobá su origen antes de usarlos. Si el bot detecta otra comunidad, un formato incompatible o campos desconocidos, se detiene sin reescribir los ajustes. Conservá el original mientras revisás el problema.
 
-La versión 0.12.0 usa el formato 2 cuando hay límites, exclusiones o reglas guardadas. Sin ellos mantiene el formato 1. Las versiones anteriores rechazan el formato 2 sin modificar el archivo. Para volver a la 0.11.0 usá una copia de los ajustes hecha antes del cambio.
+La versión 0.12.0 usa el formato 2 cuando hay límites, exclusiones o reglas guardadas. Sin ellos mantiene el formato 1. Las versiones anteriores rechazan el formato 2 sin modificar el archivo. Para volver a la 0.11.0 usá una copia de los ajustes hecha antes del cambio. Desde la 0.13.0, el formato 3 aparece al guardar una imagen, el botón de guía o `{cantidad}` en una bienvenida o despedida, y la 0.12.0 lo rechaza del mismo modo.
 
 Antes de mover la instalación, detené el proceso y prepará una [copia verificada](almacenamiento.md) de los ajustes, las fechas y los casos de soporte. Conservá la clave de datos por separado. Si volvés a 0.5.0 y guardás ajustes creados con la 0.6.0, el archivo pierde los campos `version` y `guild`. La versión 0.4.0 además desconoce la agenda y los módulos pausados. Conservá la copia original aparte y revisá los permisos antes de dar acceso a miembros. Al restaurar una agenda, revisá los avisos que ya se enviaron para evitar duplicados.
 

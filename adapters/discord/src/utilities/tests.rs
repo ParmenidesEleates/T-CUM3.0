@@ -43,6 +43,17 @@ async fn each_action_answers_without_the_network() {
         ),
         (
             "calcular",
+            json!([text("expresion", "1/3")]),
+            "≈ **0,333333333333333**",
+        ),
+        (
+            "calcular",
+            json!([text("expresion", "0,1 + 0,2")]),
+            "= **0,3**",
+        ),
+        ("convertir", convert(1.0, "m", "ft"), "≈ **3,280839895**"),
+        (
+            "calcular",
             json!([text("expresion", "1/0")]),
             "dividir por cero",
         ),

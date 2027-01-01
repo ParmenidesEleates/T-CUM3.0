@@ -1,8 +1,8 @@
 # Política de privacidad de T-CUM3.0
 
-Versión 0.12.0 · [Términos de servicio](TERMS.md) · [Política de la versión 0.11.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.11.0/PRIVACY.md)
+Versión 0.13.0 · [Términos de servicio](TERMS.md) · [Política de la versión 0.12.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.12.0/PRIVACY.md)
 
-La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.12.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.13.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
 
 ## Qué datos recibe el bot
 

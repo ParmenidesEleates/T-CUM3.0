@@ -36,7 +36,7 @@ La [bienvenida](bienvenida.md#imagen-y-botón-de-guía) puede llevar un botón q
 | `resumen` | Muestra totales por canal y los ingresos contados | **Gestionar servidor** |
 | `origen` | Enciende o apaga el recuento de ingresos | **Gestionar servidor** y [Server Members Intent](bienvenida.md#preparar-el-bot) |
 
-Las invitaciones de otras cuentas solo aparecen sumadas en `resumen`, sin sus códigos. El bot nunca las borra. Ningún subcomando muestra las que llevan a un canal que no ves.
+Las invitaciones de otras cuentas solo aparecen sumadas en `resumen`, sin sus códigos. El bot nunca las borra. Ningún subcomando muestra las que llevan a un canal que no ves. Los dos totales de ingresos por otras invitaciones y sin origen conocido son de todo el servidor.
 
 El enlace completo se ve solo en la respuesta privada al crear la invitación y en `listar`. La consola no lo escribe. Si el bot crea una invitación y no puede guardarla, la anula. Si no recibe respuesta de Discord, no repite el pedido y te indica dónde revisarlo. Una invitación que alguien borró desde Discord sigue en la lista hasta que vence o la caducás.
 
