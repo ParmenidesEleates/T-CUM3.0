@@ -83,7 +83,8 @@ impl World {
 
     fn respond(&self, path: &str) -> (u16, Value) {
         if self.slow.as_deref() == Some(path) {
-            std::thread::sleep(Duration::from_millis(1500));
+            // Sin esto, la espera retiene el hilo y puede atrasar también el vencimiento del plazo.
+            tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(1500)));
         }
         if let Some((_, status, body)) = self.replaced.iter().find(|(known, ..)| known == path) {
             return (*status, body.clone());
