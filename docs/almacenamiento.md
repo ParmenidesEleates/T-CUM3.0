@@ -13,10 +13,11 @@ El bot guarda los datos de cada servidor en su [carpeta local](bienvenida.md#dó
 | `revisiones-ID.bin` | Denuncias y apelaciones | Cifrado con la clave de datos |
 | `contencion-ID.bin` | Restricciones, alertas e inventarios | Cifrado. **No se copia**. Antes de migrar, [levantá las restricciones](contencion.md) o trasladá el archivo vigente con el bot detenido. |
 | `ingreso-ID.bin` | [Verificación, paneles y roles temporales](roles.md) | Cifrado. **No se copia**. Antes de migrar, resolvé los roles temporales o trasladá el archivo vigente con el bot detenido. |
+| `comunidad-ID.bin` | [Directorio, invitaciones y ausencias](comunidad.md) | Cifrado. **No se copia**. Tiene códigos de invitación vigentes y ausencias con plazo. Para conservar el directorio, trasladá el archivo vigente con el bot detenido. |
 | `sanciones-ID.bin` | Tareas de moderación | Cifrado con la clave de datos. **No se copia** |
 | `accesos-ID.bin` | [Accesos concedidos](accesos.md) | Cifrado con la clave de datos. **No se copia** |
 
-Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de los cinco primeros y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen la contención, la verificación, los paneles de `/roles`, las tareas de moderación, los accesos concedidos, la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
+Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de los cinco primeros y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen la contención, la verificación, los paneles de `/roles`, el directorio, las invitaciones, las ausencias, las tareas de moderación, los accesos concedidos, la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
 
 ## Antes de empezar
 
@@ -27,6 +28,9 @@ Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan
 5. Si hay cumpleaños, casos de soporte, historial o revisiones, prepará la clave de datos original. Hace falta para crear, verificar y recuperar.
 
 > [!IMPORTANT]
+> Los ajustes y los cumpleaños cambian de formato solo cuando se usa algo nuevo: una imagen, el botón de guía o `{cantidad}` en un mensaje, o las preferencias de `/cumple visibilidad` y `/cumple saludo`. Desde ese momento la versión 0.12.0 rechaza ese archivo sin modificarlo. Para volver atrás, usá una copia anterior o quitá antes esas opciones.
+
+> [!NOTE]
 > Los ajustes de la versión 0.5.0 o anteriores no indican a qué servidor pertenecen. Hasta el primer guardado con la versión nueva, [solo el nombre del archivo los asocia](modulos.md#qué-guarda-el-bot). Si alguien lo renombró con otro ID antes de la copia, la creación y la verificación no pueden detectarlo. Copiar o recuperar no agrega ese dato.
 
 ## En Windows

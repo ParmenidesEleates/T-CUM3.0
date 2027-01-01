@@ -3,6 +3,11 @@
 | Comando | Opciones | Permiso de Discord |
 | --- | --- | --- |
 | `/bienvenida activar` | canal, texto | Gestionar servidor |
+| `/bienvenida probar`, `/despedida probar` | | Gestionar servidor |
+| `/bienvenida plantilla`, `/despedida plantilla` | texto, original | Gestionar servidor |
+| `/bienvenida imagen` | url o quitar | Gestionar servidor |
+| `/bienvenida guia` | activar | Gestionar servidor |
+| `/bienvenida canal` | canal | Gestionar servidor |
 | `/despedida activar` | canal, texto | Gestionar servidor |
 | `/rol-automatico activar` | rol | Gestionar roles |
 | `/panel-roles` | texto, de 1 a 10 roles | Gestionar roles |
@@ -21,9 +26,29 @@ La [prueba privada](discord.md#prueba-privada-en-windows) permite configurar los
 
 ## Textos
 
-En los mensajes de bienvenida y despedida, `{persona}` y `{servidor}` se reemplazan por sus nombres. Para saltar de línea escribí `\n`. Si no elegís un texto, el bot usa uno inicial. Al cambiar solo el canal, conserva el texto anterior.
+En los mensajes de bienvenida y despedida podés usar tres marcadores.
 
-La bienvenida menciona a quien entra. La despedida muestra su nombre de usuario sin mencionarlo. Ningún texto notifica a `@everyone` ni a un rol, aunque lo incluya.
+| Marcador | Se reemplaza por |
+| --- | --- |
+| `{persona}` | La mención de quien entra, o el nombre de quien se fue |
+| `{servidor}` | El nombre del servidor |
+| `{cantidad}` | La cantidad aproximada de personas que informa Discord. Si no la informa, dice «muchas» |
+
+ Para saltar de línea escribí `\n`. Si no elegís un texto, el bot usa uno inicial. Al cambiar solo el canal, conserva el texto anterior.
+
+Con `plantilla` cambiás solo el texto. Sin opciones muestra el actual y con `original` vuelve al inicial. Un marcador desconocido, como `{nombre}`, se rechaza con una explicación. Un texto guardado antes de la versión 0.13.0 que tuviera `{cantidad}` lo sigue mostrando tal cual hasta que lo vuelvas a guardar.
+
+Con `probar` ves el mensaje en privado, con una persona y un servidor de ejemplo. No publica nada ni menciona a nadie.
+
+La bienvenida menciona a quien entra. Si el mensaje es demasiado largo, se recorta el texto y se conserva la mención. La despedida muestra su nombre de usuario sin mencionarlo. Ningún texto notifica a `@everyone` ni a un rol, aunque lo incluya.
+
+## Imagen y botón de guía
+
+`/bienvenida imagen` agrega una imagen. Usá una dirección que empiece con `https://` y que cualquiera pueda abrir. En el canal, el bot necesita también **Insertar enlaces**. El bot no abre ni descarga la imagen: le pasa la dirección a Discord, que la busca y la muestra. Quien la aloja no recibe ningún dato del bot ni de la persona que entró. Puede cambiar o borrar la imagen cuando quiera, así que conviene usar un sitio propio.
+
+`/bienvenida guia` agrega un botón que le muestra el [directorio](comunidad.md) a quien lo toca, en privado y sin mensajes directos. Cada persona ve solo los canales que Discord le permite ver. Cargá el directorio antes de activarlo.
+
+`/bienvenida canal` cambia dónde se publica y conserva el texto, la imagen y el botón. Antes de guardar comprueba que el bot pueda escribir ahí.
 
 ## Roles
 
@@ -37,7 +62,7 @@ En el panel, cada botón agrega el rol o lo quita si la persona ya lo tiene. Par
 
 ## Dónde se guardan los ajustes
 
-El bot guarda canales, roles y textos en `ajustes-ID.json`, donde `ID` es el del servidor. No guarda datos de quienes entran o salen. Las fechas de [cumpleaños](cumpleanos.md) van en otro archivo, cifrado.
+El bot guarda canales, roles, textos y la dirección de la imagen en `ajustes-ID.json`, sin cifrar, donde `ID` es el del servidor. No guarda datos de quienes entran o salen. Las fechas de [cumpleaños](cumpleanos.md) van en otro archivo, cifrado.
 
 | Instalación | Carpeta |
 | --- | --- |

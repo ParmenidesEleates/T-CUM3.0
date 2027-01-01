@@ -122,6 +122,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("antiraid", guild),
         ("antispam", Some("8224")),
         ("apelacion", None),
+        ("ausente", None),
         ("automod", guild),
         ("ayuda", None),
         ("banear", Some("4")),
@@ -138,6 +139,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("desilenciar", Some("1099511627776")),
         ("despedida", guild),
         ("diagnostico", guild),
+        ("directorio", None),
         ("elegir", None),
         ("encuesta", guild),
         ("equipos", None),
@@ -147,6 +149,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("fuente", None),
         ("info", None),
         ("integridad", Some("8")),
+        ("invitaciones", guild),
         ("limpiar", Some("8192")),
         ("mis-avisos", None),
         ("moderacion", Some("4")),
@@ -165,6 +168,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("soporte", guild),
         ("sorteo", guild),
         ("ticket", None),
+        ("utilidad", None),
         ("verificacion", None),
     ];
     let mut registered = Vec::new();
@@ -225,6 +229,10 @@ fn only_actions_with_data_accept_options() {
         ("roles", true),
         ("purga", true),
         ("automod", true),
+        ("directorio", true),
+        ("invitaciones", true),
+        ("ausente", true),
+        ("utilidad", true),
     ] {
         let mut input = payload(name);
         input["data"]["options"] = json!([{"name": "extra", "type": 3, "value": "abc"}]);
@@ -366,6 +374,7 @@ const COMPLETE: Features = Features {
     penalties: true,
     containment: true,
     entry: true,
+    community: true,
     greetings: true,
     warning: "",
 };
@@ -426,6 +435,9 @@ fn help_lists_what_each_person_can_run() {
         "denuncia",
         "apelacion",
         "verificacion",
+        "directorio",
+        "ausente",
+        "utilidad",
     ];
     let manager = [
         "antiraid",
@@ -445,6 +457,7 @@ fn help_lists_what_each_person_can_run() {
         "agenda",
         "sorteo",
         "soporte",
+        "invitaciones",
     ];
     let every: Vec<_> = COMMANDS.iter().map(|command| command.name).collect();
     for (permissions, extra) in [
@@ -507,6 +520,7 @@ fn help_fits_with_the_longest_link_in_every_installation() {
             penalties: on(6),
             containment: on(6),
             entry: on(6),
+            community: on(6),
             greetings: on(3),
             warning: if on(4) {
                 crate::gateway::NEEDS_INTENT
@@ -675,6 +689,7 @@ fn help_without_storage_keeps_only_what_works() {
         "acceso",
         "info",
         "privacidad",
+        "utilidad",
     ];
     for (permissions, extra, explained) in [
         ("0", &[][..], false),
@@ -828,6 +843,10 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         "roles",
         // Las reglas nativas siguen activas y hay que poder apagarlas.
         "automod",
+        // Lo que ya se cargó sigue a la vista y una invitación se puede caducar.
+        "directorio",
+        "invitaciones",
+        "ausente",
     ];
     let mut modules = Modules::ALL_ENABLED;
     for module in Module::ALL {
@@ -857,6 +876,8 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
             "apelacion",
             "cumple",
             "verificacion",
+            "directorio",
+            "ausente",
             "ticket"
         ]
     );
@@ -1131,5 +1152,32 @@ fn reviews_and_penalties_are_offered_independently() {
         assert_eq!(names.contains(&"denuncia"), reviews, "{text}");
         assert_eq!(names.contains(&"apelacion"), reviews, "{text}");
         assert_eq!(names.contains(&"moderacion"), penalties, "{text}");
+    }
+}
+
+#[test]
+fn only_loading_the_directory_needs_permission() {
+    let option = json!({"name": "texto", "type": 3, "value": "Hola"});
+    let page = json!({"name": "pagina", "type": 4, "value": 2});
+    for (action, options, needs) in [
+        ("reglas", json!([]), false),
+        ("canales", json!([page]), false),
+        ("reglas", json!([option]), true),
+        ("canales", json!([page, option]), true),
+        // Un dato de otro tipo no se toma por una consulta.
+        (
+            "canales",
+            json!([{"name": "pagina", "type": 3, "value": "2"}]),
+            true,
+        ),
+    ] {
+        let mut input = payload("directorio");
+        input["data"]["options"] = json!([{"name": action, "type": 1, "options": options}]);
+        for (permissions, allowed) in [("0", !needs), ("32", true)] {
+            input["member"]["permissions"] = json!(permissions);
+            let (operation, capabilities) = translate(input.clone()).unwrap();
+            let access = everywhere(capabilities);
+            assert_eq!(access.check(operation).is_ok(), allowed, "{input}");
+        }
     }
 }

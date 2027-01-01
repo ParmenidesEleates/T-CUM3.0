@@ -4,7 +4,7 @@ El adaptador usa [Serenity](https://docs.rs/serenity/0.12.5/serenity/) y una con
 
 ## Actualizar a la 0.12.0
 
-En Windows, con el bot detenido y la configuración anterior conservada, abrí `iniciar.cmd` sin opciones. Ese arranque registra los 51 comandos del servidor. Dejá abierta la consola. Verificá `/ping`, `/ayuda` y `/automod listar`. Para administrar reglas de AutoMod, dale al rol del bot **Gestionar servidor** y seguí la [guía de reglas](reglas.md). Consultá los [permisos de contención](contencion.md) antes de restringir canales. Una instalación con clave de datos admite que la administración active el [historial](historial.md) después de informar al servidor. Si la clave falta y ya hay datos cifrados, recuperá la original.
+En Windows, con el bot detenido y la configuración anterior conservada, abrí `iniciar.cmd` sin opciones. Ese arranque registra los 55 comandos del servidor. Dejá abierta la consola. Verificá `/ping`, `/ayuda` y `/automod listar`. Para administrar reglas de AutoMod, dale al rol del bot **Gestionar servidor** y seguí la [guía de reglas](reglas.md). Consultá los [permisos de contención](contencion.md) antes de restringir canales. Una instalación con clave de datos admite que la administración active el [historial](historial.md) después de informar al servidor. Si la clave falta y ya hay datos cifrados, recuperá la original.
 
 ## Preparación
 

@@ -7,10 +7,23 @@ El bot saluda en un canal a quienes guardaron su cumpleaños. Cada persona decid
 | `/cumple guardar` | Cualquier miembro | Guarda tu día y mes, o reemplaza los anteriores |
 | `/cumple ver` | Cualquier miembro | Te muestra tu fecha |
 | `/cumple borrar` | Cualquier miembro | Confirma la eliminación cuando queda guardada en disco |
+| `/cumple proximos` | Cualquier miembro | Muestra quiénes cumplen en los próximos 30 días, entre quienes lo aceptaron |
+| `/cumple calendario` | Cualquier miembro | Muestra los cumpleaños de un mes, entre quienes lo aceptaron |
+| `/cumple visibilidad` | Cualquier miembro | Elige si aparecés en esas dos listas |
+| `/cumple saludo` | Cualquier miembro | Elige si el bot te saluda |
 | `/cumple-avisos activar` | Gestionar servidor | Elige el canal, la zona horaria, la hora y el texto |
 | `/cumple-avisos desactivar` | Gestionar servidor | Deja de saludar, sin borrar las fechas |
 
-El bot no pide el año. Nadie puede cargar ni consultar la fecha de otra persona, tampoco la administración. Solo se pueden guardar fechas mientras los saludos están activos.
+El bot no pide el año. Nadie puede cargar la fecha de otra persona, tampoco la administración. Los comandos solo muestran las fechas de quienes aceptaron aparecer en el calendario. Solo se pueden guardar fechas mientras los saludos están activos.
+
+## Calendario y saludo
+
+Son dos decisiones separadas.
+
+- **Saludo.** Al guardar tu fecha, el bot te saluda ese día. Con `/cumple saludo activar:False` deja de hacerlo y conserva la fecha.
+- **Calendario.** Empieza apagado, también para quienes ya tenían su fecha guardada. Con `/cumple visibilidad mostrar:True` aceptás que cualquiera del servidor vea tu nombre, tu día y tu mes. Podés apagarlo cuando quieras.
+
+Cambiar una no cambia la otra, y cambiar la fecha conserva las dos. Las listas son privadas, usan tu nombre actual en el servidor, no mencionan a nadie y nunca muestran un año. `/cumple proximos` usa la zona horaria de los saludos o, si no están configurados, UTC.
 
 ## Activar los saludos
 

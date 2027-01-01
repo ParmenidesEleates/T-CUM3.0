@@ -5,9 +5,10 @@
 use access::{Function, Granted};
 use bot_core::Diagnostics;
 pub use bot_core::{
-    Snapshot, access, activity, admission, antispam, appeals, automod, calendar, catalog,
-    community, containment, diagnostics, drawing, event_time, history, integrity, loans, modules,
-    raid, review, sanctions, schedule, support, warnings,
+    Snapshot, absences, access, activity, admission, antispam, appeals, automod, calculator,
+    calendar, catalog, colors, community, containment, diagnostics, directory, drawing, event_time,
+    history, integrity, invites, loans, modules, raid, review, sanctions, schedule, support, units,
+    warnings, zones,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
@@ -83,6 +84,14 @@ pub enum Operation {
     Purge,
     /// Reglas nativas de moderación automática.
     AutoMod(Containment),
+    /// Guía de la comunidad. Cualquiera la consulta y solo la administración la carga.
+    Directory(DirectoryAction),
+    /// Invitaciones que creó el bot y recuento de orígenes. Nunca depende de un módulo.
+    Invites,
+    /// Cada persona marca su ausencia o consulta la de otra.
+    Absence,
+    /// Cuentas, conversiones y otras utilidades privadas.
+    Utility,
 }
 
 impl Operation {
@@ -107,6 +116,7 @@ impl Operation {
                 | VerificationAction::Configure,
             ) => Some(Module::Roles),
             Self::Community(action) => Some(action.module()),
+            Self::Utility => Some(Module::Utilities),
             Self::Draw(_) => Some(Module::Draws),
             Self::Schedule(ScheduleAction::Create) => Some(Module::Reminders),
             Self::GetHelp
@@ -145,7 +155,10 @@ impl Operation {
             // Durante una pausa hay que poder revisar y cancelar lo pendiente.
             | Self::Schedule(ScheduleAction::Agenda)
             // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
-            | Self::Support(_) => None,
+            | Self::Support(_)
+            | Self::Directory(_)
+            | Self::Invites
+            | Self::Absence => None,
         }
     }
 
@@ -218,6 +231,13 @@ pub enum RoleAction {
     Manage,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DirectoryAction {
+    Read,
+    /// Cargar, cambiar o quitar contenido.
+    Manage,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Capabilities {
     pub inspect_runtime: bool,
@@ -254,6 +274,9 @@ impl Capabilities {
             )
             | Operation::Draw(DrawAction::Teams)
             | Operation::Support(Scope::Personal)
+            | Operation::Directory(DirectoryAction::Read)
+            | Operation::Absence
+            | Operation::Utility
             | Operation::Verification(VerificationAction::Own | VerificationAction::Accept) => true,
             Operation::Verification(VerificationAction::Staff | VerificationAction::Approve) => {
                 self.timeout_members
@@ -270,7 +293,9 @@ impl Capabilities {
             | Operation::Community(CommunityAction::Poll)
             | Operation::Schedule(_)
             | Operation::Draw(DrawAction::Raffle)
-            | Operation::Support(Scope::Staff) => self.manage_community,
+            | Operation::Support(Scope::Staff)
+            | Operation::Directory(DirectoryAction::Manage)
+            | Operation::Invites => self.manage_community,
             Operation::ManageAccess | Operation::Integrity => self.administer,
             Operation::Channels(_) => self.manage_channels,
             Operation::AntiRaid(Containment::Manage) | Operation::AutoMod(_) => {
@@ -415,7 +440,11 @@ impl Application {
             | Operation::Verification(_)
             | Operation::Roles(_)
             | Operation::Purge
-            | Operation::AutoMod(_) => Reply::Authorized,
+            | Operation::AutoMod(_)
+            | Operation::Directory(_)
+            | Operation::Invites
+            | Operation::Absence
+            | Operation::Utility => Reply::Authorized,
         }
     }
 }
@@ -449,7 +478,12 @@ mod tests {
         administer: true,
     };
 
-    const OPERATIONS: [Operation; 58] = [
+    const OPERATIONS: [Operation; 63] = [
+        Directory(DirectoryAction::Read),
+        Directory(DirectoryAction::Manage),
+        Invites,
+        Absence,
+        Utility,
         Verification(VerificationAction::Own),
         Verification(VerificationAction::Accept),
         Verification(VerificationAction::Staff),
@@ -743,6 +777,8 @@ mod tests {
             Schedule(ScheduleAction::Agenda),
             Draw(DrawAction::Raffle),
             Support(Scope::Staff),
+            Directory(DirectoryAction::Manage),
+            Invites,
         ] {
             assert_eq!(app.execute(operation, with(manager)), Reply::Authorized);
             assert_eq!(app.execute(operation, with(none)), FORBIDDEN);
@@ -757,6 +793,9 @@ mod tests {
             OwnAccess,
             Info,
             OwnData,
+            Directory(DirectoryAction::Read),
+            Absence,
+            Utility,
         ] {
             assert_eq!(app.execute(operation, with(none)), Reply::Authorized);
         }
@@ -802,6 +841,7 @@ mod tests {
                     Community(CommunityAction::Dice),
                     Community(CommunityAction::Coin),
                     Community(CommunityAction::Pick),
+                    Utility,
                 ],
             };
             let app = Application::default();

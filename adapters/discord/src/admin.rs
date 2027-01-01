@@ -20,7 +20,7 @@ pub fn describe(module: Module) -> (&'static str, &'static str) {
         Module::Notices => ("avisos", "Bienvenida y despedida"),
         Module::Roles => ("roles", "Roles automáticos y paneles"),
         Module::Polls => ("encuestas", "Encuestas"),
-        Module::Utilities => ("utilidades", "Dados, moneda y elección"),
+        Module::Utilities => ("utilidades", "Dados, moneda, elección y utilidades"),
         Module::Draws => ("sorteos", "Sorteos y equipos"),
         Module::Reminders => ("recordatorios", "Recordatorios del canal"),
     }

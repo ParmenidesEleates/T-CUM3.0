@@ -22,14 +22,16 @@ Para preparar la bienvenida, la despedida y el rol automático juntos, usá [un 
 | Módulo | Qué queda en pausa | Qué se conserva |
 | --- | --- | --- |
 | Moderación | Sanciones, limpieza, [purgas, activación de reglas](reglas.md), [antispam y gestión de advertencias](moderacion.md#antispam-y-advertencias) | Las sanciones previas siguen vigentes. Cada miembro puede consultar sus propias advertencias. Se suspenden los desbaneos automáticos y las nuevas restricciones de [contención](contencion.md). La restauración de canales y los avisos siguen activos. Las [reglas de AutoMod activas](reglas.md#pausa-y-cierre) siguen funcionando en Discord |
-| Bienvenida y despedida | Mensajes de ingreso y salida, y su configuración | Canales y textos elegidos |
+| Bienvenida y despedida | Mensajes de ingreso y salida, y su configuración | Canales, textos, imagen y botón elegidos |
 | Roles automáticos y paneles | Asignación automática, publicación de paneles, botones de paneles existentes, [roles temporales nuevos, cambios en lote y aceptación de la verificación](roles.md) | Roles ya entregados, paneles publicados y configuración. Siguen los vencimientos, las consultas y el rechazo de pedidos |
 | Encuestas | Publicación de encuestas nuevas con el bot | Encuestas que ya se publicaron en Discord |
-| Dados, moneda y elección | Las tres utilidades privadas | El bot no guarda un historial de resultados |
+| Dados, moneda, elección y utilidades | `/dado`, `/moneda`, `/elegir` y [`/utilidad`](utilidades.md) | El bot no guarda un historial de resultados |
 | Sorteos y equipos | Los sorteos nuevos y el reparto de equipos | Los anuncios de ganadores que ya están en el canal |
 | Recordatorios del canal | La creación y el envío de avisos | La consulta y cancelación de pendientes. Los avisos vencen una hora después del horario elegido |
 
 Los módulos empiezan activos al actualizar desde la versión 0.4.0. Cada acción sigue necesitando sus permisos y, según el caso, configuración previa. Pausar un módulo afecta a los pedidos siguientes. No revierte una acción ya enviada. Si pausás la moderación y necesitás levantar una sanción, podés usar las herramientas propias de Discord.
+
+El [directorio, las invitaciones y las ausencias](comunidad.md) no dependen de un módulo. Así se puede caducar una invitación en cualquier momento.
 
 Los [cumpleaños](cumpleanos.md) se administran por separado con `/cumple-avisos`. Desactivar los saludos conserva las fechas y permite consultar o borrar la propia mientras el almacén cifrado esté disponible.
 

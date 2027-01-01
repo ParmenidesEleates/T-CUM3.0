@@ -6,17 +6,20 @@ use bot_application::calendar::{DayMonth, LocalTime};
 use ring::rand::{SecureRandom, SystemRandom};
 use serenity::all::{
     CommandInteraction, CommandOptionType, CreateAllowedMentions, CreateCommandOption,
-    CreateMessage, GuildId, Http, HttpError, Nonce, ResolvedOption, ResolvedValue, StatusCode,
-    Timestamp, UserId,
+    CreateMessage, GuildId, Http, HttpError, Nonce, StatusCode, Timestamp, UserId,
 };
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::{
+    args::Args,
+    channels::limited,
     dispatch::Dispatches,
+    info::escape,
     members::render_template,
     report,
     settings::{Greeting, Store},
-    vault::{Birthday, Vault},
+    vault::{Birthday, Choices, Vault},
+    visibility::page,
 };
 
 #[cfg(test)]
@@ -51,6 +54,11 @@ const CHECK: Duration = Duration::from_millis(250);
 const CHECKS: usize = 120;
 /// Código de Discord. Un 404 con otro código no dice nada sobre la persona.
 const UNKNOWN_MEMBER: isize = 10007;
+/// Días que abarca `/cumple proximos`, contando hoy.
+const AHEAD: i64 = 30;
+/// Cada nombre necesita una consulta a Discord.
+const PER_PAGE: usize = 10;
+const NO_DATE: &str = "No cambié nada. Primero guardá tu fecha con `/cumple guardar`.";
 
 impl Birthday {
     /// Los valores del comando. Solo admite fechas que existen.
@@ -97,12 +105,34 @@ pub fn options() -> Vec<CreateCommandOption> {
         .fold(month, |option, (name, number)| {
             option.add_int_choice(name, number)
         });
+    let page = || {
+        CreateCommandOption::new(CommandOptionType::Integer, "pagina", "Página de la lista.")
+            .min_int_value(1)
+    };
+    let flag =
+        |name, description| CreateCommandOption::new(CommandOptionType::Boolean, name, description);
     vec![
         subcommand("guardar", "Guardá tu día y mes para que el bot te salude.")
             .add_sub_option(day)
-            .add_sub_option(month),
+            .add_sub_option(month.clone()),
         subcommand("ver", "Consultá la fecha que guardaste."),
         subcommand("borrar", "Eliminá tu fecha."),
+        subcommand(
+            "proximos",
+            "Consultá quiénes cumplen en los próximos 30 días.",
+        )
+        .add_sub_option(page()),
+        subcommand("calendario", "Consultá los cumpleaños de un mes.")
+            .add_sub_option(month)
+            .add_sub_option(page()),
+        subcommand("visibilidad", "Elegí si aparecés en el calendario.").add_sub_option(flag(
+            "mostrar",
+            "Verdadero para que cualquiera del servidor vea tu nombre, día y mes.",
+        )),
+        subcommand("saludo", "Elegí si querés que el bot te salude.").add_sub_option(flag(
+            "activar",
+            "Verdadero para recibir el saludo. Falso para que no se publique.",
+        )),
     ]
 }
 
@@ -111,39 +141,57 @@ enum Order {
     Save(Birthday),
     Show,
     Delete,
+    Upcoming(usize),
+    Month(u8, usize),
+    Visibility(Option<bool>),
+    Greeting(Option<bool>),
 }
 
 fn parse(command: &CommandInteraction) -> Option<Order> {
-    let options = command.data.options();
-    let [
-        ResolvedOption {
-            name,
-            value: ResolvedValue::SubCommand(values),
-            ..
-        },
-    ] = options.as_slice()
-    else {
-        return None;
-    };
-    let (mut day, mut month) = (None, None);
-    for option in values {
-        match (option.name, &option.value) {
-            ("dia", ResolvedValue::Integer(value)) if day.is_none() => day = Some(*value),
-            ("mes", ResolvedValue::Integer(value)) if month.is_none() => month = Some(*value),
-            // También rechaza opciones repetidas.
-            _ => return None,
+    let (action, mut args) = Args::of(command)?;
+    let order = match action {
+        "guardar" => Order::Save(Birthday::new(args.number("dia")?, args.number("mes")?)?),
+        "ver" => Order::Show,
+        "borrar" => Order::Delete,
+        "proximos" => Order::Upcoming(page(&mut args)?),
+        "calendario" => {
+            let month = u8::try_from(args.number("mes")?).ok()?;
+            Order::Month(
+                Some(month).filter(|m| (1..=12).contains(m))?,
+                page(&mut args)?,
+            )
         }
-    }
-    match (*name, values.is_empty()) {
-        ("guardar", _) => Birthday::new(day?, month?).map(Order::Save),
-        ("ver", true) => Some(Order::Show),
-        ("borrar", true) => Some(Order::Delete),
-        _ => None,
-    }
+        "visibilidad" => Order::Visibility(args.flag("mostrar")),
+        "saludo" => Order::Greeting(args.flag("activar")),
+        _ => return None,
+    };
+    // También rechaza opciones repetidas.
+    args.finish()?;
+    Some(order)
 }
 
-/// Atiende la fecha de quien ejecuta el comando. Nunca recibe a otra persona.
-pub async fn run(command: &CommandInteraction, store: &Store, vault: Option<&Vault>) -> String {
+fn explain(choices: Choices) -> String {
+    format!(
+        "Calendario: {}.\nSaludo: {}.",
+        if choices.calendar {
+            "aparecés, con tu nombre, día y mes"
+        } else {
+            "no aparecés"
+        },
+        if choices.quiet { "apagado" } else { "activo" }
+    )
+}
+
+/// Atiende la fecha de quien ejecuta el comando. De las demás personas solo muestra las que
+/// aceptaron aparecer en el calendario.
+pub async fn run(
+    http: &Http,
+    guild: GuildId,
+    command: &CommandInteraction,
+    store: &Store,
+    vault: Option<&Vault>,
+    now: Timestamp,
+) -> String {
     let Some(vault) = vault else {
         return UNAVAILABLE.into();
     };
@@ -152,7 +200,10 @@ pub async fn run(command: &CommandInteraction, store: &Store, vault: Option<&Vau
         None => "Esa fecha no existe. Revisá el día y el mes.".into(),
         Some(Order::Show) => match vault.get(user).await {
             Some(date) => match date.text() {
-                Some(date) => format!("Tu cumpleaños guardado es el {date}."),
+                Some(date) => format!(
+                    "Tu cumpleaños guardado es el {date}.\n{}",
+                    explain(vault.choices(user).await.unwrap_or_default())
+                ),
                 None => "Tu fecha guardada no es válida. Volvé a cargarla con `/cumple guardar` o eliminala con `/cumple borrar`.".into(),
             },
             None => "No tenés una fecha guardada.".into(),
@@ -161,33 +212,189 @@ pub async fn run(command: &CommandInteraction, store: &Store, vault: Option<&Vau
             Ok(()) => "Listo. No queda ninguna fecha tuya guardada.".into(),
             Err(error) => error.into(),
         },
-        Some(Order::Save(date)) => {
-            // Sin saludos activos, la fecha no tendría uso.
-            let Some(greeting) = store.get().await.birthdays else {
-                return "La administración todavía no activó los saludos de cumpleaños. No guardé nada.".into();
+        Some(Order::Save(date)) => save(user, date, store, vault, now).await,
+        Some(Order::Upcoming(page)) => {
+            // Sin saludos configurados no hay una zona elegida.
+            let greeting = store.get().await.birthdays;
+            let offset = greeting.map_or(0, |greeting| greeting.offset);
+            let people = upcoming(&vault.calendar().await, now, offset);
+            let list = Listing {
+                title: format!("**Cumpleaños de los próximos {AHEAD} días** (UTC{offset:+})"),
+                again: "/cumple proximos".into(),
+                people,
             };
-            if let Err(error) = vault.set(user, date).await {
-                return error.into();
-            }
-            let missed = match local(Timestamp::now(), greeting.offset) {
-                Some(now) if date.is_today(&now) => {
-                    let id = now.day_id();
-                    greeting.greeted.as_ref() == Some(&id) || vault.greeted(user, &id).await
-                }
-                _ => false,
+            list.show(http, guild, vault, page).await
+        }
+        Some(Order::Month(month, page)) => {
+            let mut people = vault.calendar().await;
+            people.retain(|(_, date)| date.month == month && date.valid().is_some());
+            people.sort_by_key(|(user, date)| (date.day, *user));
+            let name = MONTHS[usize::from(month) - 1];
+            let list = Listing {
+                title: format!("**Cumpleaños de {name}**"),
+                again: format!("/cumple calendario mes:{name}"),
+                people,
             };
-            format!(
-                "Guardé tu cumpleaños, {}. Ese día voy a publicar un saludo con tu mención en <#{}>.{} Podés borrarlo con `/cumple borrar`.",
-                date.text().unwrap_or_default(),
-                greeting.channel,
-                if missed {
-                    " El saludo de hoy ya salió, así que el tuyo va a ser el año que viene."
+            list.show(http, guild, vault, page).await
+        }
+        Some(Order::Visibility(None) | Order::Greeting(None)) => match vault.choices(user).await {
+            Some(choices) => explain(choices),
+            None => "No tenés una fecha guardada.".into(),
+        },
+        Some(Order::Visibility(Some(show))) => {
+            let saved = vault.choose(user, |choices| choices.calendar = show).await;
+            answer(
+                saved,
+                if show {
+                    "Listo. Cualquiera del servidor puede ver tu nombre, día y mes en `/cumple calendario` y `/cumple proximos`. Nunca el año. El saludo no cambió."
                 } else {
-                    ""
-                }
+                    "Listo. Ya no aparecés en el calendario. El saludo no cambió."
+                },
+            )
+        }
+        Some(Order::Greeting(Some(on))) => {
+            let saved = vault.choose(user, |choices| choices.quiet = !on).await;
+            answer(
+                saved,
+                if on {
+                    "Listo. El bot te va a saludar si la administración tiene activos los saludos. El calendario no cambió."
+                } else {
+                    "Listo. No voy a publicar tu saludo. Tu fecha sigue guardada y el calendario no cambió."
+                },
             )
         }
     }
+}
+
+fn answer(saved: Result<bool, &'static str>, done: &str) -> String {
+    match saved {
+        Ok(true) => done.into(),
+        Ok(false) => NO_DATE.into(),
+        Err(error) => error.into(),
+    }
+}
+
+async fn save(
+    user: UserId,
+    date: Birthday,
+    store: &Store,
+    vault: &Vault,
+    time: Timestamp,
+) -> String {
+    // Sin saludos activos, la fecha no tendría uso.
+    let Some(greeting) = store.get().await.birthdays else {
+        return "La administración todavía no activó los saludos de cumpleaños. No guardé nada."
+            .into();
+    };
+    if let Err(error) = vault.set(user, date).await {
+        return error.into();
+    }
+    let choices = vault.choices(user).await.unwrap_or_default();
+    let text = date.text().unwrap_or_default();
+    if choices.quiet {
+        return format!(
+            "Guardé tu cumpleaños, {text}. Tu saludo sigue apagado. Podés activarlo con `/cumple saludo` o borrar la fecha con `/cumple borrar`."
+        );
+    }
+    let missed = match local(time, greeting.offset) {
+        Some(now) if date.is_today(&now) => {
+            let id = now.day_id();
+            greeting.greeted.as_ref() == Some(&id) || vault.greeted(user, &id).await
+        }
+        _ => false,
+    };
+    format!(
+        "Guardé tu cumpleaños, {text}. Ese día voy a publicar un saludo con tu mención en <#{}>.{} Podés borrarlo con `/cumple borrar`.",
+        greeting.channel,
+        if missed {
+            " El saludo de hoy ya salió, así que el tuyo va a ser el año que viene."
+        } else {
+            ""
+        }
+    )
+}
+
+/// Ordena a quienes cumplen desde hoy. El 29 de febrero sigue la misma regla que el saludo.
+fn upcoming(people: &[(UserId, Birthday)], now: Timestamp, offset: i8) -> Vec<(UserId, Birthday)> {
+    let days = (0..AHEAD).filter_map(|day| {
+        let time = now.unix_timestamp() + day * 24 * 60 * 60;
+        local(Timestamp::from_unix_timestamp(time).ok()?, offset)
+    });
+    days.flat_map(|day| {
+        let today = people.iter().filter(move |(_, date)| date.is_today(&day));
+        today.copied()
+    })
+    .collect()
+}
+
+struct Listing {
+    title: String,
+    /// Comando para pedir otra página.
+    again: String,
+    people: Vec<(UserId, Birthday)>,
+}
+
+impl Listing {
+    /// Usa el nombre actual, sin mencionar a nadie.
+    async fn show(self, http: &Http, guild: GuildId, vault: &Vault, page: usize) -> String {
+        let Self {
+            title,
+            again,
+            people,
+        } = self;
+        if people.is_empty() {
+            return format!(
+                "{title}\nNadie que haya aceptado aparecer. Para sumarte usá `/cumple visibilidad`."
+            );
+        }
+        let total = people.len().div_ceil(PER_PAGE);
+        let Some(shown) = page
+            .checked_sub(1)
+            .and_then(|at| people.chunks(PER_PAGE).nth(at))
+        else {
+            return format!("Esa página no existe. Consultá `{again}`.");
+        };
+        let mut lines = vec![title];
+        for (user, _) in shown {
+            let seen = vault.enrollments().await;
+            let member = limited(http.get_member(guild, *user)).await;
+            // Pudo dejar de aceptarlo, cambiar la fecha o borrarla durante la consulta.
+            let current = vault.calendar().await;
+            let Some((_, date)) = current.iter().find(|(id, _)| id == user) else {
+                continue;
+            };
+            let date = date.text().unwrap_or_default();
+            match member {
+                Ok(member) => lines.push(format!("{date} · {}", escape(member.display_name()))),
+                Err(error) if is_absent(&error) => {
+                    if let Err(error) = vault.remove_absent(*user, seen).await {
+                        eprintln!("{error}");
+                    }
+                }
+                Err(error) => {
+                    report("consultar un cumpleaños", error);
+                    lines.push(
+                        "No pude consultar los demás nombres. Probá de nuevo en un rato.".into(),
+                    );
+                    break;
+                }
+            }
+        }
+        if total > 1 {
+            lines.push(format!("Página {page} de {total}"));
+            if page < total {
+                lines.push(format!("Para seguir: `{again} pagina:{}`", page + 1));
+            }
+        }
+        lines.join("\n")
+    }
+}
+
+/// Discord confirmó que la persona no está en el servidor.
+fn is_absent(error: &serenity::Error) -> bool {
+    matches!(error, serenity::Error::Http(HttpError::UnsuccessfulRequest(response))
+        if response.status_code == StatusCode::NOT_FOUND
+            && response.error.code == UNKNOWN_MEMBER)
 }
 
 pub fn render(text: &str, people: &[UserId], server: &str) -> String {
@@ -215,10 +422,7 @@ async fn present(
         let seen = vault.enrollments().await;
         match http.get_member(guild, user).await {
             Ok(_) => present.push(user),
-            Err(serenity::Error::Http(HttpError::UnsuccessfulRequest(response)))
-                if response.status_code == StatusCode::NOT_FOUND
-                    && response.error.code == UNKNOWN_MEMBER =>
-            {
+            Err(error) if is_absent(&error) => {
                 if let Err(error) = vault.remove_absent(user, seen).await {
                     eprintln!("{error}");
                 }

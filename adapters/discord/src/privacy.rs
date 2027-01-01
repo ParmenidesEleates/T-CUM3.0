@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Datos que el bot guarda sobre quien hace el pedido. Nunca recibe a otra persona.
 use bot_application::{
+    absences::Absence,
     access::{Grant, Holder},
     history::{self, Filter},
     loans::Loan,
@@ -17,11 +18,11 @@ use crate::{
     access_admin,
     access_store::AccessStore,
     cases::CaseStore,
+    community_store::CommunityStore,
     entry_store::EntryStore,
     history_store::{self as keys, HistoryStore},
     role_admin,
-    vault::Birthday,
-    vault::Vault,
+    vault::{Birthday, Choices, Vault},
     warnings,
     warnings::Warnings,
 };
@@ -47,7 +48,7 @@ pub fn options() -> Vec<CreateCommandOption> {
         ),
         action(
             "borrar",
-            "Borrá tu cumpleaños, tus casos de soporte, tus accesos y tu pedido de entrada.",
+            "Borrá tu cumpleaños, tu ausencia, tus casos de soporte, tus accesos y tu pedido de entrada.",
         )
         .add_sub_option(
             CreateCommandOption::new(
@@ -67,13 +68,15 @@ pub struct Sources<'a> {
     pub access: Option<&'a AccessStore>,
     pub history: Option<&'a HistoryStore>,
     pub entry: Option<&'a EntryStore>,
+    pub community: Option<&'a CommunityStore>,
     pub warnings: &'a Warnings,
 }
 
 /// Un almacén cerrado se distingue de uno sin datos.
 // No implementar Debug. Contiene datos personales.
 struct Data {
-    birthday: Option<Option<(Birthday, Option<String>)>>,
+    birthday: Option<Option<(Birthday, Option<String>, Choices)>>,
+    absence: Option<Option<Absence>>,
     cases: Option<Vec<Case<UserId, InteractionId>>>,
     grants: Option<Vec<Grant>>,
     /// Acciones de moderación sobre la persona.
@@ -146,7 +149,16 @@ async fn collect(user: UserId, sources: &Sources<'_>, now: i64) -> Data {
         Some(entry) => Some(Entry::of(entry, user, now).await),
         None => None,
     };
+    let absence = match sources.community {
+        Some(community) => Some(
+            community
+                .read(|book| book.absences.current(user.get(), now).cloned())
+                .await,
+        ),
+        None => None,
+    };
     Data {
+        absence,
         entry,
         birthday,
         cases,
@@ -172,6 +184,11 @@ fn summary(data: &Data) -> String {
         Some(None) => "nada guardado",
         None => CLOSED,
     };
+    let absence = match &data.absence {
+        Some(Some(_)) => "guardada",
+        Some(None) => "nada guardado",
+        None => CLOSED,
+    };
     let entry = match &data.entry {
         None => CLOSED,
         Some(entry) if entry.waiting.is_some() => "pedido en espera",
@@ -185,7 +202,7 @@ fn summary(data: &Data) -> String {
         count => count.to_string(),
     });
     format!(
-        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nCasos de soporte: {}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nCasos de moderación: {}\nVerificación: {entry}\nRoles temporales: {loans}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nUsá `/privacidad exportar` para descargar estos datos. Con `/privacidad borrar` podés quitar el cumpleaños, el soporte, los accesos personales y tu pedido de verificación.{ELSEWHERE}{POLICY}",
+        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nAusencia: {absence}\nCasos de soporte: {}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nCasos de moderación: {}\nVerificación: {entry}\nRoles temporales: {loans}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nUsá `/privacidad exportar` para descargar estos datos. Con `/privacidad borrar` podés quitar el cumpleaños, la ausencia, el soporte, los accesos personales y tu pedido de verificación.{ELSEWHERE}{POLICY}",
         count(&data.cases),
         count(&data.grants),
         data.warnings.len(),
@@ -195,9 +212,12 @@ fn summary(data: &Data) -> String {
 
 fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
     let birthday = data.birthday.as_ref().map(|saved| {
-        saved.as_ref().map(
-            |(date, greeted)| json!({"dia": date.day, "mes": date.month, "ultimo_saludo": greeted}),
-        )
+        saved.as_ref().map(|(date, greeted, choices)| {
+            json!({
+                "dia": date.day, "mes": date.month, "ultimo_saludo": greeted,
+                "en_calendario": choices.calendar, "saludo_activo": !choices.quiet
+            })
+        })
     });
     let cases = data.cases.as_ref().map(|cases| {
         let case = |case: &Case<UserId, InteractionId>| {
@@ -259,7 +279,15 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
             "roles_temporales": loans.collect::<Vec<_>>()
         })
     });
+    let absence = data.absence.as_ref().map(|saved| {
+        saved.as_ref().map(|absence| {
+            json!({
+                "fecha_unix": absence.at, "vence_unix": absence.until, "motivo": absence.reason
+            })
+        })
+    });
     let closed = [
+        ("ausencia", data.absence.is_none()),
         ("cumpleanos", data.birthday.is_none()),
         ("soporte", data.cases.is_none()),
         ("accesos", data.grants.is_none()),
@@ -273,6 +301,7 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
         "cuenta": user.to_string(),
         "generado_unix": now,
         "cumpleanos": birthday.flatten(),
+        "ausencia": absence.flatten(),
         "soporte": cases,
         "accesos": grants,
         "advertencias": warnings.collect::<Vec<_>>(),
@@ -312,8 +341,16 @@ async fn erase(user: UserId, sources: &Sources<'_>, now: i64) -> String {
         }
         None => Err(CLOSED.into()),
     };
+    let absence = match sources.community {
+        Some(community) => {
+            let erased = community.change(|book| book.absences.depart(user.get(), i64::MAX));
+            erased.await.map(|_| ()).map_err(str::to_owned)
+        }
+        None => Err(CLOSED.into()),
+    };
     let results = [
         ("Cumpleaños", birthday),
+        ("Ausencia", absence),
         ("Casos de soporte", cases),
         ("Accesos delegados", access),
         ("Verificación y roles terminados", entry),

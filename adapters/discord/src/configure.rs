@@ -10,7 +10,7 @@ use serenity::all::{
 use crate::{
     birthdays,
     members::render,
-    roles,
+    notices, roles,
     settings::{Greeting, Notice, Settings, Store},
 };
 
@@ -49,7 +49,7 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
         option.add_int_choice(format!("UTC{offset:+}"), offset.into())
     });
     match command {
-        "bienvenida" | "despedida" => vec![
+        "bienvenida" | "despedida" => [
             subcommand("activar", "Elegí el canal y, si querés, cambiá el texto.")
                 .add_sub_option(
                     CreateCommandOption::new(
@@ -64,12 +64,15 @@ pub fn options(command: &str) -> Vec<CreateCommandOption> {
                     CreateCommandOption::new(
                         CommandOptionType::String,
                         "texto",
-                        "Podés usar {persona}, {servidor} y \\n para saltar de línea.",
+                        "Podés usar {persona}, {servidor}, {cantidad} y \\n para saltar de línea.",
                     )
                     .max_length(MAX_TEXT),
                 ),
             off,
-        ],
+        ]
+        .into_iter()
+        .chain(notices::options(command))
+        .collect(),
         "cumple-avisos" => vec![
             subcommand("activar", "Elegí dónde y cuándo saludar.")
                 .add_sub_option(
@@ -274,10 +277,21 @@ impl Server {
     }
 
     pub async fn can_write(&self, http: &Http, channel: ChannelId) -> serenity::Result<bool> {
+        self.can_post(http, channel, false).await
+    }
+
+    /// `embeds` exige además que se vea la imagen del mensaje.
+    pub async fn can_post(
+        &self,
+        http: &Http,
+        channel: ChannelId,
+        embeds: bool,
+    ) -> serenity::Result<bool> {
         let Channel::Guild(channel) = http.get_channel(channel).await? else {
             return Ok(false);
         };
-        let needed = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES;
+        let mut needed = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES;
+        needed.set(Permissions::EMBED_LINKS, embeds);
         let granted = self.details.user_permissions_in(&channel, &self.bot);
         Ok(channel.guild_id == self.details.id && granted.contains(needed))
     }
@@ -299,9 +313,18 @@ pub fn cannot_write(channel: ChannelId) -> String {
 fn describe(settings: &Settings, warning: &str) -> String {
     let notice = |name: &str, notice: &Option<Notice>| match notice {
         // El texto se recorta para respetar el límite de Discord.
-        Some(Notice { channel, text }) => {
-            let text: String = text.chars().take(400).collect();
-            format!("**{name}** en <#{channel}>\n{text}\n")
+        Some(notice) => {
+            let text: String = notice.text.chars().take(400).collect();
+            let image = notice.image.as_ref().map_or("", |_| " · con imagen");
+            let guide = if notice.guide {
+                " · con botón de guía"
+            } else {
+                ""
+            };
+            format!(
+                "**{name}** en <#{}>{image}{guide}\n{text}\n",
+                notice.channel
+            )
         }
         None => format!("**{name}** desactivada\n"),
     };
@@ -360,9 +383,6 @@ pub async fn run(
         }
         Change::Enable(channel, content) => {
             let server = Server::load(http, guild, command).await?;
-            if !server.can_write(http, channel).await? {
-                return Ok(cannot_write(channel));
-            }
             let welcome = name == "bienvenida";
             let settings = store.get().await;
             let (previous, default) = if welcome {
@@ -370,16 +390,31 @@ pub async fn run(
             } else {
                 (settings.farewell, FAREWELL)
             };
+            if !server.can_write(http, channel).await? {
+                return Ok(cannot_write(channel));
+            }
+            let image = previous.as_ref().is_some_and(|old| old.image.is_some());
+            if image && !server.can_post(http, channel, true).await? {
+                return Ok(notices::NO_EMBED.into());
+            }
             // Cambiar solo el canal conserva el texto anterior.
-            let text = content
-                .or_else(|| previous.map(|notice| notice.text))
-                .unwrap_or_else(|| default.into());
+            let notice = match previous {
+                Some(old) => {
+                    let moved = Notice { channel, ..old };
+                    match content {
+                        Some(text) => moved.with_text(text),
+                        None => moved,
+                    }
+                }
+                None => Notice::new(channel, content.unwrap_or_else(|| default.into())),
+            };
+            let text = notice.text.clone();
             let person = format!("<@{}>", command.user.id);
             let preview: String = render(&text, &person, &server.details.name)
                 .chars()
                 .take(1200)
                 .collect();
-            let notice = Some(Notice { channel, text });
+            let notice = Some(notice);
             let saved = store.change(|settings| {
                 if welcome {
                     settings.welcome = notice;

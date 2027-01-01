@@ -12,7 +12,10 @@ use tokio::sync::Mutex;
 
 use bot_storage::{read_optional, replace};
 
-const VERSION: u8 = 1;
+/// Con alguna preferencia. Una versión anterior lo rechaza sin modificarlo.
+const VERSION: u8 = 2;
+/// Sin preferencias se sigue usando el formato que leen las versiones anteriores.
+const FIRST: u8 = 1;
 const UNREADABLE: &str = "No se pudieron descifrar las fechas de cumpleaños. No las modifiqué.";
 
 /// Fecha tal como está guardada. Puede no existir si el archivo tiene un error.
@@ -20,6 +23,17 @@ const UNREADABLE: &str = "No se pudieron descifrar las fechas de cumpleaños. No
 pub struct Birthday {
     pub day: u8,
     pub month: u8,
+}
+
+/// Lo que eligió cada persona. Son independientes y guardar la fecha no acepta el calendario.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choices {
+    /// Aceptó aparecer en el calendario, que puede consultar cualquiera.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub calendar: bool,
+    /// Pidió que no la saluden.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 // No implementar Debug. Contiene datos personales.
@@ -30,9 +44,16 @@ struct Record {
     /// Último día en que se le envió un saludo. La versión 0.4.0 ignora este campo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     greeted: Option<String>,
+    #[serde(flatten)]
+    choices: Choices,
 }
 
 impl Record {
+    /// Cumple y quiere el saludo.
+    fn celebrates(&self, matches: impl Fn(Birthday) -> bool) -> bool {
+        !self.choices.quiet && matches(self.date)
+    }
+
     fn greeted_on(&self, day: &str) -> bool {
         self.greeted.as_deref() == Some(day)
     }
@@ -78,30 +99,46 @@ impl Vault {
     }
 
     /// Liga el contenido a su uso y a su servidor. Impide intercambiar archivos.
-    fn context(&self) -> Aad<String> {
-        Aad::from(format!("T-CUM3.0 cumples {VERSION} {}", self.guild))
+    fn context(&self, version: u8) -> Aad<String> {
+        Aad::from(format!("T-CUM3.0 cumples {version} {}", self.guild))
     }
 
     fn decrypt(&self, mut data: Vec<u8>) -> Option<People> {
         let (version, rest) = data.split_first_mut()?;
-        if *version != VERSION || rest.len() < NONCE_LEN {
+        let version = *version;
+        if !(FIRST..=VERSION).contains(&version) || rest.len() < NONCE_LEN {
             return None;
         }
         let (nonce, content) = rest.split_at_mut(NONCE_LEN);
         let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
-        let content = self.key.open_in_place(nonce, self.context(), content);
-        serde_json::from_slice(content.ok()?).ok()
+        let content = self
+            .key
+            .open_in_place(nonce, self.context(version), content);
+        let mut people: People = serde_json::from_slice(content.ok()?).ok()?;
+        if version == FIRST {
+            // Ese formato no tenía preferencias. Ninguna se puede dar por aceptada.
+            for (_, record) in &mut people {
+                record.choices = Choices::default();
+            }
+        }
+        Some(people)
     }
 
     fn encrypt(&self, people: &[(UserId, Record)]) -> Option<Vec<u8>> {
+        let chosen = |(_, record): &(UserId, Record)| record.choices != Choices::default();
+        let version = if people.iter().any(chosen) {
+            VERSION
+        } else {
+            FIRST
+        };
         let mut nonce = [0; NONCE_LEN];
         SystemRandom::new().fill(&mut nonce).ok()?;
         let mut content = serde_json::to_vec(people).ok()?;
         let unique = Nonce::assume_unique_for_key(nonce);
         self.key
-            .seal_in_place_append_tag(unique, self.context(), &mut content)
+            .seal_in_place_append_tag(unique, self.context(version), &mut content)
             .ok()?;
-        Some([&[VERSION], &nonce[..], &content].concat())
+        Some([&[version], &nonce[..], &content].concat())
     }
 
     fn save(&self, people: &People) -> Result<(), &'static str> {
@@ -142,12 +179,50 @@ impl Vault {
             let people = &mut state.people;
             // Cambiar la fecha no habilita otro saludo en el mismo día.
             let old = people.iter().filter(|(id, _)| *id == user);
+            // Tampoco cambia lo que la persona eligió.
+            let choices = old.clone().next().map(|(_, record)| record.choices);
             let greeted = old.filter_map(|(_, record)| record.greeted.clone()).max();
             people.retain(|(id, _)| *id != user);
-            people.push((user, Record { date, greeted }));
+            let choices = choices.unwrap_or_default();
+            let record = Record {
+                date,
+                greeted,
+                choices,
+            };
+            people.push((user, record));
             state.enrollments += 1;
         })
         .await
+    }
+
+    /// Cambia lo que eligió la persona. `false` si no tiene una fecha guardada.
+    pub async fn choose(
+        &self,
+        user: UserId,
+        edit: impl Fn(&mut Choices),
+    ) -> Result<bool, &'static str> {
+        self.change(|state| {
+            let mut found = false;
+            for (_, record) in state.people.iter_mut().filter(|(id, _)| *id == user) {
+                edit(&mut record.choices);
+                found = true;
+            }
+            found
+        })
+        .await
+    }
+
+    pub async fn choices(&self, user: UserId) -> Option<Choices> {
+        let people = &self.state.lock().await.people;
+        let found = people.iter().find(|(id, _)| *id == user);
+        found.map(|(_, record)| record.choices)
+    }
+
+    /// Quienes aceptaron aparecer en el calendario.
+    pub async fn calendar(&self) -> Vec<(UserId, Birthday)> {
+        let people = &self.state.lock().await.people;
+        let shown = people.iter().filter(|(_, record)| record.choices.calendar);
+        shown.map(|(id, record)| (*id, record.date)).collect()
     }
 
     /// Borrado que pide la persona. Si no se puede guardar, no cambia nada.
@@ -190,16 +265,20 @@ impl Vault {
         found.map(|(_, record)| record.date)
     }
 
-    /// Todo lo guardado sobre una persona: su fecha y el último día en que se la saludó.
-    pub async fn saved(&self, user: UserId) -> Option<(Birthday, Option<String>)> {
+    /// Todo lo guardado sobre una persona: su fecha, el último día en que se la saludó y lo que
+    /// eligió.
+    pub async fn saved(&self, user: UserId) -> Option<(Birthday, Option<String>, Choices)> {
         let people = &self.state.lock().await.people;
         let found = people.iter().find(|(id, _)| *id == user);
-        found.map(|(_, record)| (record.date, record.greeted.clone()))
+        found.map(|(_, record)| (record.date, record.greeted.clone(), record.choices))
     }
 
+    /// Quienes cumplen y quieren el saludo.
     pub async fn matching(&self, matches: impl Fn(Birthday) -> bool) -> Vec<UserId> {
         let people = &self.state.lock().await.people;
-        let found = people.iter().filter(|(_, record)| matches(record.date));
+        let found = people
+            .iter()
+            .filter(|(_, record)| record.celebrates(&matches));
         found.map(|(id, _)| *id).collect()
     }
 
@@ -208,7 +287,7 @@ impl Vault {
         let people = &self.state.lock().await.people;
         let found = people
             .iter()
-            .filter(|(_, record)| matches(record.date) && !record.greeted_on(day));
+            .filter(|(_, record)| record.celebrates(&matches) && !record.greeted_on(day));
         found.map(|(id, _)| *id).collect()
     }
 
@@ -230,7 +309,7 @@ impl Vault {
         self.change(|state| {
             let mut claimed = Vec::new();
             for (id, record) in &mut state.people {
-                if users.contains(id) && matches(record.date) && !record.greeted_on(day) {
+                if users.contains(id) && record.celebrates(&matches) && !record.greeted_on(day) {
                     record.greeted = Some(day.into());
                     claimed.push(*id);
                 }
@@ -249,7 +328,7 @@ impl Vault {
     ) -> Vec<UserId> {
         let people = &self.state.lock().await.people;
         let found = people.iter().filter(|(id, record)| {
-            users.contains(id) && matches(record.date) && record.greeted_on(day)
+            users.contains(id) && record.celebrates(&matches) && record.greeted_on(day)
         });
         found.map(|(id, _)| *id).collect()
     }
@@ -360,6 +439,7 @@ mod tests {
         let record = |greeted: Option<&str>| Record {
             date: old,
             greeted: greeted.map(Into::into),
+            choices: Choices::default(),
         };
         vault.state.lock().await.people = vec![(user, record(None)), (user, record(Some(DAY)))];
         let date = Birthday { day: 5, month: 3 };
@@ -551,5 +631,56 @@ mod tests {
         blocked.release();
         vault.flush().await.unwrap();
         assert_eq!(open(&dir).pending(DAY, march).await, [user]);
+    }
+
+    #[tokio::test]
+    async fn an_older_file_accepts_nobody_and_only_changes_format_with_a_choice() {
+        let dir = TestDir::new("preferencias");
+        let vault = open(&dir);
+        let user = UserId::new(300);
+        vault.set(user, DATE).await.unwrap();
+        // Sin preferencias, el archivo es igual a los de la versión 0.12.0.
+        assert_eq!(fs::read(&vault.path).unwrap()[0], FIRST);
+        let content = serde_json::to_string(&vault.state.lock().await.people).unwrap();
+        assert_eq!(content, r#"[["300",{"day":5,"month":3}]]"#);
+        assert!(open(&dir).calendar().await.is_empty());
+        assert_eq!(open(&dir).matching(|_| true).await, [user]);
+
+        assert!(vault.choose(user, |c| c.calendar = true).await.unwrap());
+        assert_eq!(fs::read(&vault.path).unwrap()[0], VERSION);
+        // Cambiar la fecha conserva lo elegido.
+        vault
+            .set(user, Birthday { day: 6, month: 3 })
+            .await
+            .unwrap();
+        assert_eq!(
+            open(&dir).calendar().await,
+            [(user, Birthday { day: 6, month: 3 })]
+        );
+        vault
+            .choose(user, |c| *c = Choices::default())
+            .await
+            .unwrap();
+        assert_eq!(fs::read(&vault.path).unwrap()[0], FIRST);
+
+        vault.choose(user, |c| c.quiet = true).await.unwrap();
+        assert!(vault.pending(DAY, march).await.is_empty());
+        assert!(vault.claim(&[user], DAY, march).await.unwrap().is_empty());
+        let mut future = fs::read(&vault.path).unwrap();
+        future[0] = VERSION + 1;
+        fs::write(&vault.path, &future).unwrap();
+        assert!(Vault::open(&dir, GUILD, KEY).is_err());
+        assert_eq!(fs::read(&vault.path).unwrap(), future);
+    }
+
+    #[tokio::test]
+    async fn a_choice_is_not_confirmed_with_a_full_disk() {
+        let dir = TestDir::new("preferencias-disco");
+        let vault = open(&dir);
+        let user = UserId::new(300);
+        vault.set(user, DATE).await.unwrap();
+        let _blocked = Blocked::new(&vault);
+        assert!(vault.choose(user, |c| c.calendar = true).await.is_err());
+        assert!(vault.calendar().await.is_empty());
     }
 }

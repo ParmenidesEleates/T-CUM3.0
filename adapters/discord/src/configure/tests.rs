@@ -468,12 +468,7 @@ async fn invalid_options_are_rejected_without_any_effect() {
     .await;
     let (_dir, store) = new_store("rechazos");
     assert_eq!(store.get().await, Settings::default());
-    let notice = |id| {
-        Some(Notice {
-            channel: ChannelId::new(id),
-            text: "Antes".into(),
-        })
-    };
+    let notice = |id| Some(Notice::new(ChannelId::new(id), "Antes".into()));
     store
         .change(|settings| {
             settings.welcome = notice(203);

@@ -35,6 +35,8 @@ pub enum Needs {
     Containment,
     /// El almacén de verificación y roles. La prueba privada no lo abre.
     Entry,
+    /// El almacén del directorio, las invitaciones y las ausencias. La prueba privada no lo abre.
+    Community,
 }
 
 const TITLE: &str = "**Comandos que podés usar**";
@@ -76,6 +78,8 @@ pub struct Features {
     pub containment: bool,
     /// Se pueden guardar la verificación, los paneles y los roles con vencimiento.
     pub entry: bool,
+    /// Se pueden guardar el directorio, las invitaciones y las ausencias.
+    pub community: bool,
     /// La administración activó los saludos de cumpleaños.
     pub greetings: bool,
     /// Motivo por el que no actúa cuando entra o sale gente.
@@ -96,6 +100,7 @@ impl Features {
             Needs::Penalties => self.acts && self.penalties,
             Needs::Containment => self.acts && self.containment,
             Needs::Entry => self.acts && self.entry,
+            Needs::Community => self.acts && self.community,
             Needs::Greetings => self.acts && self.saves && self.birthdays,
         }
     }

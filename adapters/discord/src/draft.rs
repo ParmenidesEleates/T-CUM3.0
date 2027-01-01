@@ -112,7 +112,7 @@ pub fn options() -> Vec<CreateCommandOption> {
         CreateCommandOption::new(
             String,
             name,
-            "Podés usar {persona}, {servidor} y \\n. Sin texto, conserva el anterior.",
+            "Podés usar {persona}, {servidor}, {cantidad} y \\n. Sin texto, conserva el anterior.",
         )
         .max_length(MAX_TEXT)
     };
@@ -231,9 +231,19 @@ impl Wanted {
             }
             let channel = channel.or(old.as_ref().map(|old| old.channel));
             let text = text.or_else(|| old.as_ref().map(|old| old.text.clone()));
-            Ok(Some(Notice {
-                channel: channel.ok_or(PLACE)?,
-                text: text.unwrap_or_else(|| default.into()),
+            let channel = channel.ok_or(PLACE)?;
+            let fresh = text.unwrap_or_else(|| default.into());
+            // Conserva la imagen y el botón.
+            Ok(Some(match old {
+                Some(old) if old.text == fresh => Notice {
+                    channel,
+                    ..old.clone()
+                },
+                Some(old) => Notice {
+                    channel,
+                    ..old.clone().with_text(fresh)
+                },
+                None => Notice::new(channel, fresh),
             }))
         };
         let touched = match self.off.as_deref() {
@@ -336,6 +346,16 @@ async fn problems(
         if !server.can_write(http, channel).await? {
             problems.push(configure::cannot_write(channel));
         }
+    }
+    if let Some(new) = &to.welcome
+        && new.image.is_some()
+        && from.welcome.as_ref() != Some(new)
+        && !server.can_post(http, new.channel, true).await?
+    {
+        problems.push(format!(
+            "La bienvenida lleva una imagen. Me hace falta **Insertar enlaces** en <#{}>.",
+            new.channel
+        ));
     }
     if let Some(role) = to.auto_role
         && from.auto_role != to.auto_role

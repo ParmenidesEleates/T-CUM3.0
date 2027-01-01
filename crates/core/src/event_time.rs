@@ -67,7 +67,7 @@ impl EventTime {
 }
 
 /// Días completos desde 1970-01-01.
-fn parse_date(text: &str) -> Option<i64> {
+pub(crate) fn parse_date(text: &str) -> Option<i64> {
     let &[y1, y2, y3, y4, b'-', m1, m2, b'-', d1, d2] = text.as_bytes() else {
         return None;
     };
@@ -96,7 +96,7 @@ fn leap_years_before(year: u16) -> i64 {
 }
 
 /// Segundos desde la medianoche.
-fn parse_clock(text: &[u8]) -> Option<i64> {
+pub(crate) fn parse_clock(text: &[u8]) -> Option<i64> {
     let &[h1, h2, b':', m1, m2] = text else {
         return None;
     };
@@ -105,7 +105,7 @@ fn parse_clock(text: &[u8]) -> Option<i64> {
 }
 
 /// Segundos que la hora local adelanta a UTC. `-00:00` es ambiguo y se rechaza.
-fn parse_offset(text: &str) -> Option<i64> {
+pub(crate) fn parse_offset(text: &str) -> Option<i64> {
     match text.as_bytes() {
         b"Z" => Some(0),
         [b'+', clock @ ..] => parse_clock(clock).filter(|seconds| *seconds <= 14 * HOUR),

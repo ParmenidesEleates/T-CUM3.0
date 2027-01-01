@@ -178,10 +178,7 @@ fn command() -> CommandInteraction {
 }
 
 fn configured() -> Settings {
-    let notice = Some(Notice {
-        channel: OTHER,
-        text: "Hola".into(),
-    });
+    let notice = Some(Notice::new(OTHER, "Hola".into()));
     Settings {
         modules: Modules::default(),
         reminders: Arc::new(Agenda::default()),

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
-    Mode, access_admin, admin, antiraid, antispam, appeals, automod, birthdays, channels,
-    community, configure, diagnostics, draft, drawing, event_time, info, inventory, moderation,
-    privacy, purge, record, reminders, role_admin, sanctions, tickets, verification, warnings,
+    Mode, absences, access_admin, admin, antiraid, antispam, appeals, automod, birthdays, channels,
+    community, configure, diagnostics, directory, draft, drawing, event_time, info, inventory,
+    invitations, moderation, privacy, purge, record, reminders, role_admin, sanctions, tickets,
+    utilities, verification, warnings,
 };
 use bot_application::{
-    Capabilities, Containment, Denial, Moderation, Operation, PenaltyAction, Reply, RoleAction,
-    Setting, VerificationAction, community::CommunityAction, drawing::DrawAction,
-    event_time::TimeAction, modules::Module, schedule::ScheduleAction, support::Scope,
+    Capabilities, Containment, Denial, DirectoryAction, Moderation, Operation, PenaltyAction,
+    Reply, RoleAction, Setting, VerificationAction, community::CommunityAction,
+    drawing::DrawAction, event_time::TimeAction, modules::Module, schedule::ScheduleAction,
+    support::Scope,
 };
 use serenity::all::{
     CommandInteraction, CommandType, CreateAllowedMentions, CreateCommand,
@@ -232,7 +234,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "cumple",
-        description: "Guardá, consultá o borrá tu cumpleaños.",
+        description: "Guardá tu cumpleaños y consultá el calendario.",
         operation: Operation::OwnBirthday,
         needs: Needs::Vault,
     },
@@ -273,6 +275,31 @@ const COMMANDS: &[Command] = &[
         // Consultar y terminar un plazo sigue durante una pausa.
         operation: Operation::Roles(RoleAction::Manage),
         needs: Needs::Entry,
+    },
+    Command {
+        name: "directorio",
+        description: "Consultá reglas, canales, equipo y recursos.",
+        // Cargarlo exige otro permiso. `request` lo distingue por las opciones.
+        operation: Operation::Directory(DirectoryAction::Read),
+        needs: Needs::Community,
+    },
+    Command {
+        name: "invitaciones",
+        description: "Creá y caducá invitaciones del bot.",
+        operation: Operation::Invites,
+        needs: Needs::Community,
+    },
+    Command {
+        name: "ausente",
+        description: "Avisá que no estás o consultá a otra persona.",
+        operation: Operation::Absence,
+        needs: Needs::Community,
+    },
+    Command {
+        name: "utilidad",
+        description: "Hacé cuentas, conversiones y más.",
+        operation: Operation::Utility,
+        needs: Needs::Token,
     },
     Command {
         name: "modulos",
@@ -362,6 +389,12 @@ pub fn required(operation: Operation) -> Option<Permissions> {
         Operation::ReviewWarnings | Operation::ReviewCases => Some(Permissions::MODERATE_MEMBERS),
         Operation::MyWarnings | Operation::OwnAccess | Operation::Info | Operation::OwnData => None,
         Operation::Reports | Operation::Appeals => None,
+        Operation::Directory(DirectoryAction::Read) | Operation::Absence | Operation::Utility => {
+            None
+        }
+        Operation::Directory(DirectoryAction::Manage) | Operation::Invites => {
+            Some(Permissions::MANAGE_GUILD)
+        }
         Operation::Verification(VerificationAction::Own | VerificationAction::Accept) => None,
         Operation::Verification(VerificationAction::Staff | VerificationAction::Approve) => {
             Some(Permissions::MODERATE_MEMBERS)
@@ -454,6 +487,10 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
                 Operation::Roles(_) => role_admin::options(),
                 Operation::Purge => purge::options(),
                 Operation::AutoMod(_) => automod::options(),
+                Operation::Directory(_) => directory::options(),
+                Operation::Invites => invitations::options(),
+                Operation::Absence => absences::options(),
+                Operation::Utility => utilities::options(),
                 _ => Vec::new(),
             });
         match required(command.operation) {
@@ -508,6 +545,10 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             | Operation::Roles(_)
             | Operation::Purge
             | Operation::AutoMod(_)
+            | Operation::Directory(_)
+            | Operation::Invites
+            | Operation::Absence
+            | Operation::Utility
     ) && !command.data.options.is_empty()
     {
         return None;
@@ -532,6 +573,7 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
                 Operation::Roles(RoleAction::Start)
             }
             Operation::AutoMod(_) => Operation::AutoMod(containment(command)),
+            Operation::Directory(_) => Operation::Directory(directory::action(command)),
             operation => operation,
         }
     };

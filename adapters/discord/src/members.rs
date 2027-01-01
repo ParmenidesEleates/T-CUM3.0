@@ -4,7 +4,7 @@ use serenity::all::{
     CreateAllowedMentions, CreateMessage, GuildId, Http, Member, PartialGuild, User, UserId,
 };
 
-use crate::{report, roles, settings::Notice, settings::Settings};
+use crate::{directory, notices, report, roles, settings::Notice, settings::Settings};
 
 const MAX_MESSAGE: usize = 2000;
 
@@ -52,11 +52,33 @@ pub fn render_template(text: &str, marker: &str, people: &str, server: &str) -> 
     format!("{}…", prefix(&out, MAX_MESSAGE - 1))
 }
 
-async fn announce(http: &Http, notice: &Notice, person: &str, server: &str, ping: Option<UserId>) {
+/// Reemplaza `{cantidad}` si el texto la usa. Son solo cifras: no pueden agregar otra variable.
+pub fn with_count(notice: &Notice, count: Option<u64>) -> String {
+    if !notice.counts {
+        return notice.text.clone();
+    }
+    let count = count.map_or_else(|| "muchas".into(), |count| count.to_string());
+    notice.text.replace(notices::COUNT, &count)
+}
+
+async fn announce(
+    http: &Http,
+    notice: &Notice,
+    person: &str,
+    guild: &PartialGuild,
+    ping: Option<UserId>,
+) {
+    let text = with_count(notice, guild.approximate_member_count);
     // Un texto con @everyone o menciones a roles no notifica a nadie más.
-    let message = CreateMessage::new()
-        .content(render(&notice.text, person, server))
+    let mut message = CreateMessage::new()
+        .content(render(&text, person, &guild.name))
         .allowed_mentions(CreateAllowedMentions::new().users(ping));
+    if let Some(embed) = notices::embed(notice) {
+        message = message.embed(embed);
+    }
+    if notice.guide {
+        message = message.components(vec![directory::button()]);
+    }
     if let Err(error) = notice.channel.send_message(http, message).await {
         report("publicar un mensaje de miembros", error);
     }
@@ -76,7 +98,14 @@ async fn give_auto_role(http: &Http, settings: &Settings, guild: &PartialGuild, 
     }
 }
 
-async fn details(http: &Http, guild: GuildId) -> Option<PartialGuild> {
+/// La cantidad solo se pide si algún texto la usa. Sin ella, el mensaje sale igual.
+async fn details(http: &Http, guild: GuildId, count: bool) -> Option<PartialGuild> {
+    if count {
+        match http.get_guild_with_counts(guild).await {
+            Ok(guild) => return Some(guild),
+            Err(error) => report("consultar la cantidad de personas", error),
+        }
+    }
     http.get_guild(guild)
         .await
         .map_err(|error| report("consultar el servidor", error))
@@ -87,7 +116,11 @@ pub async fn joined(http: &Http, settings: &Settings, member: &Member) {
     if settings.welcome.is_none() && settings.auto_role.is_none() {
         return;
     }
-    let Some(guild) = details(http, member.guild_id).await else {
+    let counts = settings
+        .welcome
+        .as_ref()
+        .is_some_and(|notice| notice.counts);
+    let Some(guild) = details(http, member.guild_id, counts).await else {
         return;
     };
     let user = member.user.id;
@@ -97,13 +130,13 @@ pub async fn joined(http: &Http, settings: &Settings, member: &Member) {
     }
     if let Some(notice) = &settings.welcome {
         let person = format!("<@{user}>");
-        announce(http, notice, &person, &guild.name, Some(user)).await;
+        announce(http, notice, &person, &guild, Some(user)).await;
     }
 }
 
 pub async fn accepted_rules(http: &Http, settings: &Settings, guild: GuildId, user: UserId) {
     if settings.auto_role.is_some()
-        && let Some(guild) = details(http, guild).await
+        && let Some(guild) = details(http, guild, false).await
     {
         give_auto_role(http, settings, &guild, user).await;
     }
@@ -111,11 +144,11 @@ pub async fn accepted_rules(http: &Http, settings: &Settings, guild: GuildId, us
 
 pub async fn left(http: &Http, settings: &Settings, guild: GuildId, user: &User) {
     if let Some(notice) = &settings.farewell
-        && let Some(guild) = details(http, guild).await
+        && let Some(guild) = details(http, guild, notice.counts).await
     {
         // El nombre de usuario no admite enlaces ni menciones. El guion bajo da formato.
         let person = format!("**{}**", user.name.replace('_', "\\_"));
-        announce(http, notice, &person, &guild.name, None).await;
+        announce(http, notice, &person, &guild, None).await;
     }
 }
 

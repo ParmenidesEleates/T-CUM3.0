@@ -51,6 +51,13 @@ impl<'a> Args<'a> {
         })
     }
 
+    pub fn decimal(&mut self, name: &str) -> Option<f64> {
+        self.take(name, |value| match value {
+            CommandDataOptionValue::Number(number) => Some(*number),
+            _ => None,
+        })
+    }
+
     pub fn flag(&mut self, name: &str) -> Option<bool> {
         self.take(name, |value| match value {
             CommandDataOptionValue::Boolean(flag) => Some(*flag),
@@ -80,6 +87,10 @@ impl<'a> Args<'a> {
             CommandDataOptionValue::Role(id) if roles.contains_key(id) => Some(*id),
             _ => None,
         })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.left.is_empty()
     }
 
     /// Todo lo recibido se usó.

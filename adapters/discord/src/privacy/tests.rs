@@ -23,6 +23,7 @@ struct Stores {
     access: AccessStore,
     history: HistoryStore,
     entry: EntryStore,
+    community: CommunityStore,
     warnings: Warnings,
 }
 
@@ -34,6 +35,7 @@ impl Stores {
             access: AccessStore::open(dir, GUILD, KEY).unwrap(),
             history: HistoryStore::open(dir, GUILD, KEY).unwrap(),
             entry: EntryStore::open(dir, GUILD, KEY).unwrap(),
+            community: CommunityStore::open(dir, GUILD, KEY).unwrap(),
             warnings: Warnings::default(),
         }
     }
@@ -45,6 +47,7 @@ impl Stores {
             access: Some(&self.access),
             history: Some(&self.history),
             entry: Some(&self.entry),
+            community: Some(&self.community),
             warnings: &self.warnings,
         }
     }
@@ -60,6 +63,14 @@ impl Stores {
                 .set(user, Birthday { day, month: 3 })
                 .await
                 .unwrap();
+            let absence = Absence {
+                person: user.get(),
+                at: NOW,
+                until: NOW + 600,
+                reason: format!("viaje de {user}"),
+            };
+            let marked = self.community.change(|book| book.absences.mark(absence));
+            assert!(marked.await.unwrap().is_ok());
             let text = format!("secreto de {user}");
             let (actor, id) = (Actor::Member(user), InteractionId::new(id));
             let open = Request::Open(text);
@@ -123,6 +134,9 @@ async fn an_export_has_everything_of_one_person_and_nothing_of_another() {
     let file = file.unwrap();
     assert_eq!(file["cuenta"], "104");
     assert_eq!(file["cumpleanos"]["dia"], 5);
+    assert_eq!(file["cumpleanos"]["en_calendario"], false);
+    assert_eq!(file["cumpleanos"]["saludo_activo"], true);
+    assert_eq!(file["ausencia"]["motivo"], "viaje de 104");
     assert_eq!(file["soporte"].as_array().unwrap().len(), 1);
     assert_eq!(file["soporte"][0]["mensajes"][0]["texto"], "secreto de 104");
     assert_eq!(file["accesos"][0]["funcion"], "encuestas");
