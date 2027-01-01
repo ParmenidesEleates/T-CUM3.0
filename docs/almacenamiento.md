@@ -12,10 +12,11 @@ El bot guarda los datos de cada servidor en su [carpeta local](bienvenida.md#dó
 | `historial-ID.bin` | [Historial de moderación](historial.md) | Cifrado con la clave de datos |
 | `revisiones-ID.bin` | Denuncias y apelaciones | Cifrado con la clave de datos |
 | `contencion-ID.bin` | Restricciones, alertas e inventarios | Cifrado. **No se copia**. Antes de migrar, [levantá las restricciones](contencion.md) o trasladá el archivo vigente con el bot detenido. |
+| `ingreso-ID.bin` | [Verificación, paneles y roles temporales](roles.md) | Cifrado. **No se copia**. Antes de migrar, resolvé los roles temporales o trasladá el archivo vigente con el bot detenido. |
 | `sanciones-ID.bin` | Tareas de moderación | Cifrado con la clave de datos. **No se copia** |
 | `accesos-ID.bin` | [Accesos concedidos](accesos.md) | Cifrado con la clave de datos. **No se copia** |
 
-Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de los cinco primeros y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen las tareas de moderación, los accesos concedidos, la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
+Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de los cinco primeros y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen la contención, la verificación, los paneles de `/roles`, las tareas de moderación, los accesos concedidos, la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
 
 ## Antes de empezar
 

@@ -23,7 +23,7 @@ Para preparar la bienvenida, la despedida y el rol automático juntos, usá [un 
 | --- | --- | --- |
 | Moderación | Sanciones, limpieza, [purgas, activación de reglas](reglas.md), [antispam y gestión de advertencias](moderacion.md#antispam-y-advertencias) | Las sanciones previas siguen vigentes. Cada miembro puede consultar sus propias advertencias. Se suspenden los desbaneos automáticos y las nuevas restricciones de [contención](contencion.md). La restauración de canales y los avisos siguen activos. Las [reglas de AutoMod activas](reglas.md#pausa-y-cierre) siguen funcionando en Discord |
 | Bienvenida y despedida | Mensajes de ingreso y salida, y su configuración | Canales y textos elegidos |
-| Roles automáticos y paneles | Asignación automática, publicación de paneles y botones de paneles existentes | Roles ya entregados, paneles publicados y configuración |
+| Roles automáticos y paneles | Asignación automática, publicación de paneles, botones de paneles existentes, [roles temporales nuevos, cambios en lote y aceptación de la verificación](roles.md) | Roles ya entregados, paneles publicados y configuración. Siguen los vencimientos, las consultas y el rechazo de pedidos |
 | Encuestas | Publicación de encuestas nuevas con el bot | Encuestas que ya se publicaron en Discord |
 | Dados, moneda y elección | Las tres utilidades privadas | El bot no guarda un historial de resultados |
 | Sorteos y equipos | Los sorteos nuevos y el reparto de equipos | Los anuncios de ganadores que ya están en el canal |

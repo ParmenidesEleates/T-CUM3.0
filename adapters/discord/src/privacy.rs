@@ -3,6 +3,7 @@
 use bot_application::{
     access::{Grant, Holder},
     history::{self, Filter},
+    loans::Loan,
     support::{Case, Scope},
     warnings::Warning,
 };
@@ -16,7 +17,9 @@ use crate::{
     access_admin,
     access_store::AccessStore,
     cases::CaseStore,
+    entry_store::EntryStore,
     history_store::{self as keys, HistoryStore},
+    role_admin,
     vault::Birthday,
     vault::Vault,
     warnings,
@@ -44,7 +47,7 @@ pub fn options() -> Vec<CreateCommandOption> {
         ),
         action(
             "borrar",
-            "Borrá tu cumpleaños, tus casos de soporte y tus accesos personales.",
+            "Borrá tu cumpleaños, tus casos de soporte, tus accesos y tu pedido de entrada.",
         )
         .add_sub_option(
             CreateCommandOption::new(
@@ -63,6 +66,7 @@ pub struct Sources<'a> {
     pub cases: Option<&'a CaseStore>,
     pub access: Option<&'a AccessStore>,
     pub history: Option<&'a HistoryStore>,
+    pub entry: Option<&'a EntryStore>,
     pub warnings: &'a Warnings,
 }
 
@@ -74,7 +78,38 @@ struct Data {
     grants: Option<Vec<Grant>>,
     /// Acciones de moderación sobre la persona.
     record: Option<Vec<history::Case>>,
+    entry: Option<Entry>,
     warnings: Vec<Warning<InteractionId>>,
+}
+
+/// Verificación y roles con vencimiento.
+// No implementar Debug. Contiene datos personales.
+struct Entry {
+    /// Momento en que pidió entrar, si todavía espera.
+    waiting: Option<i64>,
+    /// Hasta cuándo espera después de un rechazo.
+    cooling: Option<i64>,
+    delivering: Option<i64>,
+    /// Con lo que terminó hace poco.
+    loans: Vec<Loan>,
+}
+
+impl Entry {
+    async fn of(store: &EntryStore, user: UserId, now: i64) -> Self {
+        let person = user.get();
+        store
+            .read(|book| Self {
+                waiting: book.admissions.waiting(person).map(|case| case.at),
+                cooling: book.admissions.cooling(person, now),
+                delivering: book.admissions.delivering(person),
+                loans: {
+                    let (_, all) = book.loans.entries();
+                    let own = all.iter().filter(|loan| loan.order.person == person);
+                    own.copied().collect()
+                },
+            })
+            .await
+    }
 }
 
 async fn collect(user: UserId, sources: &Sources<'_>, now: i64) -> Data {
@@ -107,7 +142,12 @@ async fn collect(user: UserId, sources: &Sources<'_>, now: i64) -> Data {
         ),
         None => None,
     };
+    let entry = match sources.entry {
+        Some(entry) => Some(Entry::of(entry, user, now).await),
+        None => None,
+    };
     Data {
+        entry,
         birthday,
         cases,
         grants,
@@ -132,8 +172,20 @@ fn summary(data: &Data) -> String {
         Some(None) => "nada guardado",
         None => CLOSED,
     };
+    let entry = match &data.entry {
+        None => CLOSED,
+        Some(entry) if entry.waiting.is_some() => "pedido en espera",
+        Some(entry) if entry.cooling.is_some() => "pedido rechazado hace poco",
+        Some(entry) if entry.delivering.is_some() => "entrega sin confirmar",
+        Some(_) => "nada guardado",
+    };
+    let loans = data.entry.as_ref().map(|entry| entry.loans.len());
+    let loans = loans.map_or(CLOSED.into(), |count| match count {
+        0 => "nada guardado".into(),
+        count => count.to_string(),
+    });
     format!(
-        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nCasos de soporte: {}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nCasos de moderación: {}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nUsá `/privacidad exportar` para descargar estos datos. Con `/privacidad borrar` podés quitar el cumpleaños, el soporte y los accesos personales.{ELSEWHERE}{POLICY}",
+        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nCasos de soporte: {}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nCasos de moderación: {}\nVerificación: {entry}\nRoles temporales: {loans}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nUsá `/privacidad exportar` para descargar estos datos. Con `/privacidad borrar` podés quitar el cumpleaños, el soporte, los accesos personales y tu pedido de verificación.{ELSEWHERE}{POLICY}",
         count(&data.cases),
         count(&data.grants),
         data.warnings.len(),
@@ -192,11 +244,27 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
         };
         cases.iter().map(case).collect::<Vec<_>>()
     });
+    // Quién dio cada rol es un dato de otra persona.
+    let entry = data.entry.as_ref().map(|entry| {
+        let loans = entry.loans.iter().map(|loan| {
+            json!({
+                "rol": loan.order.role.to_string(), "fecha_unix": loan.order.at,
+                "vence_unix": loan.order.due, "estado": role_admin::state(loan.stage)
+            })
+        });
+        json!({
+            "pedido_unix": entry.waiting,
+            "puede_reintentar_unix": entry.cooling,
+            "entrega_sin_confirmar_unix": entry.delivering,
+            "roles_temporales": loans.collect::<Vec<_>>()
+        })
+    });
     let closed = [
         ("cumpleanos", data.birthday.is_none()),
         ("soporte", data.cases.is_none()),
         ("accesos", data.grants.is_none()),
         ("moderacion", data.record.is_none()),
+        ("ingreso", data.entry.is_none()),
     ];
     let closed = closed.into_iter().filter(|(_, closed)| *closed);
     json!({
@@ -209,12 +277,13 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
         "accesos": grants,
         "advertencias": warnings.collect::<Vec<_>>(),
         "moderacion": record,
+        "ingreso": entry,
         "no_disponible": closed.map(|(name, _)| name).collect::<Vec<_>>(),
     })
 }
 
 /// Borra cada parte por separado. Un fallo no impide borrar las demás.
-async fn erase(user: UserId, sources: &Sources<'_>) -> String {
+async fn erase(user: UserId, sources: &Sources<'_>, now: i64) -> String {
     let birthday = match sources.vault {
         Some(vault) => vault.remove(user).await.map_err(str::to_owned),
         None => Err(CLOSED.into()),
@@ -230,10 +299,24 @@ async fn erase(user: UserId, sources: &Sources<'_>) -> String {
         }
         None => Err(CLOSED.into()),
     };
+    let mut active = false;
+    let entry = match sources.entry {
+        Some(entry) => {
+            let person = user.get();
+            let erased = entry.change(|book| {
+                book.admissions.erase(person, now);
+                book.loans.erase(person);
+                active = book.loans.of(person).next().is_some();
+            });
+            erased.await.map_err(str::to_owned)
+        }
+        None => Err(CLOSED.into()),
+    };
     let results = [
         ("Cumpleaños", birthday),
         ("Casos de soporte", cases),
         ("Accesos delegados", access),
+        ("Verificación y roles terminados", entry),
     ];
     let title = if results.iter().all(|(_, result)| result.is_ok()) {
         "**Listo. Borré los datos indicados.**"
@@ -244,6 +327,9 @@ async fn erase(user: UserId, sources: &Sources<'_>) -> String {
     for (name, result) in results {
         let result = result.map_or_else(|error| error, |()| "sin datos guardados".into());
         text.push_str(&format!("\n{name}: {result}"));
+    }
+    if active {
+        text.push_str("\nConservo tus roles temporales vigentes hasta que venzan. Sin ese dato no podría quitarlos.");
     }
     text.push_str(
         "\nLas advertencias vencen solas a las 24 horas y solo las puede retirar el equipo de moderación. Los casos de moderación no se borran a pedido y vencen según el plazo del servidor.",
@@ -281,7 +367,7 @@ pub async fn run(
             return (text, Some(CreateAttachment::bytes(file, FILE)));
         }
         Some(("borrar", [option])) if option.name == "confirmar" => match option.value {
-            Boolean(true) => erase(user, sources).await,
+            Boolean(true) => erase(user, sources, now).await,
             Boolean(false) => UNCONFIRMED.into(),
             _ => INVALID.into(),
         },

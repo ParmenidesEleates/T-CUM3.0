@@ -33,7 +33,7 @@ El bot no reparte roles con permisos de moderación o administración, roles de 
 
 Si el servidor pide aceptar las reglas al entrar, el rol automático se entrega después de aceptarlas. Si el bot se reinicia mientras alguien no las aceptó, esa persona no recibe el rol y hay que dárselo a mano. Tampoco lo recibe quien entra mientras el bot está apagado.
 
-En el panel, cada botón agrega el rol o lo quita si la persona ya lo tiene.
+En el panel, cada botón agrega el rol o lo quita si la persona ya lo tiene. Para paneles editables, roles incompatibles, requisitos, roles con vencimiento y la aceptación de reglas de la comunidad, usá [`/roles` y `/verificacion`](roles.md).
 
 ## Dónde se guardan los ajustes
 

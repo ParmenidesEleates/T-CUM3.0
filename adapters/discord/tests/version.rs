@@ -34,7 +34,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
         .collect();
     documented.sort_unstable();
     assert_eq!(names, documented);
-    assert_eq!(names.len(), 49);
+    assert_eq!(names.len(), 51);
     let actions: usize = catalog
         .iter()
         .map(|entry| {
@@ -43,7 +43,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             actions.max(1)
         })
         .sum();
-    assert_eq!(actions, 157);
+    assert_eq!(actions, 175);
     for (command, actions, permission) in [
         (
             "registro",
@@ -84,6 +84,16 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             "integridad",
             "inventario vigilar cambios alertas incidente comparar",
             Some("8"),
+        ),
+        (
+            "verificacion",
+            "panel reglas aceptar revisar aprobar rechazar estado",
+            None,
+        ),
+        (
+            "roles",
+            "panel menu editar eliminar exclusivos requisitos maximo temporal renovar vencer lote",
+            Some("268435456"),
         ),
         (
             "purga",

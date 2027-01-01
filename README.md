@@ -8,7 +8,7 @@
 
 ## Comandos
 
-La tabla muestra los 49 comandos de la versión 0.12.0, con 157 acciones en total. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
+La tabla muestra los 51 comandos de la versión 0.12.0, con 175 acciones en total. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
 
 El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
@@ -53,6 +53,8 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 | `/purga` | Gestionar mensajes | Busca mensajes con filtros, muestra qué borraría y borra solo ese conjunto. [Guía](docs/reglas.md) |
 | `/bienvenida`, `/despedida`, `/ajustes` | Gestionar servidor | Publica un mensaje cuando alguien entra o sale, y muestra la configuración |
 | `/rol-automatico`, `/panel-roles` | Gestionar roles | Da un rol a cada persona nueva y ofrece roles con botones |
+| `/verificacion` | Cada persona. Revisar y configurar exige más permisos | Entrega un rol al aceptar las reglas, con revisión humana opcional. [Guía](docs/roles.md) |
+| `/roles` | Gestionar roles | Publica paneles con reglas entre roles y entrega roles con vencimiento o en lote. [Guía](docs/roles.md) |
 | `/cumple` | Miembros con acceso a comandos | Guarda, muestra o borra tu día y mes de cumpleaños |
 | `/cumple-avisos` | Gestionar servidor | Elige dónde y cuándo saludar a quienes cumplen años |
 | `/fuente` | Miembros con acceso a comandos | Código de la versión, licencia, privacidad, términos y contacto |

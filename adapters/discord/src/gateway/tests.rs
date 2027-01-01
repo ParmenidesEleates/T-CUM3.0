@@ -68,6 +68,7 @@ fn gateway(auto_role: u64) -> Gateway {
         inbox: None,
         jobs: None,
         containment: None,
+        entry: None,
         sees_members: true,
         screening: Mutex::default(),
         safety: Safety::default(),
@@ -411,6 +412,7 @@ fn only(vault: Arc<Vault>) -> Private {
         inbox: None,
         jobs: None,
         containment: None,
+        entry: None,
         vault: Some(vault),
         cases: None,
     }
@@ -586,6 +588,7 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
     gateway.inbox = Some(inbox_in(&dir));
     gateway.jobs = Some(jobs_in(&dir));
     gateway.containment = Some(containment_in(&dir));
+    gateway.entry = Some(Arc::new(EntryStore::open(&dir, GUILD, [7; 32]).unwrap()));
     let text = whole_help(&gateway, &discord, "0").await;
     assert_eq!(
         listed(&text),
@@ -602,6 +605,7 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
             "denuncia",
             "apelacion",
             "cumple",
+            "verificacion",
             "dado",
             "moneda",
             "elegir",
@@ -1683,6 +1687,7 @@ async fn expired_cases_are_removed_at_the_start_and_departures_at_the_end() {
         inbox: None,
         jobs: None,
         containment: None,
+        entry: None,
         vault: None,
         cases: Some(cases.clone()),
     };
@@ -2864,4 +2869,175 @@ fn an_unreadable_existing_history_does_not_silently_disable_recording() {
     std::fs::write(dir.join(format!("historial-{GUILD}.bin")), b"invalid").unwrap();
     assert!(missing_history_blocks(Some(&dir), GUILD));
     assert!(!missing_history_blocks(Some(&dir), GuildId::new(999)));
+}
+
+mod entry {
+    //! Verificación y roles, desde que llega el aviso de Discord.
+    use super::*;
+    use crate::member_roles::tests::{World, button as pressing, some_roles};
+    use bot_application::loans::{End, Stage};
+
+    /// Una comunidad con un panel, verificación directa y el reloj real.
+    async fn community(label: &str) -> (World, Gateway) {
+        let mut world = World::new(label).await;
+        world.discord.http.set_application_id(101.into());
+        world.now = now();
+        for person in world.model().people.values_mut() {
+            person.joined = 1_700_000_000;
+        }
+        world.panel("panel", &[10, 11]).await;
+        let rules = json!([
+            {"name": "texto", "type": 3, "value": "No molestar."},
+            {"name": "rol", "type": 8, "value": "12"}
+        ]);
+        world.send("verificacion", "reglas", rules).await;
+        world.send("verificacion", "panel", json!([])).await;
+        let mut gateway = gateway(10);
+        gateway.store = Store::fixed(Settings::default());
+        gateway.entry = Some(world.store.clone());
+        (world, gateway)
+    }
+
+    async fn press(world: &World, gateway: &Gateway, id: &str, message: u64) -> String {
+        world.discord.changes();
+        let button = pressing(300, id, None, message);
+        gateway.on_button(&world.discord.http, &button).await;
+        world.discord.changes().join("\n")
+    }
+
+    fn departed(id: u64) -> User {
+        serde_json::from_value(json!({"id": id.to_string(), "username": "x"})).unwrap()
+    }
+
+    #[tokio::test]
+    async fn leaving_this_community_erases_the_request_and_the_personal_tasks() {
+        let (mut world, gateway) = community("entrada-salida").await;
+        // Sin el almacén de contención, todo pedido espera al equipo.
+        for user in [300, 301] {
+            let text = world.send_as(user, "verificacion", "aceptar", json!([]));
+            assert!(text.await.contains("revisar tu pedido"));
+            world.lend(user, 10).await;
+        }
+        let http = &world.discord.http;
+        let kept = async |world: &World| {
+            let read = world.store.read(|book| {
+                [300, 301].map(|id| {
+                    let waits = book.admissions.waiting(id).is_some();
+                    (waits, book.loans.of(id).count())
+                })
+            });
+            read.await
+        };
+        gateway
+            .on_leave(http, GuildId::new(43), &departed(300))
+            .await;
+        assert_eq!(kept(&world).await, [(true, 1), (true, 1)]);
+        gateway.on_leave(http, GUILD, &departed(300)).await;
+        assert_eq!(kept(&world).await, [(false, 0), (true, 1)]);
+        world.reopen();
+        assert_eq!(kept(&world).await, [(false, 0), (true, 1)]);
+    }
+
+    #[tokio::test]
+    async fn buttons_reach_the_store_and_a_pause_stops_only_new_roles() {
+        let (mut world, mut gateway) = community("entrada-pausa").await;
+        let dir = TestDir::new("entrada-pausa-canales");
+        gateway.containment = Some(containment_in(&dir));
+        let text = press(&world, &gateway, "ver:1", 501).await;
+        assert!(text.contains("Aceptaste las reglas. Te di"), "{text}");
+        let text = press(&world, &gateway, "rp:1:1:10", 500).await;
+        assert!(text.contains("Te di el rol <@&10>"), "{text}");
+        world.lend(301, 10).await;
+
+        let mut modules = Modules::ALL_ENABLED;
+        modules.set(Module::Roles, false);
+        gateway.store = Store::fixed(Settings {
+            modules,
+            ..Settings::default()
+        });
+        for id in ["ver:1", "rp:1:1:11", "rol:11"] {
+            let text = press(&world, &gateway, id, 500).await;
+            assert!(text.contains(PAUSED_REPLY), "{text}");
+        }
+        assert_eq!(world.held(300), [10, 12]);
+        // Los vencimientos siguen, también después de reiniciar.
+        let expire = world.store.change(|book| book.loans.hasten(1, now() - 1));
+        expire.await.unwrap();
+        world.reopen();
+        let private = Private {
+            entry: Some(world.store.clone()),
+            ..Private::default()
+        };
+        let (dispatches, mode) = (Dispatches::default(), public());
+        let done = async {
+            while world.stage(1).await != Stage::Closed(End::Taken) {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            never = return_roles(&world.discord.http, GUILD, &mode, &private, &dispatches) => match never {},
+            result = timeout(PATIENCE, done) => result.unwrap(),
+        }
+        assert_eq!(world.held(301), [0; 0]);
+    }
+
+    #[tokio::test]
+    async fn without_the_store_only_an_old_panel_works_unless_its_rules_are_unreadable() {
+        let (world, mut gateway) = community("entrada-cerrada").await;
+        gateway.entry = None;
+        let text = press(&world, &gateway, "rol:10", 7).await;
+        assert!(text.contains("Te di el rol <@&10>"), "{text}");
+        for id in ["ver:1", "rp:1:1:11"] {
+            let text = press(&world, &gateway, id, 500).await;
+            assert!(text.contains(NO_ENTRY), "{text}");
+        }
+        assert!(gateway.missing_entry(Some(&world.dir)));
+        let empty = TestDir::new("entrada-vacia");
+        assert!(!gateway.missing_entry(Some(&empty)) && !gateway.missing_entry(None));
+        for (name, action_name, permissions) in [
+            ("roles", "vencer", "268435456"),
+            ("verificacion", "estado", "0"),
+        ] {
+            let options = action(action_name, json!([]));
+            let text = request_as(&gateway, name, permissions, options).await;
+            assert!(text.contains(NO_ENTRY), "{text}");
+        }
+        gateway.entry = Some(world.store.clone());
+        gateway.mode = Mode::Private(UserId::new(104));
+        let options = action("vencer", json!([]));
+        let text = request_as(&gateway, "roles", "268435456", options).await;
+        assert!(text.contains(PRIVATE_DATA), "{text}");
+    }
+
+    #[tokio::test]
+    async fn the_automatic_role_never_joins_an_incompatible_one() {
+        let (mut world, mut gateway) = community("entrada-automatico").await;
+        let group = json!(some_roles(&[10, 11]));
+        world.send("roles", "exclusivos", group).await;
+        gateway.store = Store::fixed(Settings {
+            auto_role: Some(RoleId::new(10)),
+            ..Settings::default()
+        });
+        let http = &world.discord.http;
+        world.model().people.get_mut(&300).unwrap().roles = vec![11];
+        gateway.on_join(http, &joining(false, false)).await;
+        assert_eq!(world.held(300), [11]);
+        world.model().people.get_mut(&300).unwrap().roles.clear();
+        gateway.on_join(http, &joining(false, false)).await;
+        assert_eq!(world.held(300), [10]);
+    }
+
+    #[tokio::test]
+    async fn a_removal_seen_by_discord_cancels_the_task() {
+        let (mut world, gateway) = community("entrada-quitado").await;
+        world.lend(300, 10).await;
+        world.model().people.get_mut(&300).unwrap().roles.clear();
+        let http = &world.discord.http;
+        let mut foreign = updated(false);
+        foreign.guild_id = GuildId::new(43);
+        gateway.on_update(http, &foreign).await;
+        assert_eq!(world.stage(1).await, Stage::Active);
+        gateway.on_update(http, &updated(false)).await;
+        assert_eq!(world.stage(1).await, Stage::Closed(End::Removed));
+    }
 }

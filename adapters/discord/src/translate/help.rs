@@ -33,6 +33,8 @@ pub enum Needs {
     Penalties,
     /// El almacén de restricciones de canales. La prueba privada no lo abre.
     Containment,
+    /// El almacén de verificación y roles. La prueba privada no lo abre.
+    Entry,
 }
 
 const TITLE: &str = "**Comandos que podés usar**";
@@ -72,6 +74,8 @@ pub struct Features {
     pub penalties: bool,
     /// Se pueden guardar y deshacer restricciones de canales.
     pub containment: bool,
+    /// Se pueden guardar la verificación, los paneles y los roles con vencimiento.
+    pub entry: bool,
     /// La administración activó los saludos de cumpleaños.
     pub greetings: bool,
     /// Motivo por el que no actúa cuando entra o sale gente.
@@ -91,6 +95,7 @@ impl Features {
             Needs::Reviews => self.acts && self.reviews,
             Needs::Penalties => self.acts && self.penalties,
             Needs::Containment => self.acts && self.containment,
+            Needs::Entry => self.acts && self.entry,
             Needs::Greetings => self.acts && self.saves && self.birthdays,
         }
     }

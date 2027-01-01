@@ -160,10 +160,12 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("recordatorio", guild),
         ("registro", guild),
         ("rol-automatico", Some("268435456")),
+        ("roles", Some("268435456")),
         ("silenciar", Some("1099511627776")),
         ("soporte", guild),
         ("sorteo", guild),
         ("ticket", None),
+        ("verificacion", None),
     ];
     let mut registered = Vec::new();
     for definition in definitions() {
@@ -219,6 +221,8 @@ fn only_actions_with_data_accept_options() {
         ("canal", true),
         ("antiraid", true),
         ("integridad", true),
+        ("verificacion", true),
+        ("roles", true),
         ("purga", true),
         ("automod", true),
     ] {
@@ -361,6 +365,7 @@ const COMPLETE: Features = Features {
     reviews: true,
     penalties: true,
     containment: true,
+    entry: true,
     greetings: true,
     warning: "",
 };
@@ -420,6 +425,7 @@ fn help_lists_what_each_person_can_run() {
         "privacidad",
         "denuncia",
         "apelacion",
+        "verificacion",
     ];
     let manager = [
         "antiraid",
@@ -451,7 +457,10 @@ fn help_lists_what_each_person_can_run() {
             &["silenciar", "desilenciar", "advertencias", "caso"],
         ),
         (json!("4"), &["banear", "desbanear", "moderacion"]),
-        (json!("268435456"), &["rol-automatico", "panel-roles"]),
+        (
+            json!("268435456"),
+            &["rol-automatico", "panel-roles", "roles"],
+        ),
         (json!("32"), &manager),
         (json!("8"), &every),
     ] {
@@ -497,6 +506,7 @@ fn help_fits_with_the_longest_link_in_every_installation() {
             reviews: on(6),
             penalties: on(6),
             containment: on(6),
+            entry: on(6),
             greetings: on(3),
             warning: if on(4) {
                 crate::gateway::NEEDS_INTENT
@@ -813,6 +823,9 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         "canal",
         "antiraid",
         "integridad",
+        // Consultar y terminar un plazo tampoco depende del módulo.
+        "verificacion",
+        "roles",
         // Las reglas nativas siguen activas y hay que poder apagarlas.
         "automod",
     ];
@@ -843,6 +856,7 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
             "denuncia",
             "apelacion",
             "cumple",
+            "verificacion",
             "ticket"
         ]
     );
@@ -899,6 +913,57 @@ fn help_tells_who_reads_support_cases_or_why_there_are_none() {
         }
     }
     assert_ne!(without_support(&public), without_support(&private));
+}
+
+#[test]
+fn verification_and_roles_ask_for_the_permission_and_pause_of_each_action() {
+    let staff = "1099511627776";
+    let admin = "268435488";
+    let text = json!({"name": "texto", "type": 3, "value": "x"});
+    let off = json!({"name": "apagar", "type": 5, "value": true});
+    let extra = json!({"name": "extra", "type": 3, "value": "x"});
+    let page = json!({"name": "pagina", "type": 4, "value": 1});
+    for (name, action, options, needed, paused) in [
+        ("verificacion", "estado", json!([]), "0", false),
+        ("verificacion", "aceptar", json!([]), "0", true),
+        ("verificacion", "revisar", json!([]), staff, false),
+        ("verificacion", "rechazar", json!([]), staff, false),
+        ("verificacion", "aprobar", json!([]), staff, true),
+        ("verificacion", "reglas", json!([]), admin, false),
+        ("verificacion", "reglas", json!([text]), admin, true),
+        ("verificacion", "panel", json!([off]), admin, false),
+        ("verificacion", "panel", json!([]), admin, true),
+        ("verificacion", "otra", json!([]), admin, true),
+        ("roles", "panel", json!([]), "268435456", true),
+        ("roles", "menu", json!([]), "268435456", true),
+        ("roles", "editar", json!([]), "268435456", true),
+        ("roles", "eliminar", json!([]), "268435456", false),
+        ("roles", "exclusivos", json!([page]), "268435456", false),
+        ("roles", "exclusivos", json!([extra]), "268435456", true),
+        ("roles", "requisitos", json!([]), "268435456", false),
+        ("roles", "maximo", json!([]), "268435456", true),
+        ("roles", "temporal", json!([]), "268435456", true),
+        ("roles", "renovar", json!([]), "268435456", true),
+        ("roles", "vencer", json!([]), "268435456", false),
+        ("roles", "lote", json!([]), "268435456", true),
+        ("roles", "otra", json!([]), "268435456", true),
+    ] {
+        let mut input = payload(name);
+        input["data"]["options"] = json!([{"name": action, "type": 1, "options": options}]);
+        for permissions in ["0", staff, "32", "268435456", admin] {
+            input["member"]["permissions"] = json!(permissions);
+            let (op, caps) = translate(input.clone()).unwrap();
+            assert_eq!(
+                op.module(),
+                paused.then_some(Module::Roles),
+                "{name} {action}"
+            );
+            let bits = |text: &str| text.parse::<u64>().unwrap();
+            let expected = bits(permissions) & bits(needed) == bits(needed);
+            let allowed = everywhere(caps).check(op).is_ok();
+            assert_eq!(allowed, expected, "{name} {action} {permissions}");
+        }
+    }
 }
 
 #[test]

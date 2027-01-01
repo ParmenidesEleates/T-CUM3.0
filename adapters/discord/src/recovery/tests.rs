@@ -73,6 +73,7 @@ async fn fill(dir: &Path) {
         "accesos-42.bin",
         "sanciones-42.bin",
         "contencion-42.bin",
+        "ingreso-42.bin",
         "discord_token",
     ] {
         fs::write(dir.join(name), "ajeno").unwrap();

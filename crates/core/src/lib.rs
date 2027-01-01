@@ -3,10 +3,12 @@
 
 pub mod access;
 pub mod activity;
+pub mod admission;
 pub mod antispam;
 pub mod appeals;
 pub mod automod;
 pub mod calendar;
+pub mod catalog;
 pub mod community;
 pub mod containment;
 pub mod diagnostics;
@@ -14,8 +16,10 @@ pub mod drawing;
 pub mod event_time;
 pub mod history;
 pub mod integrity;
+pub mod loans;
 pub mod modules;
 pub mod raid;
+pub mod review;
 pub mod sanctions;
 pub mod schedule;
 pub mod support;

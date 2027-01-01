@@ -195,7 +195,7 @@ fn simulate(module: Module, settings: &Settings) -> String {
         }
         Module::Notices => "Nadie recibe bienvenida ni despedida.".into(),
         Module::Roles => {
-            "No se entregan roles y los botones ya publicados dejan de responder.".into()
+            "No se entregan roles y los botones ya publicados dejan de responder. Tampoco se acepta la verificación. Los roles temporales siguen venciendo.".into()
         }
         Module::Polls => "Las encuestas publicadas siguen abiertas.".into(),
         Module::Utilities | Module::Draws => "No hay nada pendiente que se pierda.".into(),
