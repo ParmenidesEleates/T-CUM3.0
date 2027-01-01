@@ -5,9 +5,10 @@
 use access::{Function, Granted};
 use bot_core::Diagnostics;
 pub use bot_core::{
-    Snapshot, access, activity, antispam, appeals, automod, calendar, community, containment,
-    diagnostics, drawing, event_time, history, integrity, modules, raid, sanctions, schedule,
-    support, warnings,
+    Snapshot, absences, access, activity, admission, antispam, appeals, automod, calculator,
+    calendar, catalog, colors, community, containment, diagnostics, directory, drawing, event_time,
+    history, integrity, invites, loans, modules, raid, review, sanctions, schedule, support, units,
+    warnings, zones,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
@@ -75,10 +76,22 @@ pub enum Operation {
     AntiRaid(Containment),
     /// Inventario del servidor y sus cambios. Nombra canales que no todas las personas ven.
     Integrity,
+    /// Aceptar las reglas de la comunidad y decidir quién entra.
+    Verification(VerificationAction),
+    /// Paneles, reglas entre roles y roles con vencimiento.
+    Roles(RoleAction),
     /// Borrar un conjunto de mensajes que la persona revisó antes.
     Purge,
     /// Reglas nativas de moderación automática.
     AutoMod(Containment),
+    /// Guía de la comunidad. Cualquiera la consulta y solo la administración la carga.
+    Directory(DirectoryAction),
+    /// Invitaciones que creó el bot y recuento de orígenes. Nunca depende de un módulo.
+    Invites,
+    /// Cada persona marca su ausencia o consulta la de otra.
+    Absence,
+    /// Cuentas, conversiones y otras utilidades privadas.
+    Utility,
 }
 
 impl Operation {
@@ -94,8 +107,16 @@ impl Operation {
             | Self::Purge
             | Self::AutoMod(Containment::Start) => Some(Module::Moderation),
             Self::Configure(Setting::Notices) => Some(Module::Notices),
-            Self::Configure(Setting::Roles) | Self::ChooseRole => Some(Module::Roles),
+            Self::Configure(Setting::Roles)
+            | Self::ChooseRole
+            | Self::Roles(RoleAction::Start)
+            | Self::Verification(
+                VerificationAction::Accept
+                | VerificationAction::Approve
+                | VerificationAction::Configure,
+            ) => Some(Module::Roles),
             Self::Community(action) => Some(action.module()),
+            Self::Utility => Some(Module::Utilities),
             Self::Draw(_) => Some(Module::Draws),
             Self::Schedule(ScheduleAction::Create) => Some(Module::Reminders),
             Self::GetHelp
@@ -124,12 +145,20 @@ impl Operation {
             | Self::Channels(Containment::Manage)
             | Self::AntiRaid(Containment::Manage)
             | Self::Integrity
+            // Pausar los roles no debe impedir consultar, rechazar, apagar ni terminar un plazo.
+            | Self::Roles(RoleAction::Manage)
+            | Self::Verification(
+                VerificationAction::Own | VerificationAction::Staff | VerificationAction::Manage,
+            )
             // Las reglas nativas siguen activas durante una pausa. Hay que poder apagarlas.
             | Self::AutoMod(Containment::Manage)
             // Durante una pausa hay que poder revisar y cancelar lo pendiente.
             | Self::Schedule(ScheduleAction::Agenda)
             // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
-            | Self::Support(_) => None,
+            | Self::Support(_)
+            | Self::Directory(_)
+            | Self::Invites
+            | Self::Absence => None,
         }
     }
 
@@ -178,6 +207,37 @@ pub enum Containment {
     Manage,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VerificationAction {
+    /// Cada persona consulta su propia situación.
+    Own,
+    /// Aceptar las reglas.
+    Accept,
+    /// El equipo consulta o rechaza los pedidos.
+    Staff,
+    /// El equipo entrega el acceso.
+    Approve,
+    /// Escribir las reglas, elegir el rol o publicar el panel.
+    Configure,
+    /// Consultar los ajustes o apagarla.
+    Manage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoleAction {
+    /// Publicar paneles, cambiar reglas o entregar roles.
+    Start,
+    /// Consultar, borrar un panel o terminar un plazo. Sigue disponible durante una pausa.
+    Manage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DirectoryAction {
+    Read,
+    /// Cargar, cambiar o quitar contenido.
+    Manage,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Capabilities {
     pub inspect_runtime: bool,
@@ -213,7 +273,18 @@ impl Capabilities {
                 CommunityAction::Dice | CommunityAction::Coin | CommunityAction::Pick,
             )
             | Operation::Draw(DrawAction::Teams)
-            | Operation::Support(Scope::Personal) => true,
+            | Operation::Support(Scope::Personal)
+            | Operation::Directory(DirectoryAction::Read)
+            | Operation::Absence
+            | Operation::Utility
+            | Operation::Verification(VerificationAction::Own | VerificationAction::Accept) => true,
+            Operation::Verification(VerificationAction::Staff | VerificationAction::Approve) => {
+                self.timeout_members
+            }
+            Operation::Verification(VerificationAction::Configure | VerificationAction::Manage) => {
+                self.manage_community && self.configure_roles
+            }
+            Operation::Roles(_) => self.configure_roles,
             Operation::ManageModules
             | Operation::ReadProtection
             | Operation::Diagnose
@@ -222,7 +293,9 @@ impl Capabilities {
             | Operation::Community(CommunityAction::Poll)
             | Operation::Schedule(_)
             | Operation::Draw(DrawAction::Raffle)
-            | Operation::Support(Scope::Staff) => self.manage_community,
+            | Operation::Support(Scope::Staff)
+            | Operation::Directory(DirectoryAction::Manage)
+            | Operation::Invites => self.manage_community,
             Operation::ManageAccess | Operation::Integrity => self.administer,
             Operation::Channels(_) => self.manage_channels,
             Operation::AntiRaid(Containment::Manage) | Operation::AutoMod(_) => {
@@ -364,8 +437,14 @@ impl Application {
             | Operation::Channels(_)
             | Operation::AntiRaid(_)
             | Operation::Integrity
+            | Operation::Verification(_)
+            | Operation::Roles(_)
             | Operation::Purge
-            | Operation::AutoMod(_) => Reply::Authorized,
+            | Operation::AutoMod(_)
+            | Operation::Directory(_)
+            | Operation::Invites
+            | Operation::Absence
+            | Operation::Utility => Reply::Authorized,
         }
     }
 }
@@ -399,7 +478,20 @@ mod tests {
         administer: true,
     };
 
-    const OPERATIONS: [Operation; 50] = [
+    const OPERATIONS: [Operation; 63] = [
+        Directory(DirectoryAction::Read),
+        Directory(DirectoryAction::Manage),
+        Invites,
+        Absence,
+        Utility,
+        Verification(VerificationAction::Own),
+        Verification(VerificationAction::Accept),
+        Verification(VerificationAction::Staff),
+        Verification(VerificationAction::Approve),
+        Verification(VerificationAction::Configure),
+        Verification(VerificationAction::Manage),
+        Roles(RoleAction::Start),
+        Roles(RoleAction::Manage),
         Purge,
         AutoMod(Containment::Start),
         AutoMod(Containment::Manage),
@@ -685,6 +777,8 @@ mod tests {
             Schedule(ScheduleAction::Agenda),
             Draw(DrawAction::Raffle),
             Support(Scope::Staff),
+            Directory(DirectoryAction::Manage),
+            Invites,
         ] {
             assert_eq!(app.execute(operation, with(manager)), Reply::Authorized);
             assert_eq!(app.execute(operation, with(none)), FORBIDDEN);
@@ -699,6 +793,9 @@ mod tests {
             OwnAccess,
             Info,
             OwnData,
+            Directory(DirectoryAction::Read),
+            Absence,
+            Utility,
         ] {
             assert_eq!(app.execute(operation, with(none)), Reply::Authorized);
         }
@@ -729,7 +826,14 @@ mod tests {
                     Moderate(Moderation::ManageMessages),
                 ],
                 Module::Notices => &[Configure(Setting::Notices)],
-                Module::Roles => &[Configure(Setting::Roles), ChooseRole],
+                Module::Roles => &[
+                    Configure(Setting::Roles),
+                    ChooseRole,
+                    Roles(RoleAction::Start),
+                    Verification(VerificationAction::Accept),
+                    Verification(VerificationAction::Approve),
+                    Verification(VerificationAction::Configure),
+                ],
                 Module::Polls => &[Community(CommunityAction::Poll)],
                 Module::Draws => &[Draw(DrawAction::Raffle), Draw(DrawAction::Teams)],
                 Module::Reminders => &[Schedule(ScheduleAction::Create)],
@@ -737,6 +841,7 @@ mod tests {
                     Community(CommunityAction::Dice),
                     Community(CommunityAction::Coin),
                     Community(CommunityAction::Pick),
+                    Utility,
                 ],
             };
             let app = Application::default();
@@ -789,6 +894,42 @@ mod tests {
         }
         access.capabilities = Capabilities::default();
         assert!(access.check(Reports).is_ok() && access.check(Appeals).is_ok());
+    }
+
+    #[test]
+    fn verification_separates_members_the_team_and_the_administration() {
+        use VerificationAction::*;
+        let none = Capabilities::default();
+        let staff = Capabilities {
+            timeout_members: true,
+            ..none
+        };
+        let roles = Capabilities {
+            configure_roles: true,
+            ..none
+        };
+        let owner = Capabilities {
+            manage_community: true,
+            ..roles
+        };
+        for (capabilities, allowed) in [
+            (none, [true, true, false, false, false, false]),
+            (staff, [true, true, true, true, false, false]),
+            (roles, [true, true, false, false, false, false]),
+            (owner, [true, true, false, false, true, true]),
+        ] {
+            let access = with(capabilities);
+            let all = [Own, Accept, Staff, Approve, Configure, Manage];
+            for (action, allowed) in all.into_iter().zip(allowed) {
+                let result = access.check(Verification(action));
+                assert_eq!(result.is_ok(), allowed, "{action:?}");
+                assert_eq!(Verification(action).grantable(), None);
+            }
+            for action in [RoleAction::Start, RoleAction::Manage] {
+                let allowed = capabilities.configure_roles;
+                assert_eq!(access.check(Operation::Roles(action)).is_ok(), allowed);
+            }
+        }
     }
 
     #[test]

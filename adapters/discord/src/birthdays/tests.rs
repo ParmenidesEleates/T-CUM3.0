@@ -759,6 +759,12 @@ fn command(action: &str, options: Value) -> CommandInteraction {
     fake::command("cumple", options, json!({}))
 }
 
+/// Estos pedidos no consultan a Discord.
+async fn run(command: &CommandInteraction, store: &Store, vault: Option<&Vault>) -> String {
+    let http = Http::new("prueba");
+    super::run(&http, GUILD, command, store, vault, Timestamp::now()).await
+}
+
 fn date(day: i64, month: i64) -> Value {
     json!([{"name": "dia", "type": 4, "value": day}, {"name": "mes", "type": 4, "value": month}])
 }
@@ -839,4 +845,84 @@ async fn saving_after_todays_greeting_announces_next_year() {
     assert_eq!(claimed.unwrap(), [user]);
     let text = run(&save, &data.store, Some(&data.vault)).await;
     assert!(text.contains("año que viene"), "{text}");
+}
+
+async fn ask(discord: &Discord, data: &Data, time: &str, action: &str, options: Value) -> String {
+    let (command, time) = (command(action, options), Timestamp::parse(time).unwrap());
+    let vault = Some(&*data.vault);
+    super::run(&discord.http, GUILD, &command, &data.store, vault, time).await
+}
+
+fn choice(name: &str, value: bool) -> Value {
+    json!([{"name": name, "type": 5, "value": value}])
+}
+
+#[tokio::test]
+async fn the_calendar_and_the_greeting_are_accepted_separately() {
+    const MORNING: &str = "2027-03-05T15:00:00Z";
+    let data = Data::new("permisos", &[(104, 5, 3), (300, 5, 3)]).await;
+    let discord = Discord::start(respond).await;
+    let march = json!([{"name": "mes", "type": 4, "value": 3}]);
+    let ask = async |action: &str, options: Value| {
+        super::tests::ask(&discord, &data, MORNING, action, options).await
+    };
+    // Con el saludo activo nadie aparece hasta aceptarlo.
+    for (action, options) in [("proximos", json!([])), ("calendario", march.clone())] {
+        let text = ask(action, options).await;
+        assert!(text.contains("Nadie que haya aceptado"), "{text}");
+    }
+    assert!(
+        ask("visibilidad", choice("mostrar", true))
+            .await
+            .starts_with("Listo")
+    );
+    for (action, options) in [("proximos", json!([])), ("calendario", march)] {
+        let text = ask(action, options).await;
+        assert!(text.contains("5 de marzo · sample"), "{text}");
+        assert_eq!(text.matches("sample").count(), 1, "{text}");
+        assert!(!text.contains("<@") && !text.contains("2027"), "{text}");
+    }
+    // Apagar el saludo no quita del calendario.
+    ask("saludo", choice("activar", false)).await;
+    let state = ask("ver", json!([])).await;
+    assert!(state.contains("aparecés, con tu nombre") && state.contains("Saludo: apagado"));
+    let text = ask("guardar", date(5, 3)).await;
+    assert!(text.contains("sigue apagado"), "{text}");
+    let changes = data.greet(&discord, MORNING).await.unwrap();
+    assert!(changes.len() == 1 && names(&changes[0], 300), "{changes:?}");
+    assert!(!names(&changes[0], 104), "{changes:?}");
+    ask("borrar", json!([])).await;
+    assert_eq!(ask("visibilidad", choice("mostrar", true)).await, NO_DATE);
+}
+
+#[tokio::test]
+async fn the_next_birthdays_follow_the_leap_rule_and_forget_who_left() {
+    let data = Data::new("proximos", &[(104, 29, 2), (300, 1, 3), (GONE, 27, 2)]).await;
+    for id in [104, 300, GONE] {
+        let shown = data.vault.choose(UserId::new(id), |c| c.calendar = true);
+        assert!(shown.await.unwrap());
+    }
+    let people = data.vault.calendar().await;
+    let days = |time: &str| -> Vec<u64> {
+        let found = upcoming(&people, Timestamp::parse(time).unwrap(), 0);
+        found.iter().map(|(id, _)| id.get()).collect()
+    };
+    assert_eq!(days("2027-02-28T12:00:00Z"), [104, 300]);
+    assert_eq!(days("2028-02-28T12:00:00Z"), [104, 300]);
+    assert_eq!(days("2027-03-01T12:00:00Z"), [300]);
+    assert_eq!(days("2027-01-29T12:00:00Z"), [GONE]);
+    let discord = Discord::start(respond).await;
+    let text = ask(
+        &discord,
+        &data,
+        "2027-02-20T12:00:00Z",
+        "proximos",
+        json!([]),
+    )
+    .await;
+    assert!(
+        text.contains("29 de febrero") && !text.contains("27 de"),
+        "{text}"
+    );
+    assert_eq!(data.vault.get(UserId::new(GONE)).await, None);
 }

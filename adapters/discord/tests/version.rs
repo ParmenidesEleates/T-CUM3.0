@@ -34,7 +34,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
         .collect();
     documented.sort_unstable();
     assert_eq!(names, documented);
-    assert_eq!(names.len(), 49);
+    assert_eq!(names.len(), 55);
     let actions: usize = catalog
         .iter()
         .map(|entry| {
@@ -43,7 +43,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             actions.max(1)
         })
         .sum();
-    assert_eq!(actions, 157);
+    assert_eq!(actions, 206);
     for (command, actions, permission) in [
         (
             "registro",
@@ -84,6 +84,43 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             "integridad",
             "inventario vigilar cambios alertas incidente comparar",
             Some("8"),
+        ),
+        (
+            "verificacion",
+            "panel reglas aceptar revisar aprobar rechazar estado",
+            None,
+        ),
+        (
+            "roles",
+            "panel menu editar eliminar exclusivos requisitos maximo temporal renovar vencer lote",
+            Some("268435456"),
+        ),
+        (
+            "bienvenida",
+            "activar desactivar probar plantilla imagen guia canal",
+            Some("32"),
+        ),
+        (
+            "despedida",
+            "activar desactivar probar plantilla",
+            Some("32"),
+        ),
+        (
+            "cumple",
+            "guardar ver borrar proximos calendario visibilidad saludo",
+            None,
+        ),
+        ("directorio", "reglas canales equipo recursos idioma", None),
+        (
+            "invitaciones",
+            "crear listar caducar resumen origen",
+            Some("32"),
+        ),
+        ("ausente", "activar volver estado", None),
+        (
+            "utilidad",
+            "calcular convertir zona hora azar color enlace",
+            None,
         ),
         (
             "purga",

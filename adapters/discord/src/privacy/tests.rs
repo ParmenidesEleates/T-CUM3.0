@@ -22,6 +22,8 @@ struct Stores {
     cases: CaseStore,
     access: AccessStore,
     history: HistoryStore,
+    entry: EntryStore,
+    community: CommunityStore,
     warnings: Warnings,
 }
 
@@ -32,6 +34,8 @@ impl Stores {
             cases: CaseStore::open(dir, GUILD, KEY).unwrap(),
             access: AccessStore::open(dir, GUILD, KEY).unwrap(),
             history: HistoryStore::open(dir, GUILD, KEY).unwrap(),
+            entry: EntryStore::open(dir, GUILD, KEY).unwrap(),
+            community: CommunityStore::open(dir, GUILD, KEY).unwrap(),
             warnings: Warnings::default(),
         }
     }
@@ -42,6 +46,8 @@ impl Stores {
             cases: Some(&self.cases),
             access: Some(&self.access),
             history: Some(&self.history),
+            entry: Some(&self.entry),
+            community: Some(&self.community),
             warnings: &self.warnings,
         }
     }
@@ -57,6 +63,14 @@ impl Stores {
                 .set(user, Birthday { day, month: 3 })
                 .await
                 .unwrap();
+            let absence = Absence {
+                person: user.get(),
+                at: NOW,
+                until: NOW + 600,
+                reason: format!("viaje de {user}"),
+            };
+            let marked = self.community.change(|book| book.absences.mark(absence));
+            assert!(marked.await.unwrap().is_ok());
             let text = format!("secreto de {user}");
             let (actor, id) = (Actor::Member(user), InteractionId::new(id));
             let open = Request::Open(text);
@@ -120,6 +134,9 @@ async fn an_export_has_everything_of_one_person_and_nothing_of_another() {
     let file = file.unwrap();
     assert_eq!(file["cuenta"], "104");
     assert_eq!(file["cumpleanos"]["dia"], 5);
+    assert_eq!(file["cumpleanos"]["en_calendario"], false);
+    assert_eq!(file["cumpleanos"]["saludo_activo"], true);
+    assert_eq!(file["ausencia"]["motivo"], "viaje de 104");
     assert_eq!(file["soporte"].as_array().unwrap().len(), 1);
     assert_eq!(file["soporte"][0]["mensajes"][0]["texto"], "secreto de 104");
     assert_eq!(file["accesos"][0]["funcion"], "encuestas");
@@ -136,6 +153,59 @@ async fn an_export_has_everything_of_one_person_and_nothing_of_another() {
         "{text}"
     );
     assert!(!text.contains("secreto"), "{text}");
+}
+
+#[tokio::test]
+async fn verification_and_temporary_roles_are_shown_and_only_the_finished_part_is_erased() {
+    use bot_application::loans::{End, Order, Stage};
+    let dir = TestDir::new("ingreso-propio");
+    let stores = Stores::open(&dir);
+    let fill = stores.entry.change(|book| {
+        for (user, event) in [(ANA, 31), (BETO, 41)] {
+            book.admissions.ask(user.get(), NOW).unwrap();
+            for role in [10, 11] {
+                let order = Order {
+                    event: event + role,
+                    person: user.get(),
+                    role,
+                    author: 999,
+                    at: NOW,
+                    due: NOW + 3600,
+                };
+                let id = book.loans.reserve(order).unwrap();
+                book.loans.advance(id, Stage::Active, NOW);
+                if role == 11 {
+                    book.loans.advance(id, Stage::Closed(End::Removed), NOW);
+                }
+            }
+        }
+    });
+    fill.await.unwrap();
+    let (text, _) = ask(&stores.sources(), "resumen", json!([])).await;
+    assert!(text.contains("Verificación: pedido en espera"), "{text}");
+    assert!(text.contains("Roles temporales: 2"), "{text}");
+    let (_, file) = ask(&stores.sources(), "exportar", json!([])).await;
+    let file = file.unwrap();
+    let own = &file["ingreso"];
+    assert_eq!(own["pedido_unix"], NOW);
+    assert_eq!(own["roles_temporales"].as_array().unwrap().len(), 2);
+    // Quién entregó el rol es un dato de otra persona.
+    assert!(!file.to_string().contains("999"), "{file}");
+    let (text, _) = ask(&stores.sources(), "borrar", confirm(true)).await;
+    assert!(text.contains("hasta que venzan"), "{text}");
+    let again = EntryStore::open(&dir, GUILD, KEY).unwrap();
+    let left = again.read(|book| {
+        let (_, loans) = book.loans.entries();
+        let of = |user: UserId| {
+            loans
+                .iter()
+                .filter(|l| l.order.person == user.get())
+                .count()
+        };
+        let waits = |user: UserId| book.admissions.waiting(user.get()).is_some();
+        (of(ANA), of(BETO), waits(ANA), waits(BETO))
+    });
+    assert_eq!(left.await, (1, 2, false, true));
 }
 
 #[tokio::test]

@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, watch};
 use crate::{
     antispam::policy::Policy,
     automod::{self, native::Saved},
+    notices,
 };
 
 #[cfg(test)]
@@ -30,6 +31,49 @@ const FOREIGN: &str = "Los ajustes guardados son de otra comunidad. No los modif
 pub struct Notice {
     pub channel: ChannelId,
     pub text: String,
+    /// Dirección de la imagen que acompaña al mensaje. La muestra Discord.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// Agrega un botón que abre el directorio en privado.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub guide: bool,
+    /// El texto usa `{cantidad}`. Uno guardado antes de la 0.13.0 la muestra tal cual.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub counts: bool,
+}
+
+impl Notice {
+    pub fn new(channel: ChannelId, text: String) -> Self {
+        Self {
+            channel,
+            text: String::new(),
+            image: None,
+            guide: false,
+            counts: false,
+        }
+        .with_text(text)
+    }
+
+    /// Cambia el texto y conserva lo demás.
+    pub fn with_text(self, text: String) -> Self {
+        let counts = text.contains(notices::COUNT);
+        Self {
+            text,
+            counts,
+            ..self
+        }
+    }
+
+    /// Lo que solo existe desde el formato 3.
+    fn is_extended(&self) -> bool {
+        self.image.is_some() || self.guide || self.counts
+    }
+
+    fn is_valid(&self) -> bool {
+        let image = self.image.as_deref();
+        image.is_none_or(|url| notices::web_address(url).is_ok_and(|same| same == url))
+            && (!self.counts || self.text.contains(notices::COUNT))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,10 +102,12 @@ pub struct Settings {
     pub automod: Arc<Vec<Saved>>,
 }
 
-const VERSION: u64 = 2;
-/// Formato sin límites del antispam ni reglas nativas. Se sigue usando mientras no haya ninguno,
-/// para que una versión anterior pueda leerlo.
-const PREVIOUS: u64 = 1;
+/// Imagen, botón o cantidad en la bienvenida o la despedida.
+const VERSION: u64 = 3;
+/// Límites del antispam o reglas nativas.
+const EXTENDED: u64 = 2;
+/// Cada archivo usa el formato más bajo que alcance, para que una versión anterior pueda leerlo.
+const FIRST: u64 = 1;
 
 /// Se lee antes que el resto, para distinguir un formato posterior de un archivo dañado.
 #[derive(Deserialize)]
@@ -98,9 +144,28 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 }
 
 impl Document {
-    /// Lo que solo existe desde el formato 2.
-    fn is_extended(&self) -> bool {
-        !(is_default(&self.antispam) && is_default(&self.automod))
+    fn notices(&self) -> impl Iterator<Item = &Notice> {
+        self.welcome.iter().chain(&self.farewell)
+    }
+
+    /// El formato más bajo que admite este contenido.
+    fn needed(&self) -> u64 {
+        if self.notices().any(Notice::is_extended) {
+            VERSION
+        } else if !(is_default(&self.antispam) && is_default(&self.automod)) {
+            EXTENDED
+        } else {
+            FIRST
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        let farewell = self.farewell.as_ref();
+        self.antispam.is_valid()
+            && automod::are_valid(&self.automod)
+            && self.notices().all(Notice::is_valid)
+            // Quien se fue no puede abrir el directorio.
+            && farewell.is_none_or(|notice| !notice.guide && notice.image.is_none())
     }
 }
 
@@ -119,7 +184,7 @@ fn decode(data: &[u8], guild: GuildId) -> Result<Settings, &'static str> {
     let header: Header = serde_json::from_slice(data).map_err(|_| DAMAGED)?;
     if header
         .version
-        .is_some_and(|version| !(PREVIOUS..=VERSION).contains(&version))
+        .is_some_and(|version| !(FIRST..=VERSION).contains(&version))
     {
         return Err(VERSIONED);
     }
@@ -131,11 +196,8 @@ fn decode(data: &[u8], guild: GuildId) -> Result<Settings, &'static str> {
         (Some(_), Some(_)) => return Err(FOREIGN),
         _ => return Err(DAMAGED),
     }
-    if document.is_extended()
-        && (document.version != Some(VERSION)
-            || !document.antispam.is_valid()
-            || !automod::are_valid(&document.automod))
-    {
+    let needed = document.needed();
+    if needed > FIRST && (document.version.unwrap_or(FIRST) < needed || !document.is_valid()) {
         return Err(DAMAGED);
     }
     Ok(Settings {
@@ -163,7 +225,7 @@ fn encode(settings: &Settings, guild: GuildId) -> serde_json::Result<Vec<u8>> {
         automod,
     } = settings.clone();
     let mut document = Document {
-        version: Some(PREVIOUS),
+        version: Some(FIRST),
         guild: Some(guild),
         disabled_modules: modules,
         reminders,
@@ -174,9 +236,7 @@ fn encode(settings: &Settings, guild: GuildId) -> serde_json::Result<Vec<u8>> {
         antispam: Arc::unwrap_or_clone(antispam),
         automod: Arc::unwrap_or_clone(automod),
     };
-    if document.is_extended() {
-        document.version = Some(VERSION);
-    }
+    document.version = Some(document.needed());
     serde_json::to_vec_pretty(&document)
 }
 

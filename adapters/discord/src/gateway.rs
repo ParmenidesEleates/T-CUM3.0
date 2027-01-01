@@ -3,7 +3,8 @@
 use std::{collections::HashSet, convert::Infallible, io, sync::Arc, time::Duration};
 
 use bot_application::{
-    Access, Application, Capabilities, Operation, Reply, SessionEvent, Setting,
+    Access, Application, Capabilities, DirectoryAction, Operation, Reply, SessionEvent, Setting,
+    VerificationAction,
     access::{Function, Granted, Holder},
     activity::{Activity, ActivityEvent},
     modules::Module,
@@ -21,11 +22,13 @@ use tokio::{
 };
 
 use crate::{
-    Mode, access_admin, access_store::AccessStore, admin, antiraid, antispam::AntiSpam, appeals,
-    appeals::Inbox, automod, birthdays, cases::CaseStore, channels, community, config,
-    config::Config, configure, containment_store::ContainmentStore, diagnostic_checks::Instance,
-    diagnostics, draft::Drafts, drawing, history_store::HistoryStore, info, instance_report,
-    inventory, members, moderation, privacy, purge, record, reminders, report, roles, sanctions,
+    Mode, absences, access_admin, access_store::AccessStore, admin, antiraid, antispam::AntiSpam,
+    appeals, appeals::Inbox, automod, birthdays, cases::CaseStore, channels, community,
+    community_store::CommunityStore, config, config::Config, configure,
+    containment_store::ContainmentStore, diagnostic_checks::Instance, diagnostics, directory,
+    draft::Drafts, drawing, entry_store, entry_store::EntryStore, history_store::HistoryStore,
+    info, instance_report, inventory, invitations, member_roles, member_roles::Press, members,
+    moderation, notices, privacy, purge, record, reminders, report, role_admin, roles, sanctions,
     sanctions::Jobs, settings::Store,
 };
 use crate::{
@@ -34,7 +37,9 @@ use crate::{
     settings::Settings,
     tickets,
     translate::{self, Features},
+    utilities,
     vault::Vault,
+    verification,
     warnings::Warnings,
 };
 
@@ -57,6 +62,13 @@ const NO_REVIEWS: &str = "Las denuncias y apelaciones no están disponibles en e
 const NO_PENALTIES: &str = "Las sanciones temporales no están disponibles en esta instalación. Hacen falta una carpeta y una clave de datos. La ventana o el registro del bot indica el motivo.";
 
 const NO_CONTAINMENT: &str = "Las restricciones de canales no están disponibles en esta instalación. Hacen falta una carpeta y una clave de datos. La ventana o el registro del bot indica el motivo.";
+
+const NO_ENTRY: &str = "La verificación y los paneles de `/roles` no están disponibles en esta instalación. Hacen falta una carpeta y una clave de datos. La ventana o el registro del bot indica el motivo.";
+
+const NO_COMMUNITY: &str = "El directorio, las invitaciones y las ausencias no están disponibles en esta instalación. Hacen falta una carpeta y una clave de datos. La ventana o el registro del bot indica el motivo.";
+
+/// Sin leer las reglas entre roles, un panel viejo podría dejar dos roles incompatibles.
+const CLOSED_RULES: &str = "No puedo leer las reglas de los roles de esta comunidad, así que no cambié nada. Avisale a la administración.";
 
 /// Margen para despedirse de Discord y terminar los envíos antes de guardar lo pendiente.
 const CLOSING: Duration = Duration::from_secs(3);
@@ -87,6 +99,10 @@ struct Gateway {
     jobs: Option<Arc<Jobs>>,
     /// Restricciones de canales y vigilancia del servidor, con las mismas condiciones.
     containment: Option<Arc<ContainmentStore>>,
+    /// Verificación, paneles y roles con vencimiento, con las mismas condiciones.
+    entry: Option<Arc<EntryStore>>,
+    /// Directorio, invitaciones y ausencias, con las mismas condiciones.
+    community: Option<Arc<CommunityStore>>,
     /// Discord solo avisa quién entra y sale si la aplicación tiene habilitado ese permiso.
     sees_members: bool,
     /// Personas que todavía no aceptaron las reglas. Reciben el rol automático al hacerlo.
@@ -186,6 +202,8 @@ impl Gateway {
             reviews: self.reviews().is_some(),
             penalties: self.penalties().is_some(),
             containment: self.containment().is_some(),
+            entry: self.entry().is_some(),
+            community: self.community().is_some(),
             greetings: self.store.status().greets,
             warning: self.warning(),
         }
@@ -237,6 +255,20 @@ impl Gateway {
             .filter(|_| matches!(self.mode, Mode::Public(_)))
     }
 
+    /// La prueba privada no guarda paneles ni verifica a nadie.
+    fn entry(&self) -> Option<&EntryStore> {
+        self.entry
+            .as_deref()
+            .filter(|_| matches!(self.mode, Mode::Public(_)))
+    }
+
+    /// La prueba privada no guarda el directorio, las invitaciones ni las ausencias.
+    fn community(&self) -> Option<&CommunityStore> {
+        self.community
+            .as_deref()
+            .filter(|_| matches!(self.mode, Mode::Public(_)))
+    }
+
     /// Discord avisa los ingresos de esta comunidad y el bot los atiende.
     fn follows(&self, guild: GuildId, user: &User) -> bool {
         guild == self.guild && !user.bot && matches!(self.mode, Mode::Public(_))
@@ -279,6 +311,7 @@ impl Gateway {
             return;
         }
         let mut attachment = None;
+        let (mut embed, mut button) = (None, None);
         let result = match operation {
             Operation::Moderate(_) | Operation::Purge if matches!(self.mode, Mode::Public(_))
                 && self.history().is_none()
@@ -289,7 +322,9 @@ impl Gateway {
                 moderation::run(http, command, self.guild, self.history()).await
             }
             Operation::OwnBirthday => {
-                Ok(birthdays::run(command, &self.store, self.vault.as_deref()).await)
+                let vault = self.vault.as_deref();
+                let time = Timestamp::now();
+                Ok(birthdays::run(http, self.guild, command, &self.store, vault, time).await)
             }
             Operation::ManageModules => Ok(admin::run(command, &self.store).await),
             Operation::ReadProtection => {
@@ -326,8 +361,13 @@ impl Gateway {
             | Operation::Channels(_)
             | Operation::AntiRaid(_)
             | Operation::Integrity
+            | Operation::Verification(_)
+            | Operation::Roles(_)
             | Operation::Purge
             | Operation::AutoMod(_)
+            | Operation::Directory(_)
+            | Operation::Invites
+            | Operation::Absence
                 if matches!(self.mode, Mode::Private(_)) =>
             {
                 Ok(PRIVATE_DATA.into())
@@ -372,6 +412,30 @@ impl Gateway {
                     None => Ok(NO_CONTAINMENT.into()),
                 }
             }
+            Operation::Verification(_) | Operation::Roles(_) => match self.entry() {
+                Some(store) if matches!(operation, Operation::Roles(_)) => {
+                    let desk = role_admin::Desk {
+                        http,
+                        command,
+                        guild: self.guild,
+                        store,
+                        now: now(),
+                    };
+                    Box::pin(role_admin::run(&desk)).await
+                }
+                Some(store) => {
+                    let desk = verification::Desk {
+                        http,
+                        command,
+                        guild: self.guild,
+                        store,
+                        containment: self.containment(),
+                        now: now(),
+                    };
+                    Box::pin(verification::run(&desk)).await
+                }
+                None => Ok(NO_ENTRY.into()),
+            },
             Operation::Purge => {
                 let desk = purge::Desk {
                     http,
@@ -393,6 +457,38 @@ impl Gateway {
                 };
                 Box::pin(automod::run(&desk)).await
             }
+            Operation::Directory(_) | Operation::Invites | Operation::Absence => {
+                Ok(match self.community() {
+                    Some(store) => match operation {
+                        Operation::Invites => {
+                            let desk = invitations::Desk {
+                                http,
+                                command,
+                                guild: self.guild,
+                                store,
+                                sees_joins: self.sees_joins(),
+                                now: now(),
+                            };
+                            Box::pin(desk.run()).await
+                        }
+                        Operation::Absence => absences::run(command, store, now()).await,
+                        _ => Box::pin(self.guide(http, store).run(command)).await,
+                    },
+                    None => NO_COMMUNITY.into(),
+                })
+            }
+            Operation::Utility => {
+                Ok(Box::pin(utilities::run(http, self.guild, command, now())).await)
+            }
+            Operation::Configure(Setting::Notices) if notices::handles(command) => {
+                let (guide, warning) = (self.community().is_some(), self.warning());
+                let shown =
+                    notices::run(http, command, self.guild, &self.store, guide, warning).await;
+                shown.map(|shown| {
+                    (embed, button) = (shown.embed, shown.button);
+                    shown.text
+                })
+            }
             Operation::Info => info::run(http, command, self.guild).await,
             Operation::OwnData => {
                 let sources = privacy::Sources {
@@ -400,6 +496,8 @@ impl Gateway {
                     cases: self.desk(),
                     access: self.grants(),
                     history: self.history(),
+                    entry: self.entry(),
+                    community: self.community(),
                     warnings: &self.safety.warnings,
                 };
                 let (text, file) = privacy::run(command, self.guild, &sources, now()).await;
@@ -451,6 +549,12 @@ impl Gateway {
         if let Some(file) = attachment {
             answer = answer.new_attachment(file);
         }
+        if let Some(embed) = embed {
+            answer = answer.embed(embed);
+        }
+        if let Some(button) = button {
+            answer = answer.components(vec![button]);
+        }
         if let Err(error) = command.edit_response(http, answer).await {
             report("informar el resultado", error);
         }
@@ -460,11 +564,25 @@ impl Gateway {
         if button.guild_id != Some(self.guild) {
             return;
         }
-        let Some(role) = roles::from_button(&button.data.custom_id) else {
+        if directory::pressed(button) {
+            self.on_guide(http, button).await;
+            return;
+        }
+        let Some(press) = member_roles::pressed(button) else {
             return;
         };
         let access = self.access(Capabilities::default(), Granted::NONE);
-        if let Err(denial) = self.app.authorize_role(access) {
+        let allowed = match press {
+            Press::Accept { .. } => {
+                let accept = Operation::Verification(VerificationAction::Accept);
+                match self.app.execute(accept, access) {
+                    Reply::Denied(denial) => Err(denial),
+                    _ => Ok(()),
+                }
+            }
+            _ => self.app.authorize_role(access),
+        };
+        if let Err(denial) = allowed {
             let response = translate::refusal(denial, &self.mode);
             acknowledged(button.create_response(http, response)).await;
             return;
@@ -472,9 +590,110 @@ impl Gateway {
         if !acknowledged(button.defer_ephemeral(http)).await {
             return;
         }
-        let result = roles::toggle(http, self.guild, button, role).await;
+        let result = Box::pin(self.press(http, button, press)).await;
         if let Err(error) = button.edit_response(http, self.edit(result)).await {
             report("informar el resultado", error);
+        }
+    }
+
+    fn guide<'a>(&self, http: &'a Http, store: &'a CommunityStore) -> directory::Desk<'a> {
+        directory::Desk {
+            http,
+            guild: self.guild,
+            store,
+        }
+    }
+
+    /// Botón de la bienvenida. Muestra el directorio en privado, sin mensajes directos.
+    async fn on_guide(&self, http: &Http, button: &ComponentInteraction) {
+        let access = self.access(Capabilities::default(), Granted::NONE);
+        let read = Operation::Directory(DirectoryAction::Read);
+        if let Reply::Denied(denial) = self.app.execute(read, access) {
+            let response = translate::refusal(denial, &self.mode);
+            acknowledged(button.create_response(http, response)).await;
+            return;
+        }
+        if !acknowledged(button.defer_ephemeral(http)).await {
+            return;
+        }
+        let text = match self.community() {
+            Some(store) => Box::pin(self.guide(http, store).guide(button)).await,
+            None => NO_COMMUNITY.into(),
+        };
+        if let Err(error) = button.edit_response(http, self.edit(Ok(text))).await {
+            report("informar el resultado", error);
+        }
+    }
+
+    async fn press(
+        &self,
+        http: &Http,
+        button: &ComponentInteraction,
+        press: Press,
+    ) -> serenity::Result<String> {
+        let Some(store) = self.entry() else {
+            return match press {
+                // El archivo existe y no se pudo abrir. Puede tener reglas que respetar.
+                Press::Old(_) if self.missing_entry(settings::directory().as_deref()) => {
+                    Ok(CLOSED_RULES.into())
+                }
+                Press::Old(role) => roles::toggle(http, self.guild, button, role).await,
+                _ => Ok(NO_ENTRY.into()),
+            };
+        };
+        let place = member_roles::Place {
+            http,
+            guild: self.guild,
+            store,
+            own: UserId::new(button.application_id.get()),
+            now: now(),
+        };
+        match press {
+            Press::Old(role) => place.pick(button, None, role).await,
+            Press::Pick {
+                panel,
+                version,
+                role: Some(role),
+            } => place.pick(button, Some((panel, version)), role).await,
+            Press::Pick { role: None, .. } => Ok(
+                "No elegiste ningún rol, así que no cambié nada. Para quitarte los de este panel usá **Quitarme estos roles**.".into(),
+            ),
+            Press::Clear { panel, version } => place.clear(button, (panel, version)).await,
+            Press::Accept { version } => {
+                let person = button.user.id;
+                verification::accept(&place, self.containment(), person, Some((button, version)))
+                    .await
+            }
+        }
+    }
+
+    fn missing_entry(&self, directory: Option<&std::path::Path>) -> bool {
+        matches!(self.mode, Mode::Public(_))
+            && directory.is_some_and(|dir| exists(&dir.join(entry_store::file_name(self.guild))))
+    }
+
+    /// El rol automático no se suma a uno incompatible que la persona ya eligió.
+    async fn without_rivals(&self, http: &Http, settings: &mut Settings, user: UserId) {
+        let (Some(store), Some(role)) = (self.entry(), settings.auto_role) else {
+            return;
+        };
+        let rivals: Vec<_> = store
+            .read(|book| book.catalog.rivals(role.get()).collect())
+            .await;
+        if rivals.is_empty() {
+            return;
+        }
+        let clash = match member_roles::member(http, self.guild, user).await {
+            Ok(Some(member)) => member.roles.iter().any(|own| rivals.contains(&own.get())),
+            // Sin poder saberlo no se entrega.
+            Ok(None) => true,
+            Err(error) => {
+                report("consultar a una persona", error);
+                true
+            }
+        };
+        if clash {
+            settings.auto_role = None;
         }
     }
 
@@ -496,15 +715,59 @@ impl Gateway {
     }
 
     async fn on_join(&self, http: &Http, member: &Member) {
+        let store = self
+            .community()
+            .filter(|_| self.follows(member.guild_id, &member.user));
+        let Some(store) = store else {
+            return self.welcome(http, member).await;
+        };
+        // Se anota antes de cualquier espera, para notar si dos personas entran a la vez.
+        let arrival = invitations::arrived(http, self.guild, store);
+        let forget = async {
+            // Un aviso de salida perdido no deja una ausencia para el ingreso siguiente.
+            let Some(joined) = member.joined_at else {
+                return;
+            };
+            let (person, before) = (member.user.id.get(), joined.unix_timestamp() - 1);
+            let forgotten = store.force(|book| book.absences.depart(person, before));
+            if let Err(error) = forgotten.await {
+                eprintln!("{error}");
+            }
+        };
+        tokio::join!(
+            Box::pin(self.welcome(http, member)),
+            Box::pin(arrival),
+            forget
+        );
+    }
+
+    async fn welcome(&self, http: &Http, member: &Member) {
         if self.follows(member.guild_id, &member.user) {
             self.activity.observe(ActivityEvent::Join);
             if let Some(store) = self.containment() {
                 self.safety.watch.joined(http, store, member, now()).await;
             }
+            if let Some(store) = self.entry() {
+                // Un aviso de salida perdido no deja un pedido para el ingreso siguiente.
+                let place = self.place(http, store);
+                place.forget_previous(member).await;
+            }
         }
-        let Some(settings) = self.member_settings(member.guild_id, &member.user).await else {
+        let Some(mut settings) = self.member_settings(member.guild_id, &member.user).await else {
             return;
         };
+        let user = member.user.id;
+        let _turn = match self.entry().filter(|_| settings.auto_role.is_some()) {
+            Some(store) => store.patient_turn(user).await,
+            None => None,
+        };
+        if !member.pending {
+            self.without_rivals(http, &mut settings, user).await;
+        }
+        if let Some(notice) = &mut settings.welcome {
+            // Sin el directorio, el botón no mostraría nada.
+            notice.guide &= self.community().is_some();
+        }
         if member.pending && settings.auto_role.is_some() {
             self.screening.lock().await.insert(member.user.id);
         }
@@ -512,6 +775,12 @@ impl Gateway {
     }
 
     async fn on_update(&self, http: &Http, event: &GuildMemberUpdateEvent) {
+        if event.guild_id == self.guild
+            && let Some(store) = self.entry()
+        {
+            let watched = self.place(http, store);
+            watched.watch(event.user.id, &event.roles).await;
+        }
         // Otra comunidad con la misma persona no debe consumir la espera de esta.
         if event.guild_id != self.guild
             || event.pending
@@ -519,8 +788,26 @@ impl Gateway {
         {
             return;
         }
-        if let Some(settings) = self.member_settings(event.guild_id, &event.user).await {
+        if let Some(mut settings) = self.member_settings(event.guild_id, &event.user).await {
+            let user = event.user.id;
+            // Pudo pulsar un panel apenas aceptó las reglas.
+            let _turn = match self.entry() {
+                Some(store) => store.patient_turn(user).await,
+                None => None,
+            };
+            self.without_rivals(http, &mut settings, user).await;
             members::accepted_rules(http, &settings, self.guild, event.user.id).await;
+        }
+    }
+
+    /// Para avisos de miembros. No usan los datos de la cuenta del bot.
+    fn place<'a>(&self, http: &'a Http, store: &'a EntryStore) -> member_roles::Place<'a> {
+        member_roles::Place {
+            http,
+            guild: self.guild,
+            store,
+            own: UserId::new(1),
+            now: now(),
         }
     }
 
@@ -533,10 +820,18 @@ impl Gateway {
         }
     }
 
+    /// Después de un corte, la cuenta de invitaciones necesita otro punto de partida.
+    async fn survey(&self, http: &Http) {
+        if let Some(store) = self.community().filter(|_| self.sees_members) {
+            invitations::baseline(http, self.guild, store).await;
+        }
+    }
+
     async fn on_leave(&self, http: &Http, guild: GuildId, user: &User) {
         if guild != self.guild {
             return;
         }
+        let left = now();
         self.screening.lock().await.remove(&user.id);
         self.safety.depart(user.id).await;
         if let Some(vault) = &self.vault
@@ -554,23 +849,39 @@ impl Gateway {
         {
             eprintln!("{error}");
         }
+        if let Some(store) = self.community() {
+            let gone = store.force(|book| book.absences.depart(user.id.get(), left));
+            if let Err(error) = gone.await {
+                eprintln!("{error}");
+            }
+        }
         if let Some(settings) = self.member_settings(guild, user).await {
             members::left(http, &settings, guild, user).await;
+        }
+        if let Some(entry) = self.entry() {
+            // Una operación en curso puede anotar algo todavía. Va al final para no demorar el resto.
+            let _turn = entry.patient_turn(user.id).await;
+            let gone = entry.force(|book| book.depart(user.id.get(), left));
+            if let Err(error) = gone.await {
+                eprintln!("{error}");
+            }
         }
     }
 }
 
 #[async_trait]
 impl EventHandler for Gateway {
-    async fn ready(&self, _: Context, _: Ready) {
+    async fn ready(&self, ctx: Context, _: Ready) {
         self.app.observe(SessionEvent::Started);
         self.ready.notify_one();
         println!("Sesión iniciada.");
+        self.survey(&ctx.http).await;
     }
 
-    async fn resume(&self, _: Context, _: ResumedEvent) {
+    async fn resume(&self, ctx: Context, _: ResumedEvent) {
         self.app.observe(SessionEvent::Resumed);
         println!("Sesión reanudada.");
+        self.survey(&ctx.http).await;
     }
 
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
@@ -667,6 +978,18 @@ pub async fn run(config: Config, store: Store) -> serenity::Result<()> {
                     )
                 })
                 .ok(),
+            entry: open_entry(config.guild)
+                .inspect_err(|reason| {
+                    eprintln!(
+                        "{reason} Continúo sin la verificación ni los paneles de /roles. Los roles temporales pendientes no van a vencer solos."
+                    )
+                })
+                .ok(),
+            community: open_community(config.guild)
+                .inspect_err(|reason| {
+                    eprintln!("{reason} Continúo sin el directorio, las invitaciones ni las ausencias.")
+                })
+                .ok(),
         },
         Mode::Private(_) => Private::default(),
     };
@@ -684,6 +1007,8 @@ struct Private {
     inbox: Option<Arc<Inbox>>,
     jobs: Option<Arc<Jobs>>,
     containment: Option<Arc<ContainmentStore>>,
+    entry: Option<Arc<EntryStore>>,
+    community: Option<Arc<CommunityStore>>,
 }
 
 fn open_vault(guild: GuildId) -> Result<Arc<Vault>, &'static str> {
@@ -734,6 +1059,23 @@ fn open_containment(guild: GuildId) -> Result<Arc<ContainmentStore>, &'static st
     let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
     let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
     ContainmentStore::open(&directory, guild, key).map(Arc::new)
+}
+
+fn open_entry(guild: GuildId) -> Result<Arc<EntryStore>, &'static str> {
+    let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
+    let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
+    EntryStore::open(&directory, guild, key).map(Arc::new)
+}
+
+fn open_community(guild: GuildId) -> Result<Arc<CommunityStore>, &'static str> {
+    let directory = settings::directory().ok_or("Falta definir BOT_DATA_DIR.")?;
+    let key = config::optional_data_key()?.ok_or("Falta la clave de datos.")?;
+    CommunityStore::open(&directory, guild, key).map(Arc::new)
+}
+
+/// Un fallo de lectura cuenta como que existe.
+fn exists(file: &std::path::Path) -> bool {
+    !matches!(std::fs::symlink_metadata(file), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 fn now() -> i64 {
@@ -868,6 +1210,64 @@ async fn restore(
     }
 }
 
+/// Cada minuto quita los roles temporales vencidos. No depende de los módulos: una pausa no
+/// puede volver permanente un rol.
+async fn return_roles(
+    http: &Http,
+    guild: GuildId,
+    mode: &Mode,
+    private: &Private,
+    dispatches: &Dispatches,
+) -> Infallible {
+    let store = private.entry.as_deref();
+    let Some(store) = store.filter(|_| matches!(mode, Mode::Public(_))) else {
+        return std::future::pending().await;
+    };
+    loop {
+        // El cierre espera la revisión en curso y no empieza otra.
+        if let Some(_turn) = dispatches.begin() {
+            Box::pin(member_roles::tick(http, guild, store, now())).await;
+        }
+        sleep(UPKEEP).await;
+    }
+}
+
+/// Retira los pedidos vencidos y reintenta lo pendiente. No necesita una sesión.
+async fn tidy_entry(entry: Option<&EntryStore>) -> Infallible {
+    let Some(entry) = entry else {
+        return std::future::pending().await;
+    };
+    let mut failing = false;
+    loop {
+        let result = entry.maintain(now()).await;
+        if let Err(error) = result
+            && !failing
+        {
+            eprintln!("{error}");
+        }
+        failing = result.is_err();
+        sleep(UPKEEP).await;
+    }
+}
+
+/// Retira las invitaciones y ausencias vencidas y reintenta lo pendiente.
+async fn tidy_community(community: Option<&CommunityStore>) -> Infallible {
+    let Some(community) = community else {
+        return std::future::pending().await;
+    };
+    let mut failing = false;
+    loop {
+        let result = community.maintain(now()).await;
+        if let Err(error) = result
+            && !failing
+        {
+            eprintln!("{error}");
+        }
+        failing = result.is_err();
+        sleep(UPKEEP).await;
+    }
+}
+
 /// Retira los casos vencidos al iniciar y cada minuto. No necesita una sesión.
 async fn tidy(cases: Option<&CaseStore>) -> Infallible {
     let Some(cases) = cases else {
@@ -929,6 +1329,20 @@ async fn save_pending(private: &Private) {
     {
         eprintln!(
             "Quedó sin guardar un cambio de las restricciones de canales. Revisá la carpeta de datos. Al volver a iniciar, consultá /canal revisar."
+        );
+    }
+    if let Some(entry) = &private.entry
+        && entry.maintain(now()).await.is_err()
+    {
+        eprintln!(
+            "Quedó sin guardar un cambio de la verificación o de los roles. Revisá la carpeta de datos. Al volver a iniciar, consultá /roles vencer."
+        );
+    }
+    if let Some(community) = &private.community
+        && community.maintain(now()).await.is_err()
+    {
+        eprintln!(
+            "Quedó sin guardar un cambio de las invitaciones o las ausencias. Revisá la carpeta de datos antes de volver a iniciar."
         );
     }
     if let Some(vault) = &private.vault
@@ -1010,7 +1424,8 @@ async fn connect(
         let greetings = birthdays::greet_daily(&api, guild, store, vault, &dispatches);
         let penalties = enforce(&api, guild, mode, store, private, &dispatches);
         let restorations = Box::pin(restore(&api, guild, mode, private, &dispatches));
-        tokio::select! { never = deliveries => never, never = greetings => never, never = penalties => never, never = restorations => never }
+        let returns = Box::pin(return_roles(&api, guild, mode, private, &dispatches));
+        tokio::select! { never = deliveries => never, never = greetings => never, never = penalties => never, never = restorations => never, never = returns => never }
     };
     let tasks = async {
         let upkeep = tidy(private.cases.as_deref());
@@ -1018,7 +1433,9 @@ async fn connect(
         let history = tidy_history(private.history.as_deref());
         let inbox = tidy_inbox(private.inbox.as_deref());
         let jobs = tidy_jobs(private);
-        tokio::select! { never = publications => never, never = upkeep => never, never = grants => never, never = history => never, never = inbox => never, never = jobs => never, never = safety.tidy(UPKEEP) => never }
+        let entry = tidy_entry(private.entry.as_deref());
+        let community = tidy_community(private.community.as_deref());
+        tokio::select! { never = publications => never, never = upkeep => never, never = grants => never, never = history => never, never = inbox => never, never = jobs => never, never = entry => never, never = community => never, never = safety.tidy(UPKEEP) => never }
     };
     tokio::pin!(tasks);
     let mut sees_members = true;
@@ -1041,6 +1458,8 @@ async fn connect(
                     inbox: private.inbox.clone(),
                     jobs: private.jobs.clone(),
                     containment: private.containment.clone(),
+                    entry: private.entry.clone(),
+                    community: private.community.clone(),
                     sees_members,
                     screening: Mutex::default(),
                     safety: safety.clone(),

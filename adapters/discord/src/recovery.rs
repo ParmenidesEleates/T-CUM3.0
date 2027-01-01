@@ -27,7 +27,7 @@ const USAGE: &str = "Uso: bot-discord backup create <guild> <origen> <destino-nu
      bot-discord backup verify <guild> <copia>
      bot-discord backup restore <guild> <copia> <destino-nuevo>
 El ID del servidor es decimal, positivo y sin ceros iniciales.";
-const STALE: &str = "Una copia antigua puede contener avisos o datos que después se borraron. Revisalo antes de usarla. La copia no incluye tareas de moderación. También excluye la contención. Revisá los baneos temporales y las restricciones de canales antes de migrar.";
+const STALE: &str = "Una copia antigua puede contener avisos o datos que después se borraron. Revisalo antes de usarla. La copia no incluye tareas de moderación. También excluye la contención, la verificación, los paneles de `/roles`, el directorio, las invitaciones y las ausencias. Revisá los baneos temporales, las restricciones de canales y los roles temporales antes de migrar.";
 const DAMAGED: &str = "La copia está incompleta, dañada o tiene archivos de más.";
 const CHANGED: &str = "Los datos cambiaron durante la operación. Detené el bot y probá de nuevo.";
 const UNWRITTEN: &str = "No se pudo escribir en el destino. La operación no se completó.";

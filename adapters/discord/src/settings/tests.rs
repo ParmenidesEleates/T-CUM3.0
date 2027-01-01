@@ -201,6 +201,12 @@ fn settings_that_cannot_be_kept_whole_are_refused_untouched() {
         r#"{"version":2,"guild":"42","antispam":{"limits":[{"channel":"1","messages":0,"seconds":10}]}}"#,
         r#"{"version":2,"guild":"42","antispam":{"limits":[{"channel":"1","messages":5,"seconds":5},{"channel":"1","messages":6,"seconds":5}]}}"#,
         r#"{"version":2,"guild":"42","automod":[{"observed":true}]}"#,
+        // Lo que solo existe desde el formato 3, o que el bot nunca guardaría.
+        r#"{"version":2,"guild":"42","welcome":{"channel":"1","text":"a","guide":true}}"#,
+        r#"{"version":1,"guild":"42","farewell":{"channel":"1","text":"{cantidad}","counts":true}}"#,
+        r#"{"version":3,"guild":"42","welcome":{"channel":"1","text":"a","counts":true}}"#,
+        r#"{"version":3,"guild":"42","welcome":{"channel":"1","text":"a","image":"http://a.example/"}}"#,
+        r#"{"version":3,"guild":"42","farewell":{"channel":"1","text":"a","guide":true}}"#,
         // La raíz tiene que ser un único objeto.
         "",
         "null",
@@ -210,7 +216,7 @@ fn settings_that_cannot_be_kept_whole_are_refused_untouched() {
     ];
     let cases = damaged.map(|data| (data, DAMAGED)).into_iter().chain([
         (r#"{"version":0,"guild":"42"}"#, VERSIONED),
-        (r#"{"version":3,"guild":"42","dato-privado":1}"#, VERSIONED),
+        (r#"{"version":4,"guild":"42","dato-privado":1}"#, VERSIONED),
         (r#"{"version":1,"guild":"43"}"#, FOREIGN),
     ]);
     for (data, reason) in cases {
@@ -277,4 +283,40 @@ async fn the_new_format_is_only_used_when_it_has_something_new() {
         .await
         .unwrap();
     assert_eq!(json(&file)["version"], 1);
+}
+
+#[tokio::test]
+async fn the_third_format_is_only_used_by_an_image_a_button_or_a_count() {
+    let dir = TestDir::new("formato-3");
+    let file = dir.join("ajustes-42.json");
+    // Ese marcador era texto común hasta la versión 0.12.0.
+    let old = r#"{"version":1,"guild":"42","disabled_modules":[],"reminders":[],"welcome":{"channel":"1","text":"Hola {cantidad}"},"farewell":null,"auto_role":null,"birthdays":null}"#;
+    fs::write(&file, old).unwrap();
+    let open = || Store::at(Some(&dir), GuildId::new(42)).unwrap();
+    let store = open();
+    assert_eq!(fs::read_to_string(&file).unwrap(), old);
+    store
+        .change(|settings| settings.auto_role = Some(RoleId::new(7)))
+        .await
+        .unwrap();
+    assert_eq!(json(&file)["version"], 1);
+    assert!(!store.get().await.welcome.unwrap().counts);
+
+    let edits: [fn(&mut Notice); 3] = [
+        |notice| notice.guide = true,
+        |notice| notice.image = Some("https://a.example/x.png".into()),
+        |notice| *notice = notice.clone().with_text("Somos {cantidad}".into()),
+    ];
+    for edit in edits {
+        let fresh = Notice::new(1.into(), "Hola".into());
+        let plain = |settings: &mut Settings| settings.welcome = Some(fresh);
+        store.change(plain).await.unwrap();
+        assert_eq!(json(&file)["version"], 1);
+        store
+            .change(|settings| edit(settings.welcome.as_mut().unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(json(&file)["version"], 3);
+        assert!(open().get().await == store.get().await);
+    }
 }

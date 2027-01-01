@@ -243,3 +243,21 @@ async fn a_paused_module_blocks_only_its_own_changes() {
     assert!(bench.ask("revertir", json!([])).await.contains("en pausa"));
     assert!(bench.current().await.welcome.is_some());
 }
+
+#[tokio::test]
+async fn a_draft_keeps_the_image_and_checks_that_it_can_be_shown() {
+    let bench = Bench::new().await;
+    let mut notice = Notice::new(ChannelId::new(7), "Hola".into());
+    notice.image = Some("https://a.example/x.png".into());
+    let saved = bench
+        .store
+        .change(|settings| settings.welcome = Some(notice.clone()));
+    saved.await.unwrap();
+    // El bot simulado puede escribir en ese canal, pero no insertar enlaces.
+    bench
+        .ask("iniciar", json!([channel("bienvenida", "200")]))
+        .await;
+    let applied = bench.ask("aplicar", json!([])).await;
+    assert!(applied.contains("Insertar enlaces"), "{applied}");
+    assert!(bench.current().await.welcome == Some(notice));
+}

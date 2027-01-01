@@ -22,14 +22,16 @@ Para preparar la bienvenida, la despedida y el rol automático juntos, usá [un 
 | Módulo | Qué queda en pausa | Qué se conserva |
 | --- | --- | --- |
 | Moderación | Sanciones, limpieza, [purgas, activación de reglas](reglas.md), [antispam y gestión de advertencias](moderacion.md#antispam-y-advertencias) | Las sanciones previas siguen vigentes. Cada miembro puede consultar sus propias advertencias. Se suspenden los desbaneos automáticos y las nuevas restricciones de [contención](contencion.md). La restauración de canales y los avisos siguen activos. Las [reglas de AutoMod activas](reglas.md#pausa-y-cierre) siguen funcionando en Discord |
-| Bienvenida y despedida | Mensajes de ingreso y salida, y su configuración | Canales y textos elegidos |
-| Roles automáticos y paneles | Asignación automática, publicación de paneles y botones de paneles existentes | Roles ya entregados, paneles publicados y configuración |
+| Bienvenida y despedida | Mensajes de ingreso y salida, y su configuración | Canales, textos, imagen y botón elegidos |
+| Roles automáticos y paneles | Asignación automática, publicación de paneles, botones de paneles existentes, [roles temporales nuevos, cambios en lote y aceptación de la verificación](roles.md) | Roles ya entregados, paneles publicados y configuración. Siguen los vencimientos, las consultas y el rechazo de pedidos |
 | Encuestas | Publicación de encuestas nuevas con el bot | Encuestas que ya se publicaron en Discord |
-| Dados, moneda y elección | Las tres utilidades privadas | El bot no guarda un historial de resultados |
+| Dados, moneda, elección y utilidades | `/dado`, `/moneda`, `/elegir` y [`/utilidad`](utilidades.md) | El bot no guarda un historial de resultados |
 | Sorteos y equipos | Los sorteos nuevos y el reparto de equipos | Los anuncios de ganadores que ya están en el canal |
 | Recordatorios del canal | La creación y el envío de avisos | La consulta y cancelación de pendientes. Los avisos vencen una hora después del horario elegido |
 
 Los módulos empiezan activos al actualizar desde la versión 0.4.0. Cada acción sigue necesitando sus permisos y, según el caso, configuración previa. Pausar un módulo afecta a los pedidos siguientes. No revierte una acción ya enviada. Si pausás la moderación y necesitás levantar una sanción, podés usar las herramientas propias de Discord.
+
+El [directorio, las invitaciones y las ausencias](comunidad.md) no dependen de un módulo. Así se puede caducar una invitación en cualquier momento.
 
 Los [cumpleaños](cumpleanos.md) se administran por separado con `/cumple-avisos`. Desactivar los saludos conserva las fechas y permite consultar o borrar la propia mientras el almacén cifrado esté disponible.
 
@@ -84,7 +86,7 @@ El archivo local `ajustes-ID.json` contiene los ajustes de esa comunidad. El cam
 
 Desde la versión 0.6.0, el primer guardado correcto agrega `version` (formato 1) y `guild` (ID del servidor). Abrir un archivo anterior conserva sus bytes. En esos archivos solo el nombre identifica al servidor, así que comprobá su origen antes de usarlos. Si el bot detecta otra comunidad, un formato incompatible o campos desconocidos, se detiene sin reescribir los ajustes. Conservá el original mientras revisás el problema.
 
-La versión 0.12.0 usa el formato 2 cuando hay límites, exclusiones o reglas guardadas. Sin ellos mantiene el formato 1. Las versiones anteriores rechazan el formato 2 sin modificar el archivo. Para volver a la 0.11.0 usá una copia de los ajustes hecha antes del cambio.
+La versión 0.12.0 usa el formato 2 cuando hay límites, exclusiones o reglas guardadas. Sin ellos mantiene el formato 1. Las versiones anteriores rechazan el formato 2 sin modificar el archivo. Para volver a la 0.11.0 usá una copia de los ajustes hecha antes del cambio. Desde la 0.13.0, el formato 3 aparece al guardar una imagen, el botón de guía o `{cantidad}` en una bienvenida o despedida, y la 0.12.0 lo rechaza del mismo modo.
 
 Antes de mover la instalación, detené el proceso y prepará una [copia verificada](almacenamiento.md) de los ajustes, las fechas y los casos de soporte. Conservá la clave de datos por separado. Si volvés a 0.5.0 y guardás ajustes creados con la 0.6.0, el archivo pierde los campos `version` y `guild`. La versión 0.4.0 además desconoce la agenda y los módulos pausados. Conservá la copia original aparte y revisá los permisos antes de dar acceso a miembros. Al restaurar una agenda, revisá los avisos que ya se enviaron para evitar duplicados.
 

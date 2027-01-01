@@ -98,7 +98,7 @@ if (-not $SoloComprobar -and $version -ne '0.3.0') {
         }
     } elseif ((Test-Path -LiteralPath $local -PathType Container) -and
         (Get-ChildItem -LiteralPath $local -File -Force |
-            Where-Object { $_.Name -match '\A(cumples|soporte|accesos|historial|revisiones|sanciones|contencion)-.*\.bin\z' } |
+            Where-Object { $_.Name -match '\A(cumples|soporte|accesos|historial|revisiones|sanciones|contencion|ingreso|comunidad)-.*\.bin\z' } |
             Select-Object -First 1)) {
         Write-Warning 'Ya hay datos cifrados. Recupera .local\datos.credential.xml para habilitar los cumpleanos, el soporte, los accesos y el historial. No se creo otra clave.'
     } else {

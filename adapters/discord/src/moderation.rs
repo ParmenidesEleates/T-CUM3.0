@@ -215,6 +215,11 @@ fn is_not_found(error: &serenity::Error, code: isize) -> bool {
         if response.status_code == StatusCode::NOT_FOUND && response.error.code == code)
 }
 
+/// Discord confirma que esa persona no está en el servidor.
+pub fn not_member(error: &serenity::Error) -> bool {
+    is_not_found(error, UNKNOWN_MEMBER)
+}
+
 /// Lo que Discord informa ahora sobre quien modera.
 pub struct Actor {
     /// Puede aislar temporalmente a miembros.

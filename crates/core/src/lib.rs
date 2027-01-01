@@ -1,25 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reglas compartidas y diagnóstico, sin E/S ni protocolos de plataforma.
 
+pub mod absences;
 pub mod access;
 pub mod activity;
+pub mod admission;
 pub mod antispam;
 pub mod appeals;
 pub mod automod;
+pub mod calculator;
 pub mod calendar;
+pub mod catalog;
+pub mod colors;
 pub mod community;
 pub mod containment;
 pub mod diagnostics;
+pub mod directory;
 pub mod drawing;
 pub mod event_time;
 pub mod history;
 pub mod integrity;
+pub mod invites;
+pub mod loans;
 pub mod modules;
 pub mod raid;
+pub mod review;
 pub mod sanctions;
 pub mod schedule;
 pub mod support;
+pub mod units;
 pub mod warnings;
+pub mod zones;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};

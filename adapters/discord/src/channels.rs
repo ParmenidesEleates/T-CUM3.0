@@ -90,7 +90,15 @@ impl Scene {
         command: &CommandInteraction,
     ) -> serenity::Result<Option<Self>> {
         let own = UserId::new(command.application_id.get());
-        let user = command.user.id;
+        Self::of(http, guild, own, command.user.id).await
+    }
+
+    pub async fn of(
+        http: &Http,
+        guild: GuildId,
+        own: UserId,
+        user: UserId,
+    ) -> serenity::Result<Option<Self>> {
         let (details, bot, actor) = tokio::try_join!(
             limited(http.get_guild(guild)),
             limited(http.get_member(guild, own)),

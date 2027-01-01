@@ -2,9 +2,11 @@
 //! Roles que el bot reparte. Se revisan al configurarlos y en cada entrega, porque sus permisos
 //! pueden cambiar después.
 use serenity::all::{
-    ButtonStyle, ComponentInteraction, CreateActionRow, CreateButton, GuildId, Http, PartialGuild,
-    Permissions, Role, RoleId, UserId,
+    ButtonStyle, ComponentInteraction, CreateActionRow, CreateButton, GuildId, Http, Member,
+    PartialGuild, Permissions, Role, RoleId, UserId,
 };
+
+use crate::diagnostic_checks::permissions;
 
 const PREFIX: &str = "rol:";
 
@@ -55,6 +57,24 @@ pub fn offerable<'a>(
     }
     if highest(bot_roles) <= Some(role) {
         return Err("Mi rol tiene que estar por encima de los roles que reparto.");
+    }
+    Ok(role)
+}
+
+/// Comprueba que el bot pueda entregarlo ahora: lo que se ofreció pudo cambiar después.
+pub fn deliverable<'a>(
+    guild: &'a PartialGuild,
+    id: RoleId,
+    bot: &Member,
+) -> Result<&'a Role, &'static str> {
+    let role = shareable(guild, id)?;
+    if !permissions(guild, None, bot).manage_roles() {
+        return Err("Me falta el permiso **Gestionar roles**.");
+    }
+    // La jerarquía no perdona a quien administra, salvo a quien es dueño, y un bot no lo es.
+    let highest = bot.roles.iter().filter_map(|id| guild.roles.get(id)).max();
+    if highest <= Some(role) {
+        return Err("Ese rol quedó por encima del mío y no lo puedo entregar ni quitar.");
     }
     Ok(role)
 }
