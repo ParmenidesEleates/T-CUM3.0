@@ -15,7 +15,7 @@ use serenity::http::{LightMethod, Request, Route};
 
 use bot_application::history::{Act, Error, Kind, Outcome, Reason, Reserved};
 
-use crate::{gateway::explain, history_store::HistoryStore, record};
+use crate::{channels::limited, gateway::explain, history_store::HistoryStore, record};
 
 #[cfg(test)]
 mod tests;
@@ -34,7 +34,7 @@ pub const BAN_DELETE_DAYS: &[(&str, i32)] =
     &[("Ninguno", 0), ("Último día", 1), ("Última semana", 7)];
 const PURGE_AMOUNT: RangeInclusive<u8> = 1..=100;
 /// Discord no borra en lote mensajes de 14 días o más. Se deja una hora de margen.
-const MAX_AGE: i64 = (14 * 24 - 1) * 60 * 60;
+pub const MAX_AGE: i64 = (14 * 24 - 1) * 60 * 60;
 // Códigos de Discord. Un 404 con otro código no dice nada sobre la persona.
 const UNKNOWN_MEMBER: isize = 10007;
 const UNKNOWN_BAN: isize = 10026;
@@ -423,17 +423,53 @@ async fn carry_out(
         }
         _ => Vec::new(),
     };
+    recorded(http, order, history, perform(http, guild, order, &messages)).await
+}
+
+/// Borra mensajes que la persona ya revisó y anota el caso, igual que `/limpiar`.
+pub async fn erase(
+    http: &Http,
+    guild: GuildId,
+    command: &CommandInteraction,
+    history: Option<&HistoryStore>,
+    author: Option<UserId>,
+    messages: &[MessageId],
+) -> serenity::Result<String> {
+    let order = Order {
+        action: Action::Purge {
+            amount: u8::try_from(messages.len())
+                .map_err(|_| serenity::Error::Other("Demasiados mensajes."))?,
+            author,
+        },
+        audit: format!(
+            "{} ({}): purga revisada",
+            command.user.name, command.user.id
+        ),
+        moderator: command.user.id,
+        bot: UserId::new(command.application_id.get()),
+        channel: command.channel_id,
+        before: MessageId::new(command.id.get()),
+    };
+    let deletion = limited(perform(http, guild, &order, messages));
+    recorded(http, &order, history, deletion).await
+}
+
+/// Hace la acción. Si el registro está activo, la anota antes y completa el resultado después.
+async fn recorded(
+    http: &Http,
+    order: &Order,
+    history: Option<&HistoryStore>,
+    action: impl Future<Output = serenity::Result<(String, bool)>>,
+) -> serenity::Result<String> {
     let Some(history) = history else {
-        return perform(http, guild, order, &messages)
-            .await
-            .map(|(text, _)| text);
+        return action.await.map(|(text, _)| text);
     };
     // Primero se anota. Si el proceso se corta, queda un caso para revisar.
     let case = match reserve(history, order).await {
         Ok(case) => case,
         Err(reason) => return Ok(reason),
     };
-    let result = perform(http, guild, order, &messages).await;
+    let result = action.await;
     let Some(case) = case else {
         return result.map(|(text, _)| text);
     };

@@ -4,15 +4,20 @@
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     hash::Hash,
+    ops::RangeInclusive,
     time::Duration,
 };
 
 #[cfg(test)]
 mod tests;
 
-/// Mensajes de una persona que se admiten en un canal dentro de `WINDOW`.
+/// Valores iniciales: mensajes de una persona que se admiten en un canal dentro de `WINDOW`.
 pub const ALLOWED: usize = 8;
 pub const WINDOW: Duration = Duration::from_secs(10);
+/// Márgenes de un límite propio. Con menos mensajes, una conversación común sería una ráfaga.
+/// La ventana no supera `SEEN_FOR`, para no contar dos veces una repetición.
+pub const MESSAGES: RangeInclusive<u8> = 3..=20;
+pub const SECONDS: RangeInclusive<u8> = 5..=60;
 /// Vigencia de la protección. Después el canal vuelve a observación.
 pub const PROTECTION: Duration = Duration::from_secs(15 * 60);
 pub const MAX_CHANNELS: usize = 20;
@@ -37,11 +42,49 @@ pub const CLOSED_FOR: Duration = ATTEMPT_WINDOW;
 /// Canales cerrados sin consultas ni intentos recientes que se recuerdan a la vez.
 pub const MAX_CLOSED: usize = 20;
 
-/// Mensajes que se conservan por persona. El margen sobre `ALLOWED` tolera entregas desordenadas.
-const HISTORY: usize = 2 * ALLOWED;
-
 /// Pausa mínima entre dos búsquedas de lugar en un canal lleno.
 const RECLAIM: Duration = Duration::from_secs(1);
+
+/// Mensajes de una persona que se admiten en un canal, y en cuánto tiempo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit {
+    messages: u8,
+    seconds: u8,
+}
+
+impl Default for Limit {
+    fn default() -> Self {
+        Self {
+            messages: ALLOWED as u8,
+            seconds: WINDOW.as_secs() as u8,
+        }
+    }
+}
+
+impl Limit {
+    /// `None` fuera de los márgenes.
+    pub fn new(messages: u8, seconds: u8) -> Option<Self> {
+        (MESSAGES.contains(&messages) && SECONDS.contains(&seconds))
+            .then_some(Self { messages, seconds })
+    }
+
+    pub const fn messages(self) -> u8 {
+        self.messages
+    }
+
+    pub const fn seconds(self) -> u8 {
+        self.seconds
+    }
+
+    fn window(self) -> Duration {
+        Duration::from_secs(self.seconds.into())
+    }
+
+    /// Mensajes que se conservan por persona. El margen tolera entregas desordenadas.
+    fn history(self) -> usize {
+        2 * usize::from(self.messages)
+    }
+}
 
 /// Datos de un mensaje, sin su texto.
 #[derive(Clone, Copy, Debug)]
@@ -61,14 +104,17 @@ struct Entry {
 
 #[derive(Default)]
 struct Track {
-    /// Los mensajes con mayor número, en orden y como máximo `HISTORY`.
+    /// Los mensajes con mayor número, en orden y como máximo `Limit::history`.
     recent: Vec<Entry>,
+    /// Límite con el que se midió el último. La limpieza respeta su ventana.
+    limit: Limit,
 }
 
 impl Track {
     fn expire(&mut self, now: Duration) {
+        let window = self.limit.window();
         self.recent
-            .retain(|entry| now.saturating_sub(entry.received) < WINDOW);
+            .retain(|entry| now.saturating_sub(entry.received) < window);
     }
 
     /// Anota el mensaje e indica si excede el límite. Solo cuentan los que se enviaron antes,
@@ -81,9 +127,9 @@ impl Track {
             arrival
                 .sent
                 .checked_sub(entry.arrival.sent)
-                .is_some_and(|age| age < WINDOW)
+                .is_some_and(|age| age < self.limit.window())
         });
-        let excess = previous.count() >= ALLOWED;
+        let excess = previous.count() >= self.limit.messages.into();
         self.recent.insert(
             place,
             Entry {
@@ -91,9 +137,8 @@ impl Track {
                 received: now,
             },
         );
-        if self.recent.len() > HISTORY {
-            self.recent.remove(0);
-        }
+        let extra = self.recent.len().saturating_sub(self.limit.history());
+        self.recent.drain(..extra);
         excess
     }
 }
@@ -229,6 +274,15 @@ impl<U: Copy + Eq + Hash> Channel<U> {
             active: now,
             reclaimed: None,
         }
+    }
+
+    /// Vuelve a observar desde cero. Los cupos y los números de mensajes ya contados siguen.
+    fn restart(&mut self, order: u64) {
+        self.people.clear();
+        self.counts = Counts::default();
+        self.armed = None;
+        self.created = order;
+        self.last_order = order;
     }
 
     /// Orden vigente y tiempo restante.
@@ -384,14 +438,29 @@ impl<C: Copy + Eq + Hash, U: Copy + Eq + Hash> Guard<C, U> {
     /// Deja de medir el canal y olvida sus personas y recuentos. Indica si estaba vigilado.
     /// También rechaza las órdenes anteriores que sigan en curso, aunque no lo estuviera.
     pub fn disable(&mut self, channel: C, order: u64, now: Duration) -> Result<bool, Refusal> {
-        let last_order = match (self.channels.get(&channel), self.closed.get(&channel)) {
+        if order <= self.last_order(&channel) {
+            return Err(Refusal::Stale);
+        }
+        Ok(self.close(channel, order, now))
+    }
+
+    /// El canal dejó de medirse por decisión de la administración. Rige aunque otra orden
+    /// posterior se haya adelantado, y no revive la protección si vuelve a medirse.
+    pub fn exclude(&mut self, channel: C, order: u64, now: Duration) {
+        let order = order.max(self.last_order(&channel));
+        self.close(channel, order, now);
+    }
+
+    fn last_order(&self, channel: &C) -> u64 {
+        match (self.channels.get(channel), self.closed.get(channel)) {
             (Some(state), _) => state.last_order,
             (None, Some(closed)) => closed.last_order,
             (None, None) => self.floor,
-        };
-        if order <= last_order {
-            return Err(Refusal::Stale);
         }
+    }
+
+    /// Indica si estaba vigilado. Conserva los cupos.
+    fn close(&mut self, channel: C, order: u64, now: Duration) -> bool {
         self.clean_closed(now);
         let state = self.channels.remove(&channel);
         let watched = state.is_some();
@@ -407,7 +476,32 @@ impl<C: Copy + Eq + Hash, U: Copy + Eq + Hash> Guard<C, U> {
         closed.quota.expire(now);
         self.closed.insert(channel, closed);
         self.limit_closed();
-        Ok(watched)
+        watched
+    }
+
+    /// Cambió el límite de un canal. Lo medido con el anterior no sirve para borrar, así que vuelve
+    /// a observación. Indica si estaba vigilado.
+    pub fn reconfigure(&mut self, channel: C, order: u64) -> Result<bool, Refusal> {
+        let Some(state) = self.channels.get_mut(&channel) else {
+            return Ok(false);
+        };
+        if order <= state.last_order {
+            return Err(Refusal::Stale);
+        }
+        state.restart(order);
+        Ok(true)
+    }
+
+    /// Lo mismo en todos los canales vigilados, incluidos los que recibieron una orden posterior.
+    pub fn reconfigure_all(&mut self, order: u64) {
+        for state in self.channels.values_mut() {
+            state.restart(order.max(state.last_order));
+        }
+    }
+
+    /// Canales vigilados, sin un orden definido.
+    pub fn watched(&self) -> impl Iterator<Item = C> + '_ {
+        self.channels.keys().copied()
     }
 
     pub fn watches(&self, channel: C) -> bool {
@@ -438,6 +532,7 @@ impl<C: Copy + Eq + Hash, U: Copy + Eq + Hash> Guard<C, U> {
         channel: C,
         person: U,
         arrival: Arrival,
+        limit: Limit,
         now: Duration,
     ) -> Verdict<C> {
         let Some(state) = self.channels.get_mut(&channel) else {
@@ -452,6 +547,7 @@ impl<C: Copy + Eq + Hash, U: Copy + Eq + Hash> Guard<C, U> {
             return Verdict::Ignored;
         }
         let track = state.people.entry(person).or_default();
+        track.limit = limit;
         track.expire(now);
         let excess = track.record(arrival, now);
         state.seen.insert(arrival.sequence, now);
@@ -529,6 +625,37 @@ impl<C: Copy + Eq + Hash, U: Copy + Eq + Hash> Guard<C, U> {
         }
         self.clean_closed(now);
     }
+}
+
+/// Lo que habría pasado con mensajes ya enviados.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Simulation {
+    pub messages: usize,
+    pub excess: usize,
+    /// Personas con al menos un exceso.
+    pub people: usize,
+}
+
+/// Aplica un límite a mensajes ya enviados, en cualquier orden. No cambia ningún canal.
+pub fn simulate<U: Copy + Eq + Hash>(mut sent: Vec<(U, Arrival)>, limit: Limit) -> Simulation {
+    sent.sort_unstable_by_key(|(_, arrival)| arrival.sequence);
+    sent.dedup_by_key(|(_, arrival)| arrival.sequence);
+    let mut people: HashMap<U, (Track, bool)> = HashMap::new();
+    let mut result = Simulation {
+        messages: sent.len(),
+        ..Simulation::default()
+    };
+    for (person, arrival) in sent {
+        let (track, exceeded) = people.entry(person).or_default();
+        track.limit = limit;
+        track.expire(arrival.sent);
+        if track.record(arrival, arrival.sent) {
+            result.excess += 1;
+            *exceeded = true;
+        }
+    }
+    result.people = people.values().filter(|(_, exceeded)| *exceeded).count();
+    result
 }
 
 /// Descarta las reservas que ya no cuentan.

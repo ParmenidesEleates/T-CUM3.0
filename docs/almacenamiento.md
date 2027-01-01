@@ -6,7 +6,7 @@ El bot guarda los datos de cada servidor en su [carpeta local](bienvenida.md#dó
 
 | Archivo | Contenido | Protección |
 | --- | --- | --- |
-| `ajustes-ID.json` | Canales, roles, textos, módulos en pausa y agenda | **Sin cifrar** |
+| `ajustes-ID.json` | Canales, roles, textos, módulos en pausa, agenda, límites del antispam y reglas de AutoMod del bot | **Sin cifrar** |
 | `cumples-ID.bin` | [Cumpleaños](cumpleanos.md) | Cifrado con la clave de datos |
 | `soporte-ID.bin` | [Casos de soporte](soporte.md) | Cifrado con la clave de datos |
 | `historial-ID.bin` | [Historial de moderación](historial.md) | Cifrado con la clave de datos |

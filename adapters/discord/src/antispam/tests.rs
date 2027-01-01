@@ -5,7 +5,7 @@ use crate::{
     settings::Settings,
     translate::tests::GUILD,
 };
-use bot_application::antispam::Counts;
+use bot_application::antispam::{ALLOWED, Counts};
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -16,6 +16,11 @@ const CHANNEL: ChannelId = ChannelId::new(102);
 const AUTHOR: u64 = 300;
 /// Los números de los pedidos y de los mensajes siguen el orden de Discord.
 const START: u64 = 1 << 40;
+/// Permisos de quien administra el antispam.
+const MANAGER: Permissions = Permissions::VIEW_CHANNEL
+    .union(Permissions::READ_MESSAGE_HISTORY)
+    .union(Permissions::MANAGE_MESSAGES)
+    .union(Permissions::MANAGE_GUILD);
 const DELETE: &str = "DELETE /api/v10/channels/102/messages/";
 
 /// Lo que responde Discord. Cada prueba cambia solo lo que le interesa.
@@ -70,6 +75,7 @@ impl World {
                     role("42", 0, 0),
                     role("20", 1, self.author_role.bits()),
                     role("30", 2, self.bot_role.bits()),
+                    role("40", 3, MANAGER.bits()),
                 ]);
                 guild["owner_id"] = json!(self.owner);
                 (200, guild)
@@ -80,6 +86,8 @@ impl World {
                 member["roles"] = self.author_roles.clone();
                 (200, member)
             }
+            // Quien da las órdenes.
+            ("GET", "/guilds/42/members/104") => (200, fake::member("104", "40")),
             // Otra persona, sin roles.
             ("GET", "/guilds/42/members/301") => {
                 let mut member = fake::member("301", "20");
@@ -393,14 +401,26 @@ async fn changed_meanwhile(change: impl Fn(&AntiSpam, &AtomicU64, &AtomicBool)) 
             let (mut state, now) = antispam.lock();
             let sequence = message.id.get();
             let sent = sent_at(sequence);
-            state.receive(CHANNEL, message.author.id, Arrival { sequence, sent }, now)
+            state.receive(
+                CHANNEL,
+                message.author.id,
+                Arrival { sequence, sent },
+                Limit::default(),
+                now,
+            )
         };
         let Verdict::Remove(ticket) = verdict else {
             panic!("Se esperaba un exceso");
         };
         let active = || !paused.load(Ordering::SeqCst);
         antispam
-            .remove(&discord.http, &message, GUILD, &ticket, active)
+            .remove(
+                &discord.http,
+                &message,
+                (GUILD, &Policy::default()),
+                &ticket,
+                active,
+            )
             .await
     };
     let interference = async {
@@ -617,9 +637,10 @@ async fn unexpected_data_has_no_effect() {
 #[test]
 fn the_menu_matches_what_is_accepted() {
     let menu = json!(options());
-    let names: Vec<_> = menu
-        .as_array()
-        .unwrap()
+    let (first, rest) = menu.as_array().unwrap().split_at(4);
+    let rest: Vec<_> = rest.iter().map(|action| &action["name"]).collect();
+    assert_eq!(rest, manage::ACTIONS);
+    let names: Vec<_> = first
         .iter()
         .map(|action| action["name"].as_str().unwrap())
         .collect();
@@ -753,7 +774,9 @@ fn available(antispam: &AntiSpam) -> (usize, usize) {
     for step in 0..9 {
         let sequence = sequence + step;
         let arrival = Arrival { sequence, sent };
-        if let Verdict::Remove(found) = state.receive(CHANNEL, UserId::new(999), arrival, now) {
+        if let Verdict::Remove(found) =
+            state.receive(CHANNEL, UserId::new(999), arrival, Limit::default(), now)
+        {
             ticket = Some(found);
         }
     }
@@ -825,7 +848,8 @@ async fn simultaneous_checks_share_the_last_deletion() {
         let sequence = START + 8;
         let sent = sent_at(sequence);
         let arrival = Arrival { sequence, sent };
-        let Verdict::Remove(ticket) = state.receive(CHANNEL, UserId::new(AUTHOR), arrival, now)
+        let Verdict::Remove(ticket) =
+            state.receive(CHANNEL, UserId::new(AUTHOR), arrival, Limit::default(), now)
         else {
             panic!("Se esperaba un exceso");
         };
@@ -924,4 +948,402 @@ async fn a_command_without_an_answer_from_discord_changes_nothing() {
         assert_eq!(state.report(CHANNEL, now).map(|r| r.mode), before);
     }
     drop(release);
+}
+
+/// Ajustes que se pueden guardar.
+fn saving(name: &str) -> (fake::TestDir, Store) {
+    let dir = fake::TestDir::new(name);
+    let store = Store::at(Some(&dir), GUILD).unwrap();
+    (dir, store)
+}
+
+fn number(name: &str, value: u64) -> Value {
+    json!({"type": 4, "name": name, "value": value})
+}
+
+fn pace(messages: u64, seconds: u64) -> Value {
+    json!([number("mensajes", messages), number("segundos", seconds)])
+}
+
+fn exclusion(action: &str, role: Option<&str>, channel: Option<&str>) -> Value {
+    let mut options = vec![json!({"type": 3, "name": "accion", "value": action})];
+    options.extend(role.map(|id| json!({"type": 8, "name": "rol", "value": id})));
+    options.extend(channel.map(|id| json!({"type": 7, "name": "canal", "value": id})));
+    json!(options)
+}
+
+/// Orden con un rol y un canal que Discord informó.
+fn managed(id: u64, action: &str, options: Value) -> CommandInteraction {
+    let options = json!([{"type": 1, "name": action, "options": options}]);
+    let resolved = json!({
+        "roles": {"20": role("20", 1, 0), "42": role("42", 0, 0)},
+        "channels": {"102": {"id": "102", "type": 0, "name": "canal", "permissions": "0"}}
+    });
+    let mut command = fake::command("antispam", options, resolved);
+    command.id = id.into();
+    command
+}
+
+async fn manage(
+    antispam: &AntiSpam,
+    http: &Http,
+    store: &Store,
+    (id, action, options): (u64, &str, Value),
+) -> String {
+    let command = managed(id, action, options);
+    let result = antispam.run(http, &command, GUILD, store).await;
+    result.unwrap_or_else(crate::gateway::explain)
+}
+
+async fn arrive(antispam: &AntiSpam, http: &Http, store: &Store, message: Value) {
+    let message = serde_json::from_value(message).unwrap();
+    antispam.receive(http, &message, GUILD, store).await;
+}
+
+#[tokio::test]
+async fn an_exempt_role_keeps_its_ninth_message_and_others_lose_only_the_excess() {
+    let discord = World::default().start().await;
+    let (_dir, store) = saving("r7");
+    let (antispam, _) = timed();
+    let options = exclusion("agregar", Some("20"), None);
+    let text = manage(&antispam, &discord.http, &store, (3, "excluir", options)).await;
+    assert!(text.contains("<@&20>"), "{text}");
+    {
+        let (mut state, now) = antispam.lock();
+        state.observe(CHANNEL, 4, now).unwrap();
+        state.protect(CHANNEL, 5, now).unwrap();
+    }
+    for step in 0..9 {
+        arrive(&antispam, &discord.http, &store, message(START + step)).await;
+    }
+    // Con los roles en el mensaje, ni siquiera gasta una consulta.
+    let mut known = message(START + 9);
+    known["member"] = json!({"roles": ["20"], "deaf": false, "mute": false});
+    arrive(&antispam, &discord.http, &store, known).await;
+    assert!(discord.changes().is_empty());
+    for step in 100..109 {
+        arrive(&antispam, &discord.http, &store, from("301", START + step)).await;
+    }
+    let changes = discord.changes();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert!(changes[0].starts_with(&format!("{DELETE}{} ", START + 108)));
+    let counts = counts(&antispam);
+    assert_eq!((counts.deleted, counts.kept), (1, 2));
+    assert_eq!(available(&antispam), (MAX_CHECKS - 2, MAX_ATTEMPTS - 1));
+}
+
+#[tokio::test]
+async fn a_new_limit_applies_after_observing_and_survives_a_restart() {
+    let discord = World::default().start().await;
+    let (dir, store) = saving("limite");
+    let antispam = protected();
+    fill(&antispam, &discord.http).await;
+    deliver(&antispam, &discord.http, message(START + 8)).await;
+    assert_eq!(discord.changes().len(), 1);
+    let id = START + 20;
+    let order = (id, "configurar", pace(3, 30));
+    let text = manage(&antispam, &discord.http, &store, order).await;
+    assert!(
+        text.contains("más de 3 mensajes") && text.contains("observación"),
+        "{text}"
+    );
+    assert_eq!(counts(&antispam), Counts::default());
+    for step in 30..34 {
+        arrive(&antispam, &discord.http, &store, message(START + step)).await;
+    }
+    // Solo observa. La protección anterior terminó.
+    assert_eq!(counts(&antispam).excess, 1);
+    assert!(discord.changes().is_empty());
+    // Una orden repetida o anterior no cambia nada.
+    for (id, options) in [(id, pace(4, 30)), (START, pace(4, 30))] {
+        let text = manage(
+            &antispam,
+            &discord.http,
+            &store,
+            (id, "configurar", options),
+        )
+        .await;
+        assert_eq!(text, STALE);
+    }
+    let reopened = Store::at(Some(&dir), GUILD).unwrap();
+    assert_eq!(reopened.policy().limit(CHANNEL), Limit::new(3, 30).unwrap());
+    // La vigilancia no se guarda.
+    let (fresh, _) = timed();
+    let text = manage(&fresh, &discord.http, &reopened, (id, "estado", json!([]))).await;
+    assert!(
+        text.contains("inactivo") && text.contains("más de 3 mensajes"),
+        "{text}"
+    );
+
+    let reset = (START + 40, "restablecer", json!([]));
+    let text = manage(&antispam, &discord.http, &store, reset).await;
+    assert!(text.contains("más de 8 mensajes"), "{text}");
+    assert_eq!(*store.policy(), Policy::default());
+    antispam
+        .lock()
+        .0
+        .protect(CHANNEL, START + 41, Duration::ZERO)
+        .unwrap();
+    // Los cupos anteriores siguen contando.
+    assert_eq!(available(&antispam), (MAX_CHECKS - 1, MAX_ATTEMPTS - 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_policy_change_during_the_checks_keeps_the_message() {
+    let (dir, store) = saving("cambio");
+    let (reached, arrivals) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let world = World::default();
+    let discord = online(move |method: &str, path: &str| {
+        if path == "/guilds/42/members/300" {
+            reached.send(()).unwrap();
+            tokio::task::block_in_place(|| held.lock().unwrap().recv()).unwrap();
+        }
+        world.answer(method, path)
+    })
+    .await;
+    let antispam = protected();
+    for step in 0..8 {
+        arrive(&antispam, &discord.http, &store, message(START + step)).await;
+    }
+    let change = async {
+        while arrivals.try_recv().is_err() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let policy = Policy {
+            channels: vec![ChannelId::new(999)],
+            ..Policy::default()
+        };
+        let changed = store.change(|settings| settings.antispam = policy.into());
+        changed.await.unwrap();
+        release.send(()).unwrap();
+    };
+    tokio::join!(
+        arrive(&antispam, &discord.http, &store, message(START + 8)),
+        change
+    );
+    assert!(discord.changes().is_empty());
+    assert_eq!(counts(&antispam).kept, 1);
+    assert_eq!(available(&antispam), (MAX_CHECKS - 1, MAX_ATTEMPTS));
+    drop(dir);
+}
+
+#[tokio::test]
+async fn an_excluded_channel_is_not_measured_or_protected() {
+    let discord = World::default().start().await;
+    let (_dir, store) = saving("canal");
+    let antispam = protected();
+    let options = exclusion("agregar", None, Some("102"));
+    let text = manage(&antispam, &discord.http, &store, (3, "excluir", options)).await;
+    assert!(text.contains("Dejé de medir <#102>"), "{text}");
+    assert!(!antispam.lock().0.watches(CHANNEL));
+    for (id, action, options) in [(4, "observar", json!([])), (5, "estado", json!([]))] {
+        let text = manage(&antispam, &discord.http, &store, (id, action, options)).await;
+        assert_eq!(text, SKIPPED);
+    }
+    let options = exclusion("quitar", None, Some("102"));
+    let text = manage(&antispam, &discord.http, &store, (6, "excluir", options)).await;
+    assert!(text.contains("volver a observar"), "{text}");
+    let text = manage(&antispam, &discord.http, &store, (7, "observar", json!([]))).await;
+    assert!(text.starts_with("Observación activada"), "{text}");
+}
+
+/// La exclusión se guarda y rige aunque otra orden posterior se haya adelantado. Al quitarla, nadie
+/// confirmó volver a proteger.
+#[tokio::test]
+async fn an_overtaken_exclusion_still_ends_the_protection() {
+    let discord = World::default().start().await;
+    let (_dir, store) = saving("adelantada");
+    let antispam = protected();
+    for action in ["agregar", "quitar"] {
+        // `protected` ya recibió las órdenes 1 y 2.
+        let options = exclusion(action, None, Some("102"));
+        manage(&antispam, &discord.http, &store, (1, "excluir", options)).await;
+        assert!(!antispam.lock().0.watches(CHANNEL), "{action}");
+    }
+}
+
+#[tokio::test]
+async fn a_full_list_of_limits_does_not_interrupt_the_protection() {
+    let discord = World::default().start().await;
+    let (_dir, store) = saving("lleno");
+    let limit = Limit::new(3, 30).unwrap();
+    store
+        .change(|settings| {
+            let mut policy = Policy::clone(&settings.antispam);
+            for id in 1..=50 {
+                assert!(policy.set_limit(ChannelId::new(900 + id), limit));
+            }
+            settings.antispam = policy.into();
+        })
+        .await
+        .unwrap();
+    let antispam = protected();
+    let text = manage(
+        &antispam,
+        &discord.http,
+        &store,
+        (3, "configurar", pace(3, 30)),
+    )
+    .await;
+    assert!(text.contains("Ya hay 50 canales"), "{text}");
+    let (state, now) = antispam.lock();
+    assert_ne!(state.report(CHANNEL, now).unwrap().mode, Mode::Observing);
+}
+
+#[tokio::test]
+async fn removing_an_exempt_role_returns_every_channel_to_observation() {
+    let discord = World::default().start().await;
+    let (_dir, store) = saving("rol");
+    let antispam = protected();
+    let everyone = exclusion("agregar", Some("42"), None);
+    let text = manage(&antispam, &discord.http, &store, (3, "excluir", everyone)).await;
+    assert!(text.contains("todas las personas"), "{text}");
+    for (id, action, protects) in [(4, "agregar", true), (5, "quitar", false)] {
+        let options = exclusion(action, Some("20"), None);
+        manage(&antispam, &discord.http, &store, (id, "excluir", options)).await;
+        let (state, now) = antispam.lock();
+        let mode = state.report(CHANNEL, now).unwrap().mode;
+        assert_eq!(mode != Mode::Observing, protects, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn a_simulation_only_uses_dates_and_authors() {
+    let world = World::default();
+    let discord = online(move |method: &str, path: &str| {
+        if !path.starts_with("/channels/102/messages?") {
+            return world.answer(method, path);
+        }
+        let mut sent: Vec<_> = (0..5).map(|step| message(START + step)).collect();
+        sent.push(from("301", START + 5));
+        let mut bot = message(START + 6);
+        bot["author"]["bot"] = json!(true);
+        sent.push(bot);
+        sent.reverse();
+        (200, json!(sent))
+    })
+    .await;
+    let (_dir, store) = saving("simular");
+    let (antispam, _) = timed();
+    let ask = async |options| {
+        manage(
+            &antispam,
+            &discord.http,
+            &store,
+            (START + 90, "simular", options),
+        )
+        .await
+    };
+    let text = ask(json!([])).await;
+    assert!(text.contains("Leer el historial"), "{text}");
+    let world = World {
+        bot_role: MANAGER,
+        ..World::default()
+    };
+    let discord = online(move |method: &str, path: &str| {
+        if !path.starts_with("/channels/102/messages?") {
+            return world.answer(method, path);
+        }
+        let mut sent: Vec<_> = (0..5).map(|step| message(START + step)).collect();
+        sent.push(from("301", START + 5));
+        let mut bot = message(START + 6);
+        bot["author"]["bot"] = json!(true);
+        sent.push(bot);
+        sent.reverse();
+        (200, json!(sent))
+    })
+    .await;
+    let ask = async |options| {
+        manage(
+            &antispam,
+            &discord.http,
+            &store,
+            (START + 90, "simular", options),
+        )
+        .await
+    };
+    let text = ask(json!([])).await;
+    assert!(text.contains("0 mensajes de 0 personas"), "{text}");
+    let text = ask(json!([number("mensajes", 3)])).await;
+    assert!(text.contains("Mensajes de personas · 6"), "{text}");
+    assert!(text.contains("2 mensajes de 1 personas"), "{text}");
+    assert!(!text.contains("300") && !text.contains("<@"), "{text}");
+    assert_eq!(ask(json!([number("mensajes", 2)])).await, INVALID);
+    assert!(discord.changes().is_empty());
+    assert_eq!(*store.policy(), Policy::default());
+}
+
+#[tokio::test]
+async fn the_summary_omits_channels_the_person_cannot_see() {
+    let hidden = json!([{"id": "104", "type": 1, "allow": "0", "deny": "1024"}]);
+    let channel = move |id: &str, rules: Value| {
+        json!({"id": id, "type": 0, "name": "canal", "position": 0, "guild_id": "42",
+            "permission_overwrites": rules})
+    };
+    let world = World::default();
+    let discord = online(move |method: &str, path: &str| match path {
+        "/guilds/42/channels" => {
+            let all = [channel("102", json!([])), channel("103", hidden.clone())];
+            (200, json!(all))
+        }
+        _ => world.answer(method, path),
+    })
+    .await;
+    let antispam = protected();
+    antispam
+        .lock()
+        .0
+        .observe(ChannelId::new(103), 3, Duration::ZERO)
+        .unwrap();
+    let open = store(true);
+    let text = manage(&antispam, &discord.http, &open, (4, "metricas", json!([]))).await;
+    assert!(text.contains("<#102> · protege · 8/10 s"), "{text}");
+    assert!(!text.contains("103"), "{text}");
+}
+
+#[tokio::test]
+async fn management_checks_current_permissions_the_pause_and_the_disk() {
+    let discord = World::default().start().await;
+    let antispam = protected();
+    let protects = || {
+        let (state, now) = antispam.lock();
+        state.report(CHANNEL, now).unwrap().mode != Mode::Observing
+    };
+    // Sin una carpeta de datos no hay dónde guardar.
+    let text = manage(
+        &antispam,
+        &discord.http,
+        &store(true),
+        (3, "configurar", pace(5, 5)),
+    )
+    .await;
+    assert_eq!(text, crate::settings::UNSAVED);
+    let paused = store(false);
+    for (action, options) in [
+        ("configurar", pace(5, 5)),
+        ("excluir", exclusion("agregar", Some("20"), None)),
+        ("restablecer", json!([])),
+    ] {
+        let text = manage(&antispam, &discord.http, &paused, (3, action, options)).await;
+        assert_eq!(text, PAUSED, "{action}");
+    }
+    let denied = World {
+        overwrites: json!([{"id": "104", "type": 1, "allow": "0", "deny": "8192"}]),
+        ..World::default()
+    };
+    let discord = denied.start().await;
+    let (_dir, open) = saving("permisos");
+    for (action, options) in [
+        ("configurar", pace(5, 5)),
+        ("excluir", exclusion("agregar", Some("20"), None)),
+        ("simular", json!([])),
+        ("restablecer", json!([])),
+    ] {
+        let text = manage(&antispam, &discord.http, &open, (3, action, options)).await;
+        assert!(text.contains("En este canal necesitás"), "{text}");
+    }
+    assert!(protects());
+    assert_eq!(*open.policy(), Policy::default());
 }

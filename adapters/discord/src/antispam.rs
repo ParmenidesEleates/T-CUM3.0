@@ -2,26 +2,29 @@
 //! Traducción del antispam. Solo borra el mensaje nuevo que excede el límite, y solo si puede
 //! comprobar que corresponde. No lee textos, no sanciona a nadie y no registra identificadores.
 use std::{
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
 use bot_application::{
     antispam::{
-        ALLOWED, ATTEMPT_WINDOW, Arrival, Guard, MAX_ATTEMPTS, MAX_CHANNELS, MAX_CHECKS, Mode,
-        PROTECTION, Refusal, Report, Ticket, Verdict, WINDOW,
+        ATTEMPT_WINDOW, Arrival, Guard, Limit, MAX_ATTEMPTS, MAX_CHANNELS, MAX_CHECKS, Mode,
+        PROTECTION, Refusal, Report, Ticket, Verdict,
     },
     modules::Module,
 };
 use serenity::all::{
     Channel, ChannelId, ChannelType, CommandDataOptionValue, CommandInteraction, CommandOptionType,
     CreateCommandOption, GuildChannel, GuildId, Http, Message, MessageType, PartialGuild,
-    Permissions, UserId,
+    Permissions, RoleId, UserId,
 };
 use tokio::{sync::Semaphore, time::timeout};
 
-use crate::settings::Store;
+use crate::{args::Args, settings::Store};
+use policy::Policy;
 
+mod manage;
+pub mod policy;
 #[cfg(test)]
 pub mod tests;
 
@@ -47,11 +50,12 @@ const INVALID: &str = "Revisá los datos del comando.";
 const PAUSED: &str = "La moderación quedó en pausa. No hice ningún cambio.";
 const STALE: &str = "Ya atendí ese pedido u otro posterior. No hice ningún cambio. Consultá `/antispam estado` y, si hace falta, repetilo.";
 const FULL: &str = "Ya no hay lugar para vigilar otro canal. Desactivá uno con `/antispam desactivar`. Si hace poco revisó permisos o borró mensajes, su lugar se libera en un minuto.";
+const SKIPPED: &str = "Este canal está excluido del antispam. Para volver a medirlo, usá `/antispam excluir` con la acción **Quitar**.";
 const NOT_OBSERVED: &str = "Antes de proteger, usá `/antispam observar` en este canal.";
 
 pub fn options() -> Vec<CreateCommandOption> {
     let action = |name, help| CreateCommandOption::new(CommandOptionType::SubCommand, name, help);
-    vec![
+    let mut options = vec![
         action("observar", "Medí ráfagas en este canal sin borrar nada."),
         action("estado", "Consultá el modo y los recuentos de este canal."),
         action(
@@ -70,7 +74,9 @@ pub fn options() -> Vec<CreateCommandOption> {
             "desactivar",
             "Dejá de medir este canal y borrá sus recuentos.",
         ),
-    ]
+    ];
+    options.extend(manage::options());
+    options
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,8 +110,11 @@ fn parse(command: &CommandInteraction) -> Option<Action> {
 type Clock = Box<dyn Fn() -> Duration + Send + Sync>;
 
 /// Una instancia por comunidad. Se comparte entre reconexiones y termina vacía al reiniciar.
+/// Los límites y las exclusiones se guardan aparte, con los ajustes.
 pub struct AntiSpam {
     guard: Mutex<Guard<ChannelId, UserId>>,
+    /// Impide proteger un canal mientras se guarda un cambio de sus límites.
+    changes: tokio::sync::Mutex<()>,
     /// Tiempo monotónico desde el inicio.
     clock: Clock,
     checks: Semaphore,
@@ -159,7 +168,7 @@ async fn permissions(
     http: &Http,
     (guild, channel): (&PartialGuild, &GuildChannel),
     user: UserId,
-) -> serenity::Result<Option<(Permissions, Permissions)>> {
+) -> serenity::Result<Option<(Permissions, Permissions, Vec<RoleId>)>> {
     let member = http.get_member(guild.id, user).await?;
     let everyone = serenity::all::RoleId::new(guild.id.get());
     let known = member.user.id == user
@@ -172,6 +181,7 @@ async fn permissions(
         (
             guild.member_permissions(&member),
             guild.user_permissions_in(channel, &member),
+            member.roles,
         )
     }))
 }
@@ -187,7 +197,7 @@ async fn bot_permissions(
         return Ok(None);
     };
     let own = permissions(http, (&guild, &channel), bot).await?;
-    Ok(Some(own.map(|(_, in_channel)| in_channel)))
+    Ok(Some(own.map(|(_, in_channel, _)| in_channel)))
 }
 
 /// Comprueba con datos actuales que el bot pueda borrar y que la persona no esté exenta.
@@ -196,6 +206,7 @@ async fn is_removable(
     guild: GuildId,
     channel: ChannelId,
     author: UserId,
+    policy: &Policy,
 ) -> serenity::Result<bool> {
     let Some(bot) = http.application_id().map(|id| UserId::new(id.get())) else {
         return Ok(false);
@@ -206,23 +217,29 @@ async fn is_removable(
     if author == guild.owner_id || author == bot {
         return Ok(false);
     }
-    let Some((by_role, in_channel)) = permissions(http, (&guild, &channel), author).await? else {
+    let Some((by_role, in_channel, roles)) = permissions(http, (&guild, &channel), author).await?
+    else {
         return Ok(false);
     };
-    if (by_role | in_channel).intersects(STAFF) {
+    if (by_role | in_channel).intersects(STAFF) || policy.exempts(&roles) {
         return Ok(false);
     }
     let own = permissions(http, (&guild, &channel), bot).await?;
-    Ok(own.is_some_and(|(_, own)| {
+    Ok(own.is_some_and(|(_, own, _)| {
         own.contains(Permissions::VIEW_CHANNEL | Permissions::MANAGE_MESSAGES)
     }))
 }
 
-fn describe(report: Option<Report>) -> String {
-    let limit = format!(
-        "más de {ALLOWED} mensajes de una persona en {} s",
-        WINDOW.as_secs()
-    );
+fn shown(limit: Limit) -> String {
+    format!(
+        "más de {} mensajes de una persona en {} s",
+        limit.messages(),
+        limit.seconds()
+    )
+}
+
+fn describe(report: Option<Report>, limit: Limit) -> String {
+    let limit = shown(limit);
     let Some(Report { mode, counts }) = report else {
         return format!(
             "**Antispam en este canal**\nModo · inactivo\nPara medir ráfagas de {limit}, usá `/antispam observar`."
@@ -261,6 +278,7 @@ impl AntiSpam {
     fn with_clock(clock: Clock) -> Self {
         Self {
             guard: Mutex::default(),
+            changes: tokio::sync::Mutex::default(),
             clock,
             checks: Semaphore::new(MAX_CONCURRENT),
             check_timeout: CHECK_TIMEOUT,
@@ -284,11 +302,28 @@ impl AntiSpam {
         store: &Store,
     ) -> serenity::Result<String> {
         let channel = command.channel_id;
+        if let Some((action, args)) = Args::of(command)
+            && manage::ACTIONS.contains(&action)
+        {
+            let desk = manage::Desk {
+                antispam: self,
+                http,
+                command,
+                guild,
+                store,
+            };
+            // Fuera de la pila. Consultan varios canales o cientos de mensajes.
+            return Box::pin(desk.run(action, args)).await;
+        }
         let protect = match parse(command) {
             None => return Ok(INVALID.into()),
             Some(Action::Report) => {
+                let policy = store.policy();
+                if policy.skips(channel) {
+                    return Ok(SKIPPED.into());
+                }
                 let (state, now) = self.lock();
-                return Ok(describe(state.report(channel, now)));
+                return Ok(describe(state.report(channel, now), policy.limit(channel)));
             }
             Some(Action::Disable) => {
                 let (mut state, now) = self.lock();
@@ -328,6 +363,13 @@ impl AntiSpam {
         if !store.status().modules.enabled(Module::Moderation) {
             return Ok(PAUSED.into());
         }
+        let _change = self.changes.lock().await;
+        let policy = store.policy();
+        if policy.skips(channel) {
+            return Ok(SKIPPED.into());
+        }
+        let limit = policy.limit(channel);
+        let (allowed, seconds) = (limit.messages(), limit.seconds());
         let (mut state, now) = self.lock();
         let order = command.id.get();
         let result = if protect {
@@ -338,14 +380,12 @@ impl AntiSpam {
         Ok(match result {
             Err(refusal) => refused(refusal),
             Ok(()) if protect => format!(
-                "Protección activada en este canal por {} minutos. Voy a intentar borrar solo cada mensaje nuevo que supere los {ALLOWED} de una misma persona en {} s, con un máximo de {MAX_CHECKS} consultas de permisos y {MAX_ATTEMPTS} intentos de borrado cada {} s.\nNo alcanza a bots, webhooks, hilos ni a la moderación. No silencio, expulso ni baneo. Ante una duda, conservo el mensaje.",
+                "Protección activada en este canal por {} minutos. Voy a intentar borrar solo cada mensaje nuevo que supere los {allowed} de una misma persona en {seconds} s, con un máximo de {MAX_CHECKS} consultas de permisos y {MAX_ATTEMPTS} intentos de borrado cada {} s.\nNo alcanza a bots, webhooks, hilos, roles excluidos ni a la moderación. No silencio, expulso ni baneo. Ante una duda, conservo el mensaje.",
                 PROTECTION.as_secs() / 60,
-                WINDOW.as_secs(),
                 ATTEMPT_WINDOW.as_secs(),
             ),
             Ok(()) => format!(
-                "Observación activada en este canal. Mido si una persona envía más de {ALLOWED} mensajes en {} s, sin leer textos ni borrar nada.\nPara consultar los recuentos, usá `/antispam estado`.",
-                WINDOW.as_secs()
+                "Observación activada en este canal. Mido si una persona envía más de {allowed} mensajes en {seconds} s, sin leer textos ni borrar nada.\nPara consultar los recuentos, usá `/antispam estado`."
             ),
         })
     }
@@ -353,8 +393,13 @@ impl AntiSpam {
     /// Mide un mensaje y, si excede el límite de un canal protegido, intenta borrarlo.
     /// No informa errores en el registro: una ráfaga lo llenaría.
     pub async fn receive(&self, http: &Http, message: &Message, guild: GuildId, store: &Store) {
-        let active = || store.status().modules.enabled(Module::Moderation);
-        if !is_eligible(message, guild) || !active() {
+        let policy = store.policy();
+        // Un cambio de límites o exclusiones durante las consultas deja en duda el resultado.
+        let active = || {
+            store.status().modules.enabled(Module::Moderation)
+                && Arc::ptr_eq(&policy, &store.policy())
+        };
+        if !is_eligible(message, guild) || policy.skips(message.channel_id) || !active() {
             return;
         }
         let sequence = message.id.get();
@@ -364,10 +409,19 @@ impl AntiSpam {
         };
         let verdict = {
             let (mut state, now) = self.lock();
-            state.receive(message.channel_id, message.author.id, arrival, now)
+            let limit = policy.limit(message.channel_id);
+            state.receive(message.channel_id, message.author.id, arrival, limit, now)
         };
         if let Verdict::Remove(ticket) = verdict {
-            let deleted = self.remove(http, message, guild, &ticket, active).await;
+            // Los roles que trae el mensaje alcanzan para conservarlo sin gastar una consulta.
+            let exempt = message
+                .member
+                .as_ref()
+                .is_some_and(|member| policy.exempts(&member.roles));
+            let deleted = !exempt
+                && self
+                    .remove(http, message, (guild, &policy), &ticket, active)
+                    .await;
             self.lock().0.settle(ticket, deleted);
         }
     }
@@ -377,7 +431,7 @@ impl AntiSpam {
         &self,
         http: &Http,
         message: &Message,
-        guild: GuildId,
+        (guild, policy): (GuildId, &Policy),
         ticket: &Ticket<ChannelId>,
         active: impl Fn() -> bool,
     ) -> bool {
@@ -391,7 +445,7 @@ impl AntiSpam {
         if !reserved {
             return false;
         }
-        let check = is_removable(http, guild, ticket.channel, message.author.id);
+        let check = is_removable(http, guild, ticket.channel, message.author.id, policy);
         if !matches!(timeout(self.check_timeout, check).await, Ok(Ok(true))) {
             return false;
         }

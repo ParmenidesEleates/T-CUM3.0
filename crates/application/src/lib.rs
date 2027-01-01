@@ -5,8 +5,9 @@
 use access::{Function, Granted};
 use bot_core::Diagnostics;
 pub use bot_core::{
-    Snapshot, access, activity, antispam, appeals, calendar, community, containment, diagnostics,
-    drawing, event_time, history, integrity, modules, raid, sanctions, schedule, support, warnings,
+    Snapshot, access, activity, antispam, appeals, automod, calendar, community, containment,
+    diagnostics, drawing, event_time, history, integrity, modules, raid, sanctions, schedule,
+    support, warnings,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
@@ -74,6 +75,10 @@ pub enum Operation {
     AntiRaid(Containment),
     /// Inventario del servidor y sus cambios. Nombra canales que no todas las personas ven.
     Integrity,
+    /// Borrar un conjunto de mensajes que la persona revisó antes.
+    Purge,
+    /// Reglas nativas de moderación automática.
+    AutoMod(Containment),
 }
 
 impl Operation {
@@ -85,7 +90,9 @@ impl Operation {
             | Self::ReviewWarnings
             | Self::Penalties(PenaltyAction::Create)
             | Self::Channels(Containment::Start)
-            | Self::AntiRaid(Containment::Start) => Some(Module::Moderation),
+            | Self::AntiRaid(Containment::Start)
+            | Self::Purge
+            | Self::AutoMod(Containment::Start) => Some(Module::Moderation),
             Self::Configure(Setting::Notices) => Some(Module::Notices),
             Self::Configure(Setting::Roles) | Self::ChooseRole => Some(Module::Roles),
             Self::Community(action) => Some(action.module()),
@@ -117,6 +124,8 @@ impl Operation {
             | Self::Channels(Containment::Manage)
             | Self::AntiRaid(Containment::Manage)
             | Self::Integrity
+            // Las reglas nativas siguen activas durante una pausa. Hay que poder apagarlas.
+            | Self::AutoMod(Containment::Manage)
             // Durante una pausa hay que poder revisar y cancelar lo pendiente.
             | Self::Schedule(ScheduleAction::Agenda)
             // La recepción se pausa desde /soporte, sin impedir leer ni borrar.
@@ -216,7 +225,9 @@ impl Capabilities {
             | Operation::Support(Scope::Staff) => self.manage_community,
             Operation::ManageAccess | Operation::Integrity => self.administer,
             Operation::Channels(_) => self.manage_channels,
-            Operation::AntiRaid(Containment::Manage) => self.manage_community,
+            Operation::AntiRaid(Containment::Manage) | Operation::AutoMod(_) => {
+                self.manage_community
+            }
             Operation::AntiRaid(Containment::Start) => {
                 self.manage_community && self.manage_channels
             }
@@ -228,7 +239,9 @@ impl Capabilities {
             Operation::Moderate(Moderation::Timeout) => self.timeout_members,
             Operation::Moderate(Moderation::Kick) => self.kick_members,
             Operation::Moderate(Moderation::Ban) | Operation::Penalties(_) => self.ban_members,
-            Operation::Moderate(Moderation::ManageMessages) => self.manage_messages,
+            Operation::Moderate(Moderation::ManageMessages) | Operation::Purge => {
+                self.manage_messages
+            }
         }
     }
 }
@@ -350,7 +363,9 @@ impl Application {
             | Operation::Penalties(_)
             | Operation::Channels(_)
             | Operation::AntiRaid(_)
-            | Operation::Integrity => Reply::Authorized,
+            | Operation::Integrity
+            | Operation::Purge
+            | Operation::AutoMod(_) => Reply::Authorized,
         }
     }
 }
@@ -384,7 +399,10 @@ mod tests {
         administer: true,
     };
 
-    const OPERATIONS: [Operation; 47] = [
+    const OPERATIONS: [Operation; 50] = [
+        Purge,
+        AutoMod(Containment::Start),
+        AutoMod(Containment::Manage),
         Channels(Containment::Start),
         Channels(Containment::Manage),
         AntiRaid(Containment::Start),
@@ -703,6 +721,8 @@ mod tests {
                     Penalties(PenaltyAction::Create),
                     Channels(Containment::Start),
                     AntiRaid(Containment::Start),
+                    Purge,
+                    AutoMod(Containment::Start),
                     Moderate(Moderation::Timeout),
                     Moderate(Moderation::Kick),
                     Moderate(Moderation::Ban),

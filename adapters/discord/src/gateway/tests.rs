@@ -48,6 +48,8 @@ fn configured(auto_role: u64) -> Settings {
         farewell: notice("Chau {persona}"),
         auto_role: Some(RoleId::new(auto_role)),
         birthdays: None,
+        antispam: Default::default(),
+        automod: Default::default(),
     }
 }
 
@@ -802,6 +804,7 @@ async fn every_help_page_follows_the_current_permissions_and_pauses() {
         "banear",
         "desbanear",
         "limpiar",
+        "purga",
     ];
     let shows_paused = |text: &str| listed(text).iter().any(|name| paused.contains(name));
 
@@ -919,6 +922,8 @@ async fn long_settings_keep_headings_warning_and_source() {
                 offset: -3,
                 greeted: None,
             }),
+            antispam: Default::default(),
+            automod: Default::default(),
         });
         let answer = edited(&gateway, "ajustes", json!({})).await;
         assert!(answer.encode_utf16().count() <= LIMIT, "{answer}");
@@ -2094,6 +2099,8 @@ async fn expired_messages_are_removed_without_a_session() {
         antispam: Arc::new(antispam),
         warnings: Arc::default(),
         watch: Arc::default(),
+        purges: Arc::default(),
+        rules: Arc::default(),
     };
     arm(&safety.antispam);
     fill(&safety.antispam, &discord.http).await;
@@ -2461,6 +2468,30 @@ async fn containment_needs_public_storage_and_the_callers_permissions() {
     assert!(gateway.features().containment);
     gateway.mode = Mode::Private(UserId::new(104));
     assert!(!gateway.features().containment);
+    for (name, option, allowed, _) in commands {
+        let text = request_as(&gateway, name, allowed, action(option, json!([]))).await;
+        assert!(text.contains(PRIVATE_DATA), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn purges_and_native_rules_need_the_public_mode_and_their_permissions() {
+    let mut gateway = gateway(10);
+    let commands = [
+        ("purga", "ejecutar", "8192", "32"),
+        ("automod", "listar", "32", "8192"),
+    ];
+    for (name, option, allowed, denied) in commands {
+        let options = action(option, json!([]));
+        let refusal = request_as(&gateway, name, denied, options.clone()).await;
+        assert!(refusal.contains(REFUSED), "{refusal}");
+        let text = request_as(&gateway, name, allowed, options).await;
+        assert!(
+            !text.contains(REFUSED) && !text.contains(PRIVATE_DATA),
+            "{text}"
+        );
+    }
+    gateway.mode = Mode::Private(UserId::new(104));
     for (name, option, allowed, _) in commands {
         let text = request_as(&gateway, name, allowed, action(option, json!([]))).await;
         assert!(text.contains(PRIVATE_DATA), "{text}");

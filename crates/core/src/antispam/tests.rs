@@ -25,7 +25,13 @@ fn protected() -> Sample {
 /// Un mensaje que llega en el momento en que se envió.
 fn send(guard: &mut Sample, person: u32, sequence: u64, at: u64) -> Verdict<u8> {
     let sent = ms(at);
-    guard.receive(CHANNEL, person, Arrival { sequence, sent }, ms(at))
+    guard.receive(
+        CHANNEL,
+        person,
+        Arrival { sequence, sent },
+        Limit::default(),
+        ms(at),
+    )
 }
 
 fn fill(guard: &mut Sample, person: u32, first: u64, at: u64) {
@@ -74,11 +80,11 @@ fn only_the_message_over_the_limit_can_be_removed() {
         sent: ms(9_999),
     };
     assert_eq!(
-        guard.receive(2, PERSON, arrival, ms(9_999)),
+        guard.receive(2, PERSON, arrival, Limit::default(), ms(9_999)),
         Verdict::Counted
     );
     assert_eq!(
-        guard.receive(3, PERSON, arrival, ms(9_999)),
+        guard.receive(3, PERSON, arrival, Limit::default(), ms(9_999)),
         Verdict::Ignored
     );
 }
@@ -137,7 +143,7 @@ fn messages_delivered_together_after_an_outage_are_not_a_burst() {
             sequence: 10 + step,
             sent: ms(step * 5_000),
         };
-        let verdict = guard.receive(CHANNEL, PERSON, arrival, ms(200_000));
+        let verdict = guard.receive(CHANNEL, PERSON, arrival, Limit::default(), ms(200_000));
         assert_eq!(verdict, Verdict::Counted);
     }
 }
@@ -261,7 +267,7 @@ fn a_crowd_does_not_grow_the_memory_or_lose_whoever_was_measured() {
         send(&mut guard, 9_999, sequence, 10_000);
     }
     let track = &guard.channels[&CHANNEL].people[&9_999];
-    assert_eq!(track.recent.len(), HISTORY);
+    assert_eq!(track.recent.len(), 2 * ALLOWED);
 }
 
 #[test]
@@ -276,7 +282,7 @@ fn channels_are_limited_and_only_idle_ones_give_up_their_place() {
         sequence: 5,
         sent: later,
     };
-    guard.receive(3, PERSON, arrival, later);
+    guard.receive(3, PERSON, arrival, Limit::default(), later);
     guard.protect(4, 2, later).unwrap();
     guard.observe(200, 3, IDLE).unwrap();
     let mut kept: Vec<_> = guard.channels.keys().copied().collect();
@@ -303,7 +309,7 @@ fn identities_are_forgotten_on_departure_and_cleanup() {
 fn deliver(guard: &mut Sample, sequence: u64, sent: u64, received: u64) -> Verdict<u8> {
     let sent = ms(sent);
     let arrival = Arrival { sequence, sent };
-    guard.receive(CHANNEL, PERSON, arrival, ms(received))
+    guard.receive(CHANNEL, PERSON, arrival, Limit::default(), ms(received))
 }
 
 #[test]
@@ -463,7 +469,9 @@ fn a_closed_channel_with_recent_attempts_keeps_its_place() {
         for sequence in armed + 1..armed + 10 {
             let sent = ms(0);
             let arrival = Arrival { sequence, sent };
-            if let Verdict::Remove(ticket) = guard.receive(channel, PERSON, arrival, sent) {
+            if let Verdict::Remove(ticket) =
+                guard.receive(channel, PERSON, arrival, Limit::default(), sent)
+            {
                 // Alcanza con una consulta, aunque no se haya intentado borrar.
                 assert!(guard.reserve_check(&ticket, sent));
             }
@@ -578,4 +586,126 @@ fn counted_messages_are_remembered_without_people_and_within_a_limit() {
     for sequence in [100, 109, 110, 99 + total] {
         assert_eq!(send(&mut guard, 9, sequence, 0), Verdict::Ignored);
     }
+}
+
+fn limit(messages: u8, seconds: u8) -> Limit {
+    Limit::new(messages, seconds).unwrap()
+}
+
+#[test]
+fn a_limit_stays_within_its_margins_and_starts_with_the_known_values() {
+    assert_eq!(Limit::default(), limit(8, 10));
+    assert_eq!(
+        (usize::from(Limit::default().messages()), WINDOW),
+        (ALLOWED, Limit::default().window())
+    );
+    for (messages, seconds) in [(2, 10), (21, 10), (8, 4), (8, 61), (0, 0)] {
+        assert_eq!(Limit::new(messages, seconds), None);
+    }
+    // Una repetición se reconoce durante toda la ventana más larga.
+    assert!(Duration::from_secs((*SECONDS.end()).into()) <= SEEN_FOR);
+}
+
+#[test]
+fn each_channel_uses_its_own_limit() {
+    for (messages, seconds) in [(3, 5), (20, 60)] {
+        let own = limit(messages, seconds);
+        let mut guard = protected();
+        let mut send = |sequence: u64, at: u64| {
+            let sent = ms(at);
+            let arrival = Arrival { sequence, sent };
+            guard.receive(CHANNEL, PERSON, arrival, own, ms(at))
+        };
+        let last = 10 + u64::from(messages);
+        for sequence in 10..last {
+            assert_eq!(send(sequence, 0), Verdict::Counted);
+        }
+        let end = u64::from(seconds) * 1000;
+        assert!(matches!(send(last, end - 1), Verdict::Remove(_)));
+        // Solo queda en la ventana el que se acaba de medir.
+        assert_eq!(send(last + 1, end), Verdict::Counted);
+    }
+}
+
+#[test]
+fn a_new_limit_returns_to_observation_and_keeps_the_quotas() {
+    let mut guard = protected();
+    let ticket = pending(&mut guard);
+    for _ in 0..MAX_ATTEMPTS {
+        assert!(guard.reserve_check(&ticket, ms(0)));
+        assert!(guard.reserve_deletion(&ticket, ms(0)));
+    }
+    assert_eq!(guard.reconfigure(CHANNEL, 2), Err(Refusal::Stale));
+    assert!(guard.is_valid(&ticket, ms(0)));
+    assert_eq!(guard.reconfigure(CHANNEL, 50), Ok(true));
+    assert!(!guard.is_valid(&ticket, ms(0)));
+    guard.settle(ticket, true);
+    let report = guard.report(CHANNEL, ms(0)).unwrap();
+    assert_eq!(
+        (report.mode, report.counts),
+        (Mode::Observing, Counts::default())
+    );
+    assert_eq!(guard.people(CHANNEL), 0);
+    // Un mensaje ya contado sigue sin contarse dos veces.
+    assert_eq!(send(&mut guard, PERSON, 18, 0), Verdict::Ignored);
+    guard.protect(CHANNEL, 51, ms(0)).unwrap();
+    fill(&mut guard, PERSON, 100, 0);
+    let Verdict::Remove(ticket) = send(&mut guard, PERSON, 108, 0) else {
+        panic!("Se esperaba un exceso");
+    };
+    assert!(!guard.reserve_check(&ticket, ms(0)));
+    assert!(!guard.reserve_deletion(&ticket, ms(0)));
+    assert_eq!(guard.reconfigure(9, 60), Ok(false));
+}
+
+#[test]
+fn a_general_change_also_reaches_channels_with_a_later_order() {
+    let mut guard = protected();
+    guard.observe(2, 3, ms(0)).unwrap();
+    guard.protect(2, 80, ms(0)).unwrap();
+    guard.reconfigure_all(50);
+    let mut watched: Vec<_> = guard.watched().collect();
+    watched.sort_unstable();
+    assert_eq!(watched, [CHANNEL, 2]);
+    for channel in watched {
+        assert_eq!(guard.report(channel, ms(0)).unwrap().mode, Mode::Observing);
+    }
+    assert_eq!(guard.protect(CHANNEL, 50, ms(0)), Err(Refusal::Stale));
+    assert_eq!(guard.protect(2, 80, ms(0)), Err(Refusal::Stale));
+    assert_eq!(guard.protect(2, 81, ms(0)), Ok(()));
+}
+
+#[test]
+fn a_simulation_counts_like_the_guard_and_ignores_the_order() {
+    let mut sent = Vec::new();
+    let mut guard = observed();
+    for step in 0..40_u64 {
+        let person = (step % 3) as u32;
+        // La persona 0 escribe mucho más seguido que las otras.
+        let at = if person == 0 { step * 300 } else { step * 4000 };
+        sent.push((person, at));
+    }
+    sent.sort_by_key(|(_, at)| *at);
+    let sent: Vec<_> = sent
+        .into_iter()
+        .zip(10..)
+        .map(|((person, at), sequence)| {
+            let sent = ms(at);
+            (person, Arrival { sequence, sent })
+        })
+        .collect();
+    for (person, arrival) in &sent {
+        guard.receive(CHANNEL, *person, *arrival, Limit::default(), arrival.sent);
+    }
+    let expected = simulate(sent.clone(), Limit::default());
+    assert_eq!(expected.excess as u64, counts(&guard).excess);
+    assert!(expected.excess > 0);
+    assert_eq!((expected.messages, expected.people), (40, 1));
+    let mut mixed: Vec<_> = sent.iter().rev().copied().collect();
+    mixed.push(sent[3]);
+    assert_eq!(simulate(mixed, Limit::default()), expected);
+    assert_eq!(
+        simulate(Vec::<(u32, _)>::new(), Limit::default()),
+        Simulation::default()
+    );
 }

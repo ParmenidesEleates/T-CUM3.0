@@ -1,8 +1,8 @@
 # Política de privacidad de T-CUM3.0
 
-Versión 0.11.0 · [Términos de servicio](TERMS.md) · [Política de la versión 0.10.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.10.0/PRIVACY.md)
+Versión 0.12.0 · [Términos de servicio](TERMS.md) · [Política de la versión 0.11.0](https://github.com/ParmenidesEleates/T-CUM3.0/blob/v0.11.0/PRIVACY.md)
 
-La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.11.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
+La administración del servidor de Discord donde usás T-CUM3.0 gestiona su propia instalación. Esta política describe la versión 0.12.0 del [proyecto](https://github.com/ParmenidesEleates/T-CUM3.0) y sus [módulos](docs/modulos.md). Si usás una copia modificada, consultá la política de quien la opera.
 
 ## Qué datos recibe el bot
 
@@ -15,6 +15,9 @@ Cuando ejecutás un comando o presionás un botón del bot, [Discord envía una 
 | Página de ayuda o fecha, hora y desplazamiento UTC que indicás en las consultas de horarios | Preparar la respuesta privada. El bot no guarda esos parámetros ni programa avisos. |
 | Persona elegida en un comando de moderación, sus roles y el motivo | Comprobar la jerarquía de roles y pedir la acción a Discord. |
 | Lista de hasta 100 mensajes recientes del canal al usar `/limpiar` | Elegir qué mensajes borrar según su fecha, su autor y si están fijados. El bot no usa el contenido. |
+| Lista de hasta 500 mensajes recientes del canal al usar `/purga` | Mostrar qué se borraría según el autor, la fecha y si son de bots. Los filtros de enlaces y adjuntos miran el contenido en memoria durante la orden y solo si la administración activó ese acceso en Discord. No se guarda ni se registra. |
+| Hora y autor de hasta 500 mensajes recientes del canal al usar `/antispam simular` | Contar cuántos superarían un límite. La respuesta no nombra a nadie y el bot no conserva la lista. |
+| Frase escrita en `/automod probar` | Compararla con las reglas del bot y responder en privado. No se publica ni se guarda. |
 | Avisos de Discord cuando alguien entra, sale o cambia su perfil en el servidor, con sus datos de perfil y roles | Publicar la bienvenida o la despedida y dar el rol automático, si la administración los activó. Al recibir una salida se retiran los datos de cumpleaños, soporte, accesos delegados, borradores, advertencias y seguimiento de ráfagas de esa persona. |
 | Función, canal y rol elegidos en `/diagnostico`, tus roles y los del bot, y los permisos del servidor y del canal | Explicar por qué falla una función. El bot consulta estos datos en el momento, responde en privado y no los guarda. |
 | Cuenta, rol o canal elegido en `/info` | Mostrar en privado datos que Discord envía con el pedido o que el bot consulta en el momento. No los guarda. |
@@ -29,17 +32,21 @@ Cuando ejecutás un comando o presionás un botón del bot, [Discord envía una 
 | Texto, canal, identificador de la interacción y horario de un recordatorio | Guardar un aviso pendiente, consultarlo, cancelarlo o publicarlo en el canal elegido. |
 | Identificador del titular, números de caso y de mensajes, textos, horarios, estado y si respondió el titular o el equipo de soporte | Atender consultas en privado y evitar respuestas duplicadas. |
 
-En modo servidor, el Gateway recibe eventos de mensajes incluso cuando el antispam está apagado. El filtro descarta los eventos de canales sin vigilancia. No solicita acceso al contenido de los mensajes. Tampoco analiza textos ni construye un historial de conversaciones. El bot no vende datos ni los utiliza para publicidad o entrenamiento de IA.
+En modo servidor, el Gateway recibe eventos de mensajes incluso cuando el antispam está apagado. El filtro descarta los eventos de canales sin vigilancia. No solicita acceso al contenido de los mensajes al conectarse. Fuera de los filtros de `/purga` que se describen arriba, no analiza textos. Tampoco construye un historial de conversaciones. El bot no vende datos ni los utiliza para publicidad o entrenamiento de IA.
 
 ## Conservación y acceso
 
-**Antispam.** En los canales vigilados, el bot compara identificadores de cuenta y de mensaje y horarios de envío y recepción para detectar ráfagas en diez segundos. Guarda esos datos de hasta 16 mensajes por persona en cada canal. Una limpieza que se ejecuta cada minuto olvida tu cuenta cuando pasaron diez segundos desde tu último mensaje medido. También la olvida al recibir el aviso de tu salida.
+**Antispam.** En los canales vigilados, el bot compara identificadores de cuenta y de mensaje y horarios de envío y recepción para detectar ráfagas en diez segundos, o en el plazo que elija la administración, de 5 a 60 segundos. Guarda esos datos de hasta el doble de los mensajes admitidos por persona en cada canal: 16 con el límite inicial y 40 como máximo. Una limpieza que se ejecuta cada minuto olvida tu cuenta cuando pasó ese plazo desde tu último mensaje medido. También la olvida al recibir el aviso de tu salida.
 
 Para no contar dos veces un mensaje, el bot guarda durante 60 segundos su número y el momento en que lo recibió, sin anotar quién lo escribió. Discord sí podría relacionar ese número con su autor. Los números se retiran en la limpieza siguiente, normalmente antes de que pasen dos minutos, y hay un máximo de 4096 por canal. Salir del servidor no adelanta ese borrado. Después queda un solo número de mensaje como referencia por canal, hasta que el bot deja de vigilarlo o se reinicia.
 
 Mientras vigila un canal, el bot también conserva los recuentos y los identificadores de las órdenes que lo configuraron. Durante la protección puede consultar roles y permisos y pedirle a Discord que borre el mensaje que supera el límite. Los informes del canal muestran cifras agregadas.
 
 Desactivar el filtro elimina el seguimiento de personas, los números de mensajes y los recuentos del canal. Para impedir que una orden repetida reactive el filtro o que se renueven sus límites, el bot conserva el identificador del canal, el de la última orden y los horarios de hasta 40 consultas de permisos y 20 intentos de borrado recientes. El registro vence al minuto y se retira en la siguiente limpieza, normalmente antes de que pasen dos minutos. Puede quedar el número de orden más alto, sin asociarlo al canal, hasta que se reinicie el proceso.
+
+**Purgas.** La vista previa relaciona en memoria tu cuenta y el canal con los identificadores de los mensajes elegidos y, si filtraste por persona, el de esa cuenta. Solo se puede confirmar durante dos minutos. Se retira al usarla, al recibir el aviso de tu salida o en la limpieza que se ejecuta cada minuto.
+
+**Reglas de AutoMod.** La administración puede pedirle al bot que cree [reglas nativas de Discord](docs/reglas.md#reglas-de-automod). Discord revisa los mensajes y, cuando uno coincide, publica su texto y su autor en un canal del equipo. Quienes ven ese canal pueden leer el aviso, que queda ahí hasta que alguien lo borre. El bot no recibe esos eventos ni guarda los mensajes. Del aviso publicado en el canal solo se entera de que hay un mensaje, sin su contenido. Conserva las reglas que creó, con sus palabras y los canales y roles exentos. Las reglas activas siguen funcionando aunque el bot esté en pausa o apagado. Una consulta de diferencias se asocia a la cuenta que la pidió durante dos minutos.
 
 **Advertencias.** El bot relaciona el identificador de la cuenta con un número de advertencia, un motivo predefinido y el momento del registro. Podés consultar las tuyas con `/mis-avisos`. El personal autorizado con jerarquía suficiente puede consultarlas y retirarlas. Vencen a las 24 horas. También se quitan al detectar tu salida o al reiniciar. Si el bot no recibe el aviso de salida, pueden seguir vigentes hasta que compruebe tu ausencia o venzan.
 
@@ -73,7 +80,7 @@ El bot procesa cada interacción en memoria mientras la atiende. Mantiene los co
 
 La administración controla el equipo y la configuración local. Si opta por recordarlos, el lanzador de Windows guarda el ID del servidor y el token cifrado del bot en un archivo local hasta que la administración lo elimine o reemplace. En Linux, el instalador guarda el ID y el token cifrado con una clave del equipo hasta que se desinstala el bot. La [guía de instalación](docs/discord.md) explica cómo borrarlo. Nunca tenés que enviar tu contraseña ni un token personal para usar el bot.
 
-El bot guarda en un archivo local los canales, roles, textos y módulos en pausa que configura la administración, junto con el identificador del servidor. Los mensajes de bienvenida mencionan a la persona y los de despedida muestran su nombre de usuario. Esos mensajes, las encuestas, los resultados de sorteos y los recordatorios publicados pueden seguir visibles en el canal aunque se pause el módulo.
+El bot guarda en un archivo local los canales, roles, textos, módulos en pausa, límites del antispam y reglas de AutoMod que configura la administración, junto con el identificador del servidor. Los mensajes de bienvenida mencionan a la persona y los de despedida muestran su nombre de usuario. Esos mensajes, las encuestas, los resultados de sorteos y los recordatorios publicados pueden seguir visibles en el canal aunque se pause el módulo.
 
 La agenda se guarda sin cifrar en el archivo de ajustes. Quienes tienen acceso al archivo pueden leer los avisos. En Discord, quienes pueden gestionar el servidor y usar los comandos en el canal pueden consultar y cancelar los pendientes de ese canal. El bot borra el aviso al cancelar o antes de intentar publicarlo. Si pasó más de una hora desde el horario previsto, lo elimina en la próxima revisión, incluso si el módulo está en pausa. Si el bot está apagado o falla el disco, el borrado puede demorarse hasta que el bot vuelva a funcionar y pueda guardar los cambios. Evitá incluir información sensible.
 

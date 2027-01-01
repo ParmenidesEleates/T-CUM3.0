@@ -122,6 +122,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("antiraid", guild),
         ("antispam", Some("8224")),
         ("apelacion", None),
+        ("automod", guild),
         ("ayuda", None),
         ("banear", Some("4")),
         ("bienvenida", guild),
@@ -155,6 +156,7 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("ping", None),
         ("privacidad", None),
         ("proteccion", guild),
+        ("purga", Some("8192")),
         ("recordatorio", guild),
         ("registro", guild),
         ("rol-automatico", Some("268435456")),
@@ -217,6 +219,8 @@ fn only_actions_with_data_accept_options() {
         ("canal", true),
         ("antiraid", true),
         ("integridad", true),
+        ("purga", true),
+        ("automod", true),
     ] {
         let mut input = payload(name);
         input["data"]["options"] = json!([{"name": "extra", "type": 3, "value": "abc"}]);
@@ -419,6 +423,7 @@ fn help_lists_what_each_person_can_run() {
     ];
     let manager = [
         "antiraid",
+        "automod",
         "configurar",
         "registro",
         "diagnostico",
@@ -439,7 +444,7 @@ fn help_lists_what_each_person_can_run() {
     for (permissions, extra) in [
         (Value::Null, &[][..]),
         (json!("0"), &[]),
-        (json!("8192"), &["limpiar"]),
+        (json!("8192"), &["limpiar", "purga"]),
         (json!("16"), &["canal"]),
         (
             json!("1099511627776"),
@@ -674,6 +679,8 @@ fn help_without_storage_keeps_only_what_works() {
                 "proteccion",
                 "encuesta",
                 "sorteo",
+                // Consultar, probar y apagar no necesitan guardar.
+                "automod",
             ],
             true,
         ),
@@ -806,6 +813,8 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         "canal",
         "antiraid",
         "integridad",
+        // Las reglas nativas siguen activas y hay que poder apagarlas.
+        "automod",
     ];
     let mut modules = Modules::ALL_ENABLED;
     for module in Module::ALL {
@@ -917,6 +926,24 @@ fn containment_checks_the_action_and_community_before_dispatch() {
                 "comparar",
             ],
         ),
+        (
+            "automod",
+            &["regla", "excepcion", "activar"],
+            &["listar", "probar", "desactivar", "sincronizar"],
+        ),
+        (
+            "purga",
+            &[
+                "prever",
+                "bots",
+                "enlaces",
+                "adjuntos",
+                "autor",
+                "intervalo",
+                "ejecutar",
+            ],
+            &[],
+        ),
     ] {
         let mut all = definitions().map(|definition| serde_json::to_value(definition).unwrap());
         let definition = all.find(|entry| entry["name"] == name).unwrap();
@@ -956,6 +983,35 @@ fn containment_checks_the_action_and_community_before_dispatch() {
             Operation::AntiRaid(Containment::Start)
         );
     }
+    // Resolver las diferencias cambia reglas. Compararlas, no.
+    let mut input = payload("automod");
+    let choice = json!([{"name":"accion","type":3,"value":"adoptar"}]);
+    input["data"]["options"] = json!([{"name":"sincronizar","type":1,"options":choice}]);
+    assert_eq!(
+        translate(input).unwrap().0,
+        Operation::AutoMod(Containment::Start)
+    );
+}
+
+#[test]
+fn a_pause_says_that_native_rules_keep_working() {
+    let app = Application::default();
+    let mut paused = Modules::ALL_ENABLED;
+    paused.set(Module::Moderation, false);
+    let mode = Mode::Public("https://example.org/source.zip".parse().unwrap());
+    let ask = |name: &str, action: &str, permissions: &str| {
+        let mut input = payload(name);
+        input["member"]["permissions"] = json!(permissions);
+        input["data"]["options"] = json!([{"name": action, "type": 1, "options": []}]);
+        content(&app, input, paused, &mode, &COMPLETE)
+    };
+    let text = ask("automod", "activar", "32");
+    assert!(text.contains("siguen funcionando en Discord"), "{text}");
+    assert!(text.contains("`/automod desactivar`"), "{text}");
+    let text = ask("automod", "activar", "0");
+    assert!(!text.contains("siguen funcionando"), "{text}");
+    let text = ask("purga", "ejecutar", "8192");
+    assert!(text.contains(PAUSED) && !text.contains("AutoMod"), "{text}");
 }
 
 #[test]

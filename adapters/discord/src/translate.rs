@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
-    Mode, access_admin, admin, antiraid, antispam, appeals, birthdays, channels, community,
-    configure, diagnostics, draft, drawing, event_time, info, inventory, moderation, privacy,
-    record, reminders, sanctions, tickets, warnings,
+    Mode, access_admin, admin, antiraid, antispam, appeals, automod, birthdays, channels,
+    community, configure, diagnostics, draft, drawing, event_time, info, inventory, moderation,
+    privacy, purge, record, reminders, sanctions, tickets, warnings,
 };
 use bot_application::{
     Capabilities, Containment, Denial, Moderation, Operation, PenaltyAction, Reply, Setting,
@@ -168,6 +168,19 @@ const COMMANDS: &[Command] = &[
         description: "Vigilá los cambios de roles, canales, bots y webhooks.",
         operation: Operation::Integrity,
         needs: Needs::Containment,
+    },
+    Command {
+        name: "purga",
+        description: "Buscá mensajes con filtros, revisalos y borralos.",
+        operation: Operation::Purge,
+        needs: Needs::PublicGateway,
+    },
+    Command {
+        name: "automod",
+        description: "Creá, probá y activá reglas nativas de Discord.",
+        // Consultar y apagar siguen durante una pausa. `request` distingue lo demás.
+        operation: Operation::AutoMod(Containment::Manage),
+        needs: Needs::PublicGateway,
     },
     Command {
         name: "silenciar",
@@ -338,7 +351,10 @@ pub fn required(operation: Operation) -> Option<Permissions> {
         Operation::Penalties(_) => Some(permission(Moderation::Ban)),
         Operation::ManageAccess | Operation::Integrity => Some(Permissions::ADMINISTRATOR),
         Operation::Channels(_) => Some(Permissions::MANAGE_CHANNELS),
-        Operation::AntiRaid(Containment::Manage) => Some(Permissions::MANAGE_GUILD),
+        Operation::AntiRaid(Containment::Manage) | Operation::AutoMod(_) => {
+            Some(Permissions::MANAGE_GUILD)
+        }
+        Operation::Purge => Some(permission(Moderation::ManageMessages)),
         Operation::AntiRaid(Containment::Start) => {
             Some(Permissions::MANAGE_GUILD | Permissions::MANAGE_CHANNELS)
         }
@@ -412,6 +428,8 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
                 Operation::Channels(_) => channels::options(),
                 Operation::AntiRaid(_) => antiraid::options(),
                 Operation::Integrity => inventory::options(),
+                Operation::Purge => purge::options(),
+                Operation::AutoMod(_) => automod::options(),
                 _ => Vec::new(),
             });
         match required(command.operation) {
@@ -462,6 +480,8 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             | Operation::Channels(_)
             | Operation::AntiRaid(_)
             | Operation::Integrity
+            | Operation::Purge
+            | Operation::AutoMod(_)
     ) && !command.data.options.is_empty()
     {
         return None;
@@ -481,6 +501,7 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
         match spec.operation {
             Operation::Channels(_) => Operation::Channels(containment(command)),
             Operation::AntiRaid(_) => Operation::AntiRaid(containment(command)),
+            Operation::AutoMod(_) => Operation::AutoMod(containment(command)),
             operation => operation,
         }
     };
@@ -508,12 +529,17 @@ fn containment(command: &CommandInteraction) -> Containment {
     if command.data.options.is_empty() {
         return Containment::Manage;
     }
-    let Some((action, _)) = crate::args::Args::of(command) else {
+    let Some((action, mut args)) = crate::args::Args::of(command) else {
         return Containment::Start;
     };
     match (command.data.name.as_str(), action) {
         ("canal", "desbloquear" | "reabrir" | "revisar")
         | ("antiraid", "observar" | "umbrales" | "alertas" | "estado" | "levantar") => {
+            Containment::Manage
+        }
+        ("automod", "listar" | "probar" | "desactivar") => Containment::Manage,
+        // Comparar no cambia nada. Elegir qué versión vale, sí.
+        ("automod", "sincronizar") if args.text("accion").is_none() && args.finish().is_some() => {
             Containment::Manage
         }
         _ => Containment::Start,
@@ -698,6 +724,9 @@ pub fn response(
         },
         // El Gateway ejecuta la acción. El modo HTTP no tiene el token necesario.
         Reply::Authorized => TOKENLESS.into(),
+        Reply::Denied(Denial::Paused(_)) if command.data.name == "automod" => {
+            format!("{PAUSED}\n{}", automod::STILL_ACTIVE)
+        }
         Reply::Denied(denial) => return refusal(denial, mode),
     };
     let mut content = with_footer(content, mode);
