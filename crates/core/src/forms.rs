@@ -45,7 +45,7 @@ pub struct Reply {
 #[derive(Clone, Eq, PartialEq)]
 pub struct Form {
     /// Nunca se reutiliza.
-    pub id: u32,
+    pub id: u64,
     /// Cambia con cada edición. Un envío tiene que nombrar la que vio.
     pub version: u32,
     pub name: String,
@@ -176,33 +176,30 @@ pub fn asks_for_a_secret(name: &str) -> bool {
 
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct Forms {
-    last: u32,
     all: Vec<Form>,
 }
 
 impl Forms {
-    pub fn restore(last: u32, all: Vec<Form>) -> Result<Self, Error> {
+    pub fn restore(all: Vec<Form>) -> Result<Self, Error> {
         let repeated = |(index, form): (usize, &Form)| {
             all[..index]
                 .iter()
-                .any(|f| fold(&f.name) == fold(&form.name))
+                .any(|f| f.id == form.id || fold(&f.name) == fold(&form.name))
         };
         if all.len() > MAX_FORMS
-            || all.windows(2).any(|pair| pair[0].id >= pair[1].id)
-            || all.last().is_some_and(|form| form.id > last)
             || !all.iter().all(Form::is_valid)
             || all.iter().enumerate().any(repeated)
         {
             return Err(Error::Corrupt);
         }
-        Ok(Self { last, all })
+        Ok(Self { all })
     }
 
-    pub fn entries(&self) -> (u32, &[Form]) {
-        (self.last, &self.all)
+    pub fn entries(&self) -> &[Form] {
+        &self.all
     }
 
-    pub fn find(&self, id: u32) -> Option<&Form> {
+    pub fn find(&self, id: u64) -> Option<&Form> {
         self.all.iter().find(|form| form.id == id)
     }
 
@@ -217,12 +214,19 @@ impl Forms {
         self.by_id(id)
     }
 
-    fn by_id(&mut self, id: u32) -> Result<&mut Form, Error> {
+    fn by_id(&mut self, id: u64) -> Result<&mut Form, Error> {
         let mut all = self.all.iter_mut();
         all.find(|form| form.id == id).ok_or(Error::NotFound)
     }
 
-    pub fn create(&mut self, name: &str, about: &str, role: u64, days: i64) -> Result<(), Error> {
+    pub fn create(
+        &mut self,
+        id: u64,
+        name: &str,
+        about: &str,
+        role: u64,
+        days: i64,
+    ) -> Result<(), Error> {
         let name = line(name, MAX_NAME).ok_or(Error::InvalidName)?;
         let about = prose(about, MAX_ABOUT).ok_or(Error::InvalidAbout)?;
         if !(1..=MAX_DAYS).contains(&days) {
@@ -234,9 +238,11 @@ impl Forms {
         if self.all.len() >= MAX_FORMS {
             return Err(Error::Full);
         }
-        self.last = self.last.checked_add(1).ok_or(Error::Full)?;
+        if id == 0 || self.find(id).is_some() {
+            return Err(Error::Corrupt);
+        }
         self.all.push(Form {
-            id: self.last,
+            id,
             version: 1,
             name,
             about,
@@ -309,7 +315,7 @@ impl Forms {
     /// `true` si reemplazó la respuesta anterior de esa persona.
     pub fn submit(
         &mut self,
-        (id, version): (u32, u32),
+        (id, version): (u64, u32),
         person: u64,
         answers: &[String],
         now: i64,
@@ -344,7 +350,7 @@ impl Forms {
     }
 
     /// Quien respondió retira lo suyo, también de un formulario cerrado.
-    pub fn withdraw(&mut self, id: u32, person: u64) -> Result<(), Error> {
+    pub fn withdraw(&mut self, id: u64, person: u64) -> Result<(), Error> {
         let form = self.by_id(id)?;
         let before = form.replies.len();
         form.replies.retain(|reply| reply.person != person);

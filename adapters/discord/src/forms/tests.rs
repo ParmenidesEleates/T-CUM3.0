@@ -76,6 +76,7 @@ impl Office {
         command.user.id = person.into();
         command.channel_id = 200.into();
         let desk = Desk {
+            departures: &Default::default(),
             http: &self.discord.http,
             command: &command,
             guild: GUILD,
@@ -110,9 +111,10 @@ impl Office {
         office
     }
 
-    async fn version(&self) -> u32 {
+    async fn revision(&self) -> (u64, u32) {
         let form = self.store.read(|book| book.forms.named("equipo").cloned());
-        form.await.unwrap().version
+        let f = form.await.unwrap();
+        (f.id, f.version)
     }
 }
 
@@ -148,7 +150,9 @@ async fn whoever_answers_sees_first_who_reads_it() {
         posted[0].contains("<@&20>") && posted[0].contains(r#""allowed_mentions":{"parse":[],"#),
         "{posted:?}"
     );
-    assert!(posted[0].contains("fo:1:2"), "{posted:?}");
+    let (id, v) = office.revision().await;
+    let code = format!("{id}:{v}");
+    assert!(posted[0].contains(&format!("fo:{code}")), "{posted:?}");
 
     let (text, _) = office.ask(MEMBER, "enviar", json!([])).await;
     assert!(text.contains("Equipo"), "{text}");
@@ -158,14 +162,14 @@ async fn whoever_answers_sees_first_who_reads_it() {
     assert!(text.starts_with("Antes mirá"), "{text}");
     let (text, sheet) = office.ask(MEMBER, "enviar", json!([form()])).await;
     assert!(
-        text.contains("<@&20>") && text.contains("revision:2"),
+        text.contains("<@&20>") && text.contains(&format!("revision:{code}")),
         "{text}"
     );
     assert!(sheet.to_string().contains("Por qué"), "{sheet}");
     let answer = |text: &str| {
         json!([
             form(),
-            number("revision", 2),
+            text_option("revision", &code),
             text_option("respuesta1", text)
         ])
     };
@@ -175,7 +179,7 @@ async fn whoever_answers_sees_first_who_reads_it() {
     assert!(text.starts_with("Reemplacé"), "{text}");
     let extra = json!([
         form(),
-        number("revision", 2),
+        text_option("revision", &code),
         text_option("respuesta2", "x")
     ]);
     let (text, _) = office.ask(MEMBER, "enviar", extra).await;
@@ -211,20 +215,28 @@ async fn whoever_answers_sees_first_who_reads_it() {
 #[tokio::test]
 async fn an_old_window_is_rejected_after_an_edit_or_a_close() {
     let office = Office::ready("formulario-viejo").await;
-    let seen = (1, office.version().await);
-    assert!(window(&office.store, seen).await.is_ok());
+    let seen = office.revision().await;
+    assert!(window(&office.store, seen).is_ok());
     let field = json!([
         form(),
         text_option("nombre", "Horario"),
         flag("obligatorio", false)
     ]);
     office.ask(TEAM, "campo", field).await;
-    let text = submit(&office.store, seen, MEMBER, vec!["a".into()], NOW).await;
+    let text = submit(
+        &office.store,
+        seen,
+        MEMBER,
+        vec!["a".into()],
+        NOW,
+        (&Default::default(), 1.into()),
+    )
+    .await;
     assert_eq!(text, CHANGED);
-    assert!(window(&office.store, seen).await.is_err());
+    assert!(window(&office.store, seen).is_err());
     office.ask(TEAM, "publicar", json!([form()])).await;
-    let now = (1, office.version().await);
-    let Ok(CreateInteractionResponse::Modal(modal)) = window(&office.store, now).await else {
+    let now = office.revision().await;
+    let Ok(CreateInteractionResponse::Modal(modal)) = window(&office.store, now) else {
         panic!("Se esperaba una ventana");
     };
     let modal = json!(modal);
@@ -237,6 +249,7 @@ async fn an_old_window_is_rejected_after_an_edit_or_a_close() {
         MEMBER,
         vec!["a".into(), String::new()],
         NOW,
+        (&Default::default(), 1.into()),
     )
     .await;
     assert!(text.contains("cerrado"), "{text}");
@@ -250,7 +263,6 @@ async fn an_old_window_is_rejected_after_an_edit_or_a_close() {
     assert!(text.starts_with("Borré"), "{text}");
     assert!(
         window(&office.store, now)
-            .await
             .err()
             .unwrap()
             .contains("ya se borró")
@@ -330,4 +342,79 @@ fn the_longest_answer_fits_in_a_field() {
     for text in ["`".repeat(usize::from(MAX_ANSWER)), "🎲".repeat(200)] {
         assert!(quote(&text).encode_utf16().count() <= 1024);
     }
+}
+
+#[tokio::test]
+async fn r14_revision_cannot_cross_installations() {
+    let old = Office::ready("anterior").await;
+    let new = Office::ready("nueva").await;
+    let preview = old.ask(MEMBER, "enviar", json!([form()])).await.0;
+    let code = preview
+        .split("revision:")
+        .nth(1)
+        .unwrap()
+        .split('`')
+        .next()
+        .unwrap();
+    let answer = json!([
+        form(),
+        text_option("revision", code),
+        text_option("respuesta1", "privado")
+    ]);
+    let result = new.ask(MEMBER, "enviar", answer).await.0;
+    assert!(!result.contains("Guardé"), "{result}");
+    let old_revision = old.revision().await;
+    assert!(window(&new.store, old_revision).is_err());
+    let late = submit(
+        &new.store,
+        old_revision,
+        MEMBER,
+        vec!["privado".into()],
+        NOW,
+        (&Default::default(), 1.into()),
+    )
+    .await;
+    assert!(!late.contains("Guardé"), "{late}");
+    assert!(
+        new.store
+            .read(|book| book.forms.named("Equipo").unwrap().replies.is_empty())
+            .await
+    );
+}
+
+#[tokio::test]
+async fn r14_publish_rechecks_management() {
+    let mut office = Office::new("revocado").await;
+    office.ask(TEAM, "crear", create("20")).await;
+    office
+        .ask(
+            TEAM,
+            "campo",
+            json!([form(), text_option("nombre", "Horario")]),
+        )
+        .await;
+    let first = AtomicBool::new(true);
+    office.discord = Discord::start(move |method: &str, path: &str| {
+        if path == "/guilds/42/members/300" && !first.swap(false, Ordering::SeqCst) {
+            return (200, fake::member("300", "20"));
+        }
+        let (status, mut body) = respond(&first, method, path);
+        if path == "/guilds/42" {
+            body["roles"][2] = fake::role(
+                "20",
+                2,
+                (Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES).bits(),
+            );
+        }
+        (status, body)
+    })
+    .await;
+    let text = office.ask(TEAM, "publicar", json!([form()])).await.0;
+    assert!(office.discord.changes().is_empty(), "{text}");
+    assert!(
+        office
+            .store
+            .read(|b| b.forms.named("Equipo").unwrap().stage == Stage::Draft)
+            .await
+    );
 }

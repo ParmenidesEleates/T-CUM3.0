@@ -2,7 +2,11 @@
 //! Quién atiende en este momento. Consulta a Discord después de confirmar la interacción, porque
 //! un rol o un acceso pudo cambiar desde que la persona envió el comando.
 use bot_application::{access::Function, support::Colleague};
-use serenity::all::{CommandInteraction, GuildId, Http, Member, UserId};
+use serenity::all::{CommandInteraction, GuildId, Http, InteractionId, Member, Timestamp, UserId};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, PoisonError},
+};
 
 use crate::{
     access_admin, access_store::AccessStore, channels::limited, diagnostic_checks::is_complete,
@@ -51,7 +55,6 @@ pub async fn colleague(
     person: UserId,
     grants: Option<&AccessStore>,
     command: Option<&CommandInteraction>,
-    now: i64,
 ) -> Result<Option<Colleague<UserId>>, ()> {
     let Some((member, manages)) = current(http, guild, person).await? else {
         return Ok(None);
@@ -71,7 +74,9 @@ pub async fn colleague(
             roles: &roles,
             channels: &channels,
         };
-        current.granted(&requester, now).contains(Function::Support)
+        current
+            .granted(&requester, Timestamp::now().unix_timestamp())
+            .contains(Function::Support)
     });
     Ok(Some(Colleague {
         person,
@@ -79,4 +84,45 @@ pub async fn colleague(
         general,
         roles,
     }))
+}
+
+/// Las interacciones pueden quedar en vuelo después de la limpieza de una baja.
+/// Conservamos solo las salidas recientes. Al purgar, también caducan los pedidos más viejos.
+#[derive(Default)]
+pub struct Departures(Mutex<Recent>);
+
+#[derive(Default)]
+struct Recent {
+    left: HashMap<UserId, i64>,
+    floor: i64,
+}
+
+impl Departures {
+    pub fn record(&self, user: UserId, at: i64) {
+        let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let last = recent.left.entry(user).or_default();
+        *last = (*last).max(at);
+    }
+
+    pub fn tidy(&self, now: i64) {
+        // Al vencer la interacción ya no hace falta recordar a la persona.
+        const LIFETIME_MS: i64 = 15 * 60 * 1000;
+        let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let expired = now.saturating_sub(LIFETIME_MS);
+        recent.floor = recent.floor.max(expired);
+        recent.left.retain(|_, at| *at > expired);
+    }
+
+    pub fn allows(&self, user: UserId, id: InteractionId) -> bool {
+        let recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let created = crate::instance_report::millis(id.created_at());
+        created > recent.floor && recent.left.get(&user).is_none_or(|left| created > *left)
+    }
+}
+
+pub async fn present(http: &Http, guild: GuildId, person: UserId) -> bool {
+    match member_roles::member(http, guild, person).await {
+        Ok(Some(member)) => member.user.id == person && !member.user.bot,
+        _ => false,
+    }
 }

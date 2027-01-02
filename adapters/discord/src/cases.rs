@@ -90,6 +90,10 @@ struct SavedTrack {
     score: Option<u8>,
     alerts: bool,
     notice: SavedNotice,
+    #[serde(default)]
+    reservation: u32,
+    #[serde(default)]
+    assignment: u64,
     moves: Vec<SavedMove>,
 }
 
@@ -200,6 +204,8 @@ impl From<&Track<UserId>> for SavedTrack {
             tag: track.tag.map(|tag| tag_key(tag).into()),
             score: track.score,
             alerts: track.alerts,
+            reservation: track.reservation,
+            assignment: track.assignment,
             notice: match track.notice {
                 Notice::None => SavedNotice::None,
                 Notice::Pending(at) => SavedNotice::Pending(at),
@@ -236,6 +242,8 @@ impl SavedTrack {
             },
             score: self.score,
             alerts: self.alerts,
+            reservation: self.reservation,
+            assignment: self.assignment,
             notice: match self.notice {
                 SavedNotice::None => Notice::None,
                 SavedNotice::Pending(at) => Notice::Pending(at),
@@ -384,6 +392,8 @@ pub fn derive(key: &[u8; 32], purpose: &[u8]) -> Option<LessSafeKey> {
     Some(LessSafeKey::new(UnboundKey::from(derived)))
 }
 
+pub type Outcome = Result<Result<Response<UserId, InteractionId>, support::Error>, &'static str>;
+
 impl CaseStore {
     /// Un almacén nuevo empieza desactivado y no crea el archivo.
     pub fn open(directory: &Path, guild: GuildId, key: [u8; 32]) -> Result<Self, &'static str> {
@@ -506,8 +516,7 @@ impl CaseStore {
         Ok(())
     }
 
-    /// El resultado exterior informa fallas del almacén. El interior es la decisión del
-    /// núcleo. Un cambio solo se confirma y se hace visible después de guardarlo.
+    #[cfg(test)]
     pub async fn handle(
         &self,
         guild: GuildId,
@@ -516,10 +525,61 @@ impl CaseStore {
         now: i64,
         request: Request<UserId, InteractionId>,
     ) -> Result<Result<Response<UserId, InteractionId>, support::Error>, &'static str> {
+        self.apply(self.state.lock().await, guild, actor, event, now, request)
+    }
+
+    /// La comprobación de permisos se repite si hubo que esperar a otra escritura.
+    pub async fn checked<F, Fut>(
+        &self,
+        guild: GuildId,
+        event: InteractionId,
+        request: Request<UserId, InteractionId>,
+        departures: &crate::attendance::Departures,
+        check: F,
+    ) -> Outcome
+    where
+        F: Fn() -> Fut,
+        Fut: Future<
+            Output = Result<(UserId, Option<support::Colleague<UserId>>, i64), &'static str>,
+        >,
+    {
+        loop {
+            let (person, own, now) = check().await?;
+            if let Ok(state) = self.state.try_lock() {
+                let recipient = match &request {
+                    Request::Assign { to, .. } | Request::Transfer { to: Some(to), .. } => {
+                        Some(to.person)
+                    }
+                    _ => None,
+                };
+                if !departures.allows(person, event)
+                    || recipient.is_some_and(|id| !departures.allows(id, event))
+                {
+                    return Err(crate::attendance::UNCHECKED);
+                }
+                let actor = own
+                    .as_ref()
+                    .map_or(Actor::Member(person), |who| Actor::Staff(who.agent()));
+                return self.apply(state, guild, actor, event, now, request);
+            }
+            drop(self.state.lock().await);
+        }
+    }
+
+    /// El resultado exterior informa fallas del almacén. El interior es la decisión del
+    /// núcleo. Un cambio solo se confirma y se hace visible después de guardarlo.
+    fn apply(
+        &self,
+        mut state: tokio::sync::MutexGuard<'_, State>,
+        guild: GuildId,
+        actor: Actor<'_, UserId>,
+        event: InteractionId,
+        now: i64,
+        request: Request<UserId, InteractionId>,
+    ) -> Outcome {
         if guild != self.guild {
             return Err(FOREIGN);
         }
-        let mut state = self.state.lock().await;
         let mut next = state.desk.clone();
         let result = next.execute(actor, event, now, request);
         if matches!(&result, Ok(response) if response.changed()) {
@@ -544,7 +604,10 @@ impl CaseStore {
     }
 
     /// Reserva un aviso y lo guarda antes de mandarlo. Si no se pudo guardar, no hay que mandarlo.
-    pub async fn claim(&self, now: i64) -> Result<Option<(UserId, InteractionId)>, &'static str> {
+    pub async fn claim(
+        &self,
+        now: i64,
+    ) -> Result<Option<(UserId, InteractionId, u32)>, &'static str> {
         let mut state = self.state.lock().await;
         let mut next = state.desk.clone();
         let claimed = next.claim(now);
@@ -563,25 +626,61 @@ impl CaseStore {
     }
 
     /// El aviso sigue reservado. Deja de estarlo si la persona miró o se fue.
-    pub async fn is_reserved(&self, id: InteractionId) -> bool {
+    pub async fn is_reserved(&self, id: InteractionId, reservation: u32) -> bool {
         let state = self.state.lock().await;
         let mut cases = state.desk.cases().iter();
-        cases.any(|case| case.notes[0].id == id && case.track.notice == Notice::Reserved)
+        state.desk.enabled()
+            && cases.any(|case| {
+                case.notes[0].id == id
+                    && case.track.reservation == reservation
+                    && case.track.notice == Notice::Reserved
+            })
     }
 
     /// Anota qué pasó con un aviso. Vale en memoria aunque falle el disco.
-    pub async fn settle(&self, id: InteractionId, delivery: Delivery) -> Result<(), &'static str> {
+    pub async fn settle(
+        &self,
+        id: InteractionId,
+        reservation: u32,
+        delivery: Delivery,
+    ) -> Result<(), &'static str> {
         let mut state = self.state.lock().await;
-        state.unsaved |= state.desk.settle(id, delivery);
+        state.unsaved |= state.desk.settle(id, reservation, delivery);
         self.persist(&mut state)
     }
 
-    pub async fn holder(&self, id: InteractionId) -> Option<(UserId, Option<u32>)> {
+    pub async fn holder(
+        &self,
+        id: InteractionId,
+    ) -> Option<support::Assignment<UserId, InteractionId>> {
         self.state.lock().await.desk.holder(id)
     }
 
-    pub async fn service(&self) -> Service {
-        self.state.lock().await.desk.service().clone()
+    pub async fn open_holder(
+        &self,
+        owner: UserId,
+    ) -> Option<support::Assignment<UserId, InteractionId>> {
+        let state = self.state.lock().await;
+        let case = state
+            .desk
+            .cases()
+            .iter()
+            .find(|case| case.owner == owner && !case.closed)?;
+        state.desk.holder(case.notes[0].id)
+    }
+
+    pub fn visible(&self, current: &support::Colleague<UserId>) -> Vec<InteractionId> {
+        let Ok(state) = self.state.try_lock() else {
+            return Vec::new();
+        };
+        let service = state.desk.service();
+        state
+            .desk
+            .cases()
+            .iter()
+            .filter(|case| service.reaches(&current.agent(), case.track.area))
+            .map(|case| case.notes[0].id)
+            .collect()
     }
 
     /// Casos vigentes que alguien del equipo tiene o movió, sin sus textos ni sus titulares.

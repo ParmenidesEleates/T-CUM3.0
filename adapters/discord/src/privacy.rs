@@ -84,6 +84,7 @@ struct Data {
     cases: Option<Vec<Case<UserId, InteractionId>>>,
     /// Casos ajenos que tiene a cargo o movió.
     attended: Vec<(InteractionId, bool, Vec<Move<UserId>>)>,
+    visible: Vec<InteractionId>,
     /// Formularios con su respuesta y sugerencias para las preguntas frecuentes.
     written: Option<(Vec<Form>, Vec<Suggestion>)>,
     grants: Option<Vec<Grant>>,
@@ -140,7 +141,7 @@ async fn collect(user: UserId, sources: &Sources<'_>, now: i64) -> Data {
         Some(store) => Some(
             store
                 .read(|book| {
-                    let (_, all) = book.forms.entries();
+                    let all = book.forms.entries();
                     let forms = all.iter().filter_map(|form| {
                         // Sin las respuestas de otras personas.
                         let reply = form.reply_of(user.get())?;
@@ -150,7 +151,10 @@ async fn collect(user: UserId, sources: &Sources<'_>, now: i64) -> Data {
                         })
                     });
                     let own = book.faq.suggestions().iter();
-                    let own = own.filter(|one| one.person == user.get());
+                    let own = own.filter(|one| {
+                        one.person == user.get()
+                            && now < one.at.saturating_add(bot_application::faq::TERM)
+                    });
                     (forms.collect(), own.cloned().collect())
                 })
                 .await,
@@ -196,6 +200,7 @@ async fn collect(user: UserId, sources: &Sources<'_>, now: i64) -> Data {
         birthday,
         cases,
         attended,
+        visible: Vec::new(),
         written,
         grants,
         record,
@@ -281,9 +286,7 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
             let track = &case.track;
             json!({
                 "cerrado": case.closed, "mensajes": notes.collect::<Vec<_>>(),
-                "avisos": track.alerts, "valoracion": track.score,
-                "prioridad": cases::priority_key(track.priority),
-                "etiqueta": track.tag.map(cases::tag_key)
+                "avisos": track.alerts, "valoracion": track.score
             })
         };
         cases.iter().map(case).collect::<Vec<_>>()
@@ -344,7 +347,12 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
         let moves = moves.iter().filter(|one| one.by == Author::Staff(user));
         let moves =
             moves.map(|one| json!({"que": cases::step_key(one.step), "fecha_unix": one.at}));
-        json!({"caso": id.to_string(), "a_cargo": holds, "movimientos": moves.collect::<Vec<_>>()})
+        let mut item = json!({"movimientos": moves.collect::<Vec<_>>()});
+        if data.visible.contains(id) {
+            item["caso"] = json!(id.to_string());
+            item["a_cargo"] = json!(holds);
+        }
+        item
     });
     let forms = data.written.as_ref().map(|(forms, _)| {
         let form = |form: &Form| {
@@ -468,6 +476,7 @@ async fn erase(user: UserId, sources: &Sources<'_>, now: i64) -> String {
 
 /// Atiende `/privacidad`. El archivo solo existe al exportar.
 pub async fn run(
+    http: &serenity::all::Http,
     command: &CommandInteraction,
     guild: GuildId,
     sources: &Sources<'_>,
@@ -485,7 +494,16 @@ pub async fn run(
     let text = match action {
         Some(("resumen", [])) => summary(&collect(user, sources, now).await),
         Some(("exportar", [])) => {
-            let data = collect(user, sources, now).await;
+            let mut data = collect(user, sources, now).await;
+            // Ante una consulta incompleta, solo se entregan los movimientos propios.
+            if !data.attended.is_empty()
+                && let Some(cases) = sources.cases
+                && let Ok(Some(current)) =
+                    crate::attendance::colleague(http, guild, user, sources.access, Some(command))
+                        .await
+            {
+                data.visible = cases.visible(&current);
+            }
             let file = export(&data, user, guild, now);
             let Ok(file) = serde_json::to_vec_pretty(&file) else {
                 return ("No pude preparar el archivo. Probá de nuevo.".into(), None);

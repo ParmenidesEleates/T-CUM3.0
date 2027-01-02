@@ -26,10 +26,8 @@ async fn respond(
         Scope::Personal => Actor::Member(command.user.id),
         Scope::Staff => BOSS,
     };
-    let nobody = People::Known(&[]);
-    super::respond(command, actor, store, now, &nobody)
-        .await
-        .text
+    let nobody = People::Known(&[], actor, now);
+    super::respond(command, scope, store, &nobody).await.text
 }
 
 fn text(name: &str, value: &str) -> Value {
@@ -636,8 +634,9 @@ impl Office {
         command.id = InteractionId::new(self.event);
         let own = team.iter().find(|one| one.person.get() == person);
         let actor = own.map_or(BOSS, |own| Actor::Staff(own.agent()));
-        let known = People::Known(team);
-        let answer = super::respond(&command, actor, &self.store, self.now, &known).await;
+        command.user.id = person.into();
+        let known = People::Known(team, actor, self.now);
+        let answer = super::respond(&command, Scope::Staff, &self.store, &known).await;
         assert!(
             answer.text.encode_utf16().count() <= 2000,
             "{}",
@@ -826,8 +825,8 @@ async fn the_owner_reopens_scores_and_downloads_without_names() {
     );
     let command = command(Scope::Personal, sub("descargar", own.clone()));
     let mine = Actor::Member(UserId::new(OWNER));
-    let nobody = People::Known(&[]);
-    let answer = super::respond(&command, mine, &office.store, office.now, &nobody).await;
+    let nobody = People::Known(&[], mine, office.now);
+    let answer = super::respond(&command, Scope::Personal, &office.store, &nobody).await;
     let file = String::from_utf8(answer.file.unwrap().data).unwrap();
     assert!(
         file.contains("Primera\r\n    línea") && file.contains("Equipo"),
@@ -844,6 +843,66 @@ async fn the_owner_reopens_scores_and_downloads_without_names() {
         assert!(name.starts_with("soporte-42."), "{name}");
     }
     let other = Actor::Member(UserId::new(OTHER));
-    let answer = super::respond(&command, other, &office.store, office.now, &nobody).await;
+    let answer = super::respond(
+        &command,
+        Scope::Personal,
+        &office.store,
+        &People::Known(&[], other, office.now),
+    )
+    .await;
     assert!(answer.file.is_none() && answer.text.starts_with("No encontré"));
+}
+
+#[tokio::test]
+async fn r14_transfer_checks_requester_after_recipient() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let office = Office::open("transferencia").await;
+    let open = Request::Open("caso".into());
+    let store = &office.store;
+    let now = serenity::all::Timestamp::now().unix_timestamp();
+    assert!(matches!(
+        store
+            .handle(GUILD, Actor::Member(OWNER.into()), 10.into(), now, open)
+            .await,
+        Ok(Ok(_))
+    ));
+    let revoked = AtomicBool::new(false);
+    let discord = fake::Discord::start(move |_: &str, path: &str| match path {
+        "/guilds/42" => (
+            200,
+            fake::guild(&[fake::role("42", 0, 0), fake::role("10", 1, 32)]),
+        ),
+        "/guilds/42/members/601" => {
+            revoked.store(true, Ordering::SeqCst);
+            (200, fake::member("601", "10"))
+        }
+        _ => (
+            200,
+            fake::member(
+                "500",
+                if revoked.load(Ordering::SeqCst) {
+                    "42"
+                } else {
+                    "10"
+                },
+            ),
+        ),
+    })
+    .await;
+    let mut command = named(
+        Scope::Staff,
+        "transferir",
+        json!([text("id", "10"), user("persona", 601)]),
+    );
+    command.user.id = 500.into();
+    let desk = Desk {
+        http: &discord.http,
+        command: &command,
+        guild: GUILD,
+        store,
+        grants: None,
+        departures: &Default::default(),
+    };
+    let answer = desk.run(Scope::Staff).await;
+    assert!(store.holder(10.into()).await.is_none(), "{}", answer.text);
 }

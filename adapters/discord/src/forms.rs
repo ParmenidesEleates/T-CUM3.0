@@ -8,6 +8,7 @@ use bot_application::{
         MAX_NAME, MAX_REPLIES, Stage,
     },
 };
+use ring::rand::{SecureRandom, SystemRandom};
 use serenity::all::{
     ActionRowComponent, ButtonStyle, CommandInteraction, CommandOptionType, ComponentInteraction,
     ComponentInteractionDataKind, CreateActionRow, CreateAllowedMentions, CreateButton,
@@ -66,11 +67,14 @@ pub fn options() -> Vec<CreateCommandOption> {
         "formulario",
         "Nombre. Si no escribís, te muestro los abiertos.",
     ))
-    .add_sub_option(number(
-        "revision",
-        "Número que aparece al mirar el formulario. Hace falta para responder.",
-        u64::from(u32::MAX),
-    ));
+    .add_sub_option(
+        CreateCommandOption::new(
+            Text,
+            "revision",
+            "Código que aparece al mirar el formulario. Hace falta para responder.",
+        )
+        .max_length(31),
+    );
     for option in ANSWERS {
         let answer = CreateCommandOption::new(Text, option, "Lo que respondés a ese campo.");
         send = send.add_sub_option(answer.max_length(MAX_ANSWER));
@@ -235,7 +239,7 @@ fn button(form: &Form) -> CreateActionRow {
     ])
 }
 
-fn seen(id: &str) -> Option<(u32, u32)> {
+fn seen(id: &str) -> Option<(u64, u32)> {
     let mut parts = id.split(':');
     let (prefix, id, version) = (parts.next()?, parts.next()?, parts.next()?);
     if prefix != PREFIX || parts.next().is_some() {
@@ -245,17 +249,17 @@ fn seen(id: &str) -> Option<(u32, u32)> {
 }
 
 /// Formulario y versión que nombra el botón.
-pub fn pressed(button: &ComponentInteraction) -> Option<(u32, u32)> {
+pub fn pressed(button: &ComponentInteraction) -> Option<(u64, u32)> {
     matches!(button.data.kind, ComponentInteractionDataKind::Button)
         .then(|| seen(&button.data.custom_id))?
 }
 
 /// Ventana para responder. Hay que mandarla enseguida, sin consultas a Discord.
-pub async fn window(
+pub fn window(
     store: &AttentionStore,
-    (id, version): (u32, u32),
+    (id, version): (u64, u32),
 ) -> Result<CreateInteractionResponse, String> {
-    let found = store.read(|book| book.forms.find(id).cloned()).await;
+    let found = store.definition(id);
     let form = found.ok_or_else(|| explain(Error::NotFound))?;
     match form.stage {
         Stage::Closed => return Err(explain(Error::Closed)),
@@ -280,7 +284,7 @@ pub async fn window(
 }
 
 /// Lo que llega de una ventana. `None` si no es de un formulario o está incompleto.
-pub fn submitted(modal: &ModalInteraction) -> Option<((u32, u32), Vec<String>)> {
+pub fn submitted(modal: &ModalInteraction) -> Option<((u64, u32), Vec<String>)> {
     let seen = seen(&modal.data.custom_id)?;
     let mut answers = Vec::new();
     for (index, row) in modal.data.components.iter().enumerate() {
@@ -298,12 +302,18 @@ pub fn submitted(modal: &ModalInteraction) -> Option<((u32, u32), Vec<String>)> 
 /// Guarda la respuesta de una persona. Otra suya queda reemplazada.
 pub async fn submit(
     store: &AttentionStore,
-    seen: (u32, u32),
+    seen: (u64, u32),
     person: u64,
     answers: Vec<String>,
     now: i64,
+    (departures, event): (&attendance::Departures, serenity::all::InteractionId),
 ) -> String {
-    let saved = store.change(|book| book.forms.submit(seen, person, &answers, now));
+    let saved = store.change(|book| {
+        if !departures.allows(person.into(), event) {
+            return Err(Error::Stale);
+        }
+        book.forms.submit(seen, person, &answers, now)
+    });
     match saved.await {
         Err(error) => error.into(),
         Ok(Err(error)) => explain(error),
@@ -320,6 +330,7 @@ pub async fn submit(
 
 /// Todo lo que necesita una orden.
 pub struct Desk<'a> {
+    pub departures: &'a attendance::Departures,
     pub http: &'a Http,
     pub command: &'a CommandInteraction,
     pub guild: GuildId,
@@ -344,18 +355,23 @@ impl Desk<'_> {
             "publicar" => self.publish(args).await.map(Into::into),
             "enviar" => self.send(args).await,
             "respuestas" => self.replies(args).await,
-            "cerrar" => self.close(args).await.map(Into::into),
-            "borrar" => self.delete(args).await.map(Into::into),
+            "cerrar" => self.close(args).map(Into::into),
+            "borrar" => self.delete(args).map(Into::into),
             _ => None,
         };
         done.unwrap_or_else(|| INVALID.to_owned().into())
     }
 
-    async fn edit<T>(
-        &self,
-        edit: impl FnOnce(&mut Forms) -> Result<T, Error>,
-    ) -> Result<T, String> {
-        match self.store.change(|book| edit(&mut book.forms)).await {
+    fn edit<T>(&self, edit: impl FnOnce(&mut Forms) -> Result<T, Error>) -> Result<T, String> {
+        match self.store.change_now(|book| {
+            if !self
+                .departures
+                .allows(self.command.user.id, self.command.id)
+            {
+                return Err(Error::Stale);
+            }
+            edit(&mut book.forms)
+        }) {
             Ok(result) => result.map_err(explain),
             Err(error) => Err(error.into()),
         }
@@ -381,8 +397,13 @@ impl Desk<'_> {
         if role.get() == self.guild.get() {
             return Some("Elegí un rol con menos personas. Con `@everyone`, cualquiera leería las respuestas.".to_owned().into());
         }
-        let edit = self.edit(|forms| forms.create(name, about, role.get(), days));
-        Some(match edit.await {
+        let mut bytes = [0; 8];
+        if SystemRandom::new().fill(&mut bytes).is_err() {
+            return Some(crate::community::NO_RANDOM.to_owned().into());
+        }
+        let id = u64::from_le_bytes(bytes);
+        let edit = self.edit(|forms| forms.create(id, name, about, role.get(), days));
+        Some(match edit {
             Ok(()) => {
                 self.sheet_of(name, "Creé el formulario. Agregale campos con `/formulario campo` y después publicalo.")
                     .await
@@ -412,7 +433,7 @@ impl Desk<'_> {
                 forms.set_field(form, field, now)
             }
         });
-        Some(match edited.await {
+        Some(match edited {
             Ok(()) => {
                 self.sheet_of(form, "Listo. Para abrirlo usá `/formulario publicar`. Los botones de una versión anterior dejaron de servir.")
                     .await
@@ -421,12 +442,13 @@ impl Desk<'_> {
         })
     }
 
-    async fn publish(&self, mut args: Args<'_>) -> Option<String> {
-        let name = args.text("formulario")?;
-        args.finish()?;
-        let Some(view) = View::new(self.http, self.guild, self.command).await else {
+    async fn publication_error(&self) -> Option<String> {
+        let Some(view) = View::publication(self.http, self.guild, self.command).await else {
             return Some(attendance::UNCHECKED.into());
         };
+        if !view.manages() {
+            return Some("Ya no tenés **Gestionar servidor**. No abrí el formulario.".into());
+        }
         let channel = self.command.channel_id;
         let Some(place) = view.channel(channel.get()) else {
             return Some(
@@ -443,10 +465,34 @@ impl Desk<'_> {
         if !(bot.view_channel() && bot.send_messages()) {
             return Some("No puedo escribir en este canal. Dame permiso para verlo y enviar mensajes. No abrí el formulario.".into());
         }
-        let form = match self.edit(|forms| forms.publish(name)).await {
+        None
+    }
+
+    async fn publish(&self, mut args: Args<'_>) -> Option<String> {
+        let name = args.text("formulario")?;
+        args.finish()?;
+        if let Some(error) = self.publication_error().await {
+            return Some(error);
+        }
+        let channel = self.command.channel_id;
+        let form = match self.edit(|forms| forms.publish(name)) {
             Ok(form) => form,
             Err(text) => return Some(text),
         };
+        if self.publication_error().await.is_some()
+            || !self
+                .departures
+                .allows(self.command.user.id, self.command.id)
+        {
+            return Some("El formulario quedó abierto, pero no pude confirmar los permisos después de guardarlo. No publiqué el botón.".into());
+        }
+        if !self
+            .store
+            .definition(form.id)
+            .is_some_and(|f| f.version == form.version && f.stage == Stage::Open)
+        {
+            return Some(CHANGED.into());
+        }
         let message = CreateMessage::new()
             .content(format!(
                 "📋 **{}**\n{}\n{}\nSi no podés usar el botón, respondé con `/formulario enviar`.",
@@ -484,7 +530,7 @@ impl Desk<'_> {
     }
 
     async fn send(&self, mut args: Args<'_>) -> Option<Shown> {
-        let (name, version) = (args.text("formulario"), args.number("revision"));
+        let (name, version) = (args.text("formulario"), args.text("revision"));
         let answers = ANSWERS.map(|option| args.text(option));
         let drop = args.flag("quitar").unwrap_or(false);
         args.finish()?;
@@ -494,7 +540,7 @@ impl Desk<'_> {
                 return None;
             }
             let open = self.store.read(|book| {
-                let (_, all) = book.forms.entries();
+                let all = book.forms.entries();
                 names(all.iter().filter(|form| form.stage == Stage::Open))
             });
             let open = open.await;
@@ -517,7 +563,7 @@ impl Desk<'_> {
             if written || version.is_some() {
                 return None;
             }
-            let gone = self.edit(|forms| forms.withdraw(form.id, person)).await;
+            let gone = self.edit(|forms| forms.withdraw(form.id, person));
             return Some(match gone {
                 Ok(()) => "Borré tu respuesta. El equipo ya no la puede leer.".to_owned().into(),
                 Err(_) => "No borré nada. Si habías enviado una respuesta, probá de nuevo o revisá el nombre del formulario.".to_owned().into(),
@@ -534,8 +580,8 @@ impl Desk<'_> {
             };
             let how = match form.stage {
                 Stage::Open => format!(
-                    "\nPara responder, repetí `/formulario enviar` con `revision:{}` y una `respuesta` por campo, en ese orden.",
-                    form.version
+                    "\nPara responder, repetí `/formulario enviar` con `revision:{}:{}` y una `respuesta` por campo, en ese orden.",
+                    form.id, form.version
                 ),
                 _ => "\nEstá cerrado y no recibe respuestas.".into(),
             };
@@ -548,17 +594,30 @@ impl Desk<'_> {
         let Some(version) = version else {
             return Some("Antes mirá el formulario: repetí el comando solo con su nombre. Te muestro quién lo lee y qué `revision` poner. No guardé nada.".to_owned().into());
         };
+        if !attendance::present(self.http, self.guild, self.command.user.id).await {
+            return Some(attendance::UNCHECKED.to_owned().into());
+        }
         let count = form.fields.len();
         if answers.iter().skip(count).any(Option::is_some) {
             return Some(format!("Ese formulario tiene {count} campos. Revisá cuáles respondiste. No guardé nada.").into());
         }
         let answers = answers.iter().take(count);
         let answers = answers.map(|a| a.unwrap_or_default().to_owned()).collect();
-        let seen = (form.id, u32::try_from(version).ok()?);
+        let Some(seen) = seen(&format!("{PREFIX}:{version}")).filter(|(id, _)| *id == form.id)
+        else {
+            return Some(CHANGED.to_owned().into());
+        };
         Some(
-            submit(self.store, seen, person, answers, self.now)
-                .await
-                .into(),
+            submit(
+                self.store,
+                seen,
+                person,
+                answers,
+                self.now,
+                (self.departures, self.command.id),
+            )
+            .await
+            .into(),
         )
     }
 
@@ -576,7 +635,7 @@ impl Desk<'_> {
         let forms: Vec<Form> = self
             .store
             .read(|book| {
-                let (_, all) = book.forms.entries();
+                let all = book.forms.entries();
                 let received = all
                     .iter()
                     .filter(|form| roles.iter().any(|role| role.get() == form.role));
@@ -654,22 +713,22 @@ impl Desk<'_> {
         })
     }
 
-    async fn close(&self, mut args: Args<'_>) -> Option<String> {
+    fn close(&self, mut args: Args<'_>) -> Option<String> {
         let name = args.text("formulario")?;
         args.finish()?;
-        Some(match self.edit(|forms| forms.close(name)).await {
+        Some(match self.edit(|forms| forms.close(name)) {
             Ok(()) => "Cerré el formulario. No recibe más respuestas y no se puede volver a abrir. Las guardadas se pueden leer hasta que venzan.".into(),
             Err(text) => text,
         })
     }
 
-    async fn delete(&self, mut args: Args<'_>) -> Option<String> {
+    fn delete(&self, mut args: Args<'_>) -> Option<String> {
         let (name, sure) = (args.text("formulario")?, args.flag("confirmar")?);
         args.finish()?;
         if !sure {
             return Some("No borré nada. Para confirmar, elegí `True` en `confirmar`.".into());
         }
-        Some(match self.edit(|forms| forms.remove(name)).await {
+        Some(match self.edit(|forms| forms.remove(name)) {
             Ok(count) => format!(
                 "Borré el formulario y sus {count} respuestas. Si queda un botón publicado, ya no funciona."
             ),

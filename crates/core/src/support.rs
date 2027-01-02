@@ -37,6 +37,20 @@ impl<User> Actor<'_, User> {
     }
 }
 
+/// Asignación consultada antes de pedir a Discord los roles del responsable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Assignment<User, Id> {
+    pub id: Id,
+    pub person: User,
+    pub area: Option<u32>,
+    revision: u64,
+}
+
+pub struct CheckedHolder<User, Id> {
+    pub assignment: Assignment<User, Id>,
+    pub current: Option<Colleague<User>>,
+}
+
 pub enum Request<User, Id> {
     Enable(bool),
     Open(String),
@@ -58,7 +72,7 @@ pub enum Request<User, Id> {
     Alerts(bool),
     /// Áreas que puede elegir.
     Areas,
-    Categorize(String),
+    Categorize(String, Option<CheckedHolder<User, Id>>),
     Reopen(Id),
     Rate {
         id: Id,
@@ -72,7 +86,7 @@ pub enum Request<User, Id> {
     Take {
         id: Id,
         /// Quien lo tiene y ya no puede atenderlo, según lo comprobó el adaptador.
-        lapsed: Option<User>,
+        lapsed: Option<CheckedHolder<User, Id>>,
     },
     Assign {
         id: Id,
@@ -373,7 +387,7 @@ impl<User: Copy + Eq + Hash, Id: Copy + Eq + Hash> Desk<User, Id> {
 
     /// Reserva el próximo aviso. Guardar el cambio antes de mandarlo. Los atrasados quedan
     /// marcados como no entregados.
-    pub fn claim(&mut self, now: i64) -> Option<(User, Id)> {
+    pub fn claim(&mut self, now: i64) -> Option<(User, Id, u32)> {
         self.expire(now);
         if now <= 0 || !self.has_notices() {
             return None;
@@ -383,19 +397,24 @@ impl<User: Copy + Eq + Hash, Id: Copy + Eq + Hash> Desk<User, Id> {
             let Notice::Pending(at) = case.track.notice else {
                 continue;
             };
-            if now >= at.saturating_add(NOTICE_SECONDS) {
+            if now >= at.saturating_add(NOTICE_SECONDS) || case.track.reservation == u32::MAX {
                 case.track.notice = Notice::Failed;
             } else if enabled {
                 case.track.notice = Notice::Reserved;
-                return Some((case.owner, case.notes[0].id));
+                case.track.reservation += 1;
+                return Some((case.owner, case.notes[0].id, case.track.reservation));
             }
         }
         None
     }
 
     /// Anota qué pasó con un aviso reservado. Si la persona ya miró el caso, no cambia nada.
-    pub fn settle(&mut self, id: Id, delivery: Delivery) -> bool {
-        let waits = |c: &Case<User, Id>| c.notes[0].id == id && c.track.notice == Notice::Reserved;
+    pub fn settle(&mut self, id: Id, reservation: u32, delivery: Delivery) -> bool {
+        let waits = |c: &Case<User, Id>| {
+            c.notes[0].id == id
+                && c.track.reservation == reservation
+                && c.track.notice == Notice::Reserved
+        };
         let Some(index) = self.cases.iter().position(waits) else {
             return false;
         };
@@ -413,9 +432,14 @@ impl<User: Copy + Eq + Hash, Id: Copy + Eq + Hash> Desk<User, Id> {
     }
 
     /// Para comprobar si quien lo tiene sigue atendiendo.
-    pub fn holder(&self, id: Id) -> Option<(User, Option<u32>)> {
+    pub fn holder(&self, id: Id) -> Option<Assignment<User, Id>> {
         let case = self.cases.iter().find(|case| case.notes[0].id == id)?;
-        case.track.holder.map(|holder| (holder, case.track.area))
+        case.track.holder.map(|person| Assignment {
+            id,
+            person,
+            area: case.track.area,
+            revision: case.track.assignment,
+        })
     }
 
     /// Lo que se guarda de alguien del equipo: si tiene el caso y sus movimientos.
@@ -621,7 +645,11 @@ impl<User: Copy + Eq + Hash, Id: Copy + Eq + Hash> Desk<User, Id> {
                 let track = self.track(index);
                 track.alerts = on;
                 if !on {
-                    track.notice = Notice::None;
+                    track.notice = match track.notice {
+                        Notice::Pending(_) => Notice::None,
+                        Notice::Reserved => Notice::Unsure,
+                        other => other,
+                    };
                 }
                 Ok(Response::Alerts(on))
             }
@@ -629,19 +657,30 @@ impl<User: Copy + Eq + Hash, Id: Copy + Eq + Hash> Desk<User, Id> {
                 let areas = self.service.areas.iter();
                 Ok(Response::Areas(areas.map(|a| a.name.clone()).collect()))
             }
-            Request::Categorize(name) => {
+            Request::Categorize(name, current) => {
                 let index = self.own_open(member(actor)?)?;
                 if !self.enabled {
                     return Err(Error::Disabled);
                 }
                 let area = self.service.chosen(&name).ok_or(Error::NoArea)?;
+                let assignment = self.holder(self.cases[index].notes[0].id);
+                if assignment != current.as_ref().map(|check| check.assignment) {
+                    return Err(Error::Held);
+                }
+                let keep = current.is_some_and(|check| {
+                    check.current.is_some_and(|person| {
+                        check.assignment.person == person.person
+                            && self.service.reaches(&person.agent(), area)
+                    })
+                });
                 let track = self.track(index);
                 if track.area == area {
                     return Err(Error::Same);
                 }
                 track.area = area;
-                // Quien lo tenía quizás no atiende el área nueva.
-                track.holder = None;
+                if !keep {
+                    track.holder = None;
+                }
                 track.record(Step::Moved, Author::Owner, now);
                 Ok(Response::Categorized(self.service.place(area)))
             }
@@ -771,7 +810,23 @@ impl<User: Copy + Eq + Hash, Id: Copy + Eq + Hash> Desk<User, Id> {
                 }
                 match self.cases[index].track.holder {
                     Some(holder) if holder == agent.person => return Err(Error::Same),
-                    Some(holder) if Some(holder) != lapsed => return Err(Error::Held),
+                    Some(holder) => {
+                        let Some(CheckedHolder {
+                            assignment: checked,
+                            current: found,
+                        }) = lapsed
+                        else {
+                            return Err(Error::Held);
+                        };
+                        if self.holder(id) != Some(checked)
+                            || found.is_some_and(|who| {
+                                who.person != holder
+                                    || self.service.reaches(&who.agent(), checked.area)
+                            })
+                        {
+                            return Err(Error::Held);
+                        }
+                    }
                     _ => {}
                 }
                 let track = self.track(index);
@@ -846,6 +901,16 @@ impl<User: Copy + Eq + Hash, Id: Copy + Eq + Hash> Desk<User, Id> {
                 track.tag = tag;
                 track.record(Step::Labelled, by, now);
                 Ok(Response::Labelled(tag))
+            }
+            Request::Templates | Request::Template(_)
+                if !self.service.reaches(&agent, None)
+                    && !self
+                        .service
+                        .areas
+                        .iter()
+                        .any(|area| self.service.reaches(&agent, Some(area.id))) =>
+            {
+                Err(Error::Forbidden)
             }
             Request::Templates => {
                 let names = self.service.templates.iter().map(|one| one.name.clone());
@@ -980,18 +1045,16 @@ impl<User: Copy + Eq + Hash, Id: Copy + Eq + Hash> Desk<User, Id> {
             3_600..86_400 => Pace::Day,
             _ => Pace::More,
         });
-        let scores: Vec<_> = cases.iter().filter_map(|c| c.track.score).collect();
-        let score = (scores.len() >= MIN_GROUP).then(|| {
-            let sum: usize = scores.iter().map(|score| usize::from(*score)).sum();
-            // Redondea al entero más cercano, siempre entre 1 y 5.
-            ((sum * 2 + scores.len()) / (scores.len() * 2)) as u8
-        });
+        let ratings = cases
+            .iter()
+            .filter(|case| case.track.score.is_some())
+            .count();
         Some(Stats {
             total: cases.len(),
             split: (!few(open) && !few(closed)).then_some((open, closed)),
             places,
             pace,
-            score,
+            ratings: (ratings >= MIN_GROUP).then_some(ratings),
         })
     }
 }

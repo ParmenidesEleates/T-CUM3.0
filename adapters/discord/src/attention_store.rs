@@ -44,7 +44,6 @@ impl Book {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
-    last_form: u32,
     forms: Vec<SavedForm>,
     last_entry: u32,
     entries: Vec<SavedEntry>,
@@ -54,7 +53,7 @@ struct Saved {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedForm {
-    id: u32,
+    id: u64,
     version: u32,
     name: String,
     about: String,
@@ -147,9 +146,8 @@ fn encode(book: &Book) -> Option<Vec<u8>> {
         question: one.question.clone(),
         answer: one.answer.clone(),
     };
-    let (last_form, forms) = book.forms.entries();
+    let forms = book.forms.entries();
     let saved = Saved {
-        last_form,
         forms: forms.iter().map(form).collect(),
         last_entry: book.faq.last(),
         entries: book.faq.entries().iter().map(entry).collect(),
@@ -202,7 +200,7 @@ fn decode(data: &[u8]) -> Option<Book> {
     let entries = saved.entries.into_iter().map(entry).collect();
     let suggestions = saved.suggestions.into_iter().map(suggestion).collect();
     Some(Book {
-        forms: Forms::restore(saved.last_form, forms).ok()?,
+        forms: Forms::restore(forms).ok()?,
         faq: Faq::restore(saved.last_entry, entries, suggestions).ok()?,
     })
 }
@@ -219,6 +217,8 @@ struct State {
 pub struct AttentionStore {
     file: Sealed,
     state: Mutex<State>,
+    // Solo definiciones confirmadas. El botón no espera al archivo ni copia respuestas.
+    definitions: std::sync::RwLock<Vec<Form>>,
 }
 
 impl AttentionStore {
@@ -239,8 +239,36 @@ impl AttentionStore {
         };
         Ok(Self {
             file,
+            definitions: std::sync::RwLock::new(Self::definitions(&state.book)),
             state: Mutex::new(state),
         })
+    }
+
+    fn definitions(book: &Book) -> Vec<Form> {
+        book.forms
+            .entries()
+            .iter()
+            .map(|f| Form {
+                id: f.id,
+                version: f.version,
+                name: f.name.clone(),
+                about: f.about.clone(),
+                role: f.role,
+                days: f.days,
+                stage: f.stage,
+                fields: f.fields.clone(),
+                replies: Vec::new(),
+            })
+            .collect()
+    }
+
+    pub fn definition(&self, id: u64) -> Option<Form> {
+        self.definitions
+            .read()
+            .ok()?
+            .iter()
+            .find(|f| f.id == id)
+            .cloned()
     }
 
     fn save(&self, book: &Book) -> Option<()> {
@@ -257,10 +285,35 @@ impl AttentionStore {
         edit: impl FnOnce(&mut Book) -> Result<T, E>,
     ) -> Result<Result<T, E>, &'static str> {
         let mut state = self.state.lock().await;
+        self.apply(&mut state, edit)
+    }
+
+    /// Una autorización recién comprobada no se conserva si hay que esperar al disco.
+    pub fn change_now<T, E>(
+        &self,
+        edit: impl FnOnce(&mut Book) -> Result<T, E>,
+    ) -> Result<Result<T, E>, &'static str> {
+        let mut state = self
+            .state
+            .try_lock()
+            .map_err(|_| "Estoy guardando otro cambio. Volvé a intentarlo en un momento.")?;
+        self.apply(&mut state, edit)
+    }
+
+    fn apply<T, E>(
+        &self,
+        state: &mut State,
+        edit: impl FnOnce(&mut Book) -> Result<T, E>,
+    ) -> Result<Result<T, E>, &'static str> {
         let mut next = state.book.clone();
         let result = edit(&mut next);
         if result.is_ok() && (state.unsaved || next != state.book) {
             self.save(&next).ok_or(FAILED)?;
+            let definitions = Self::definitions(&next);
+            *self
+                .definitions
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = definitions;
             *state = State {
                 book: next,
                 unsaved: false,

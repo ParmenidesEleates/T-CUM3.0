@@ -71,7 +71,7 @@ async fn run(discord: &Discord, store: &CaseStore) -> Result<(), &'static str> {
 }
 
 #[tokio::test]
-async fn one_notice_says_only_that_there_is_news() {
+async fn r14_distinct_notices_within_one_second() {
     let dir = TestDir::new("aviso");
     let store = pending(&dir).await;
     let discord = Discord::start(respond).await;
@@ -98,9 +98,9 @@ async fn one_notice_says_only_that_there_is_news() {
     };
     act(&store, Actor::Member(OWNER), 14, read).await;
     act(&store, BOSS, 15, reply()).await;
-    // Un minuto después no es una repetición: Discord descartaría una marca igual.
+    // En el mismo segundo no es una repetición: Discord descartaría una marca igual.
     let (store, dispatches) = (open(&dir), Dispatches::default());
-    let later = || NOW + 60;
+    let later = || NOW;
     tick(&discord.http, GUILD, &store, later, &dispatches)
         .await
         .unwrap();
@@ -208,4 +208,27 @@ async fn nothing_is_sent_without_saving_the_reservation() {
         .await
         .unwrap();
     assert!(discord.changes().is_empty() && store.has_notices().await);
+}
+
+#[tokio::test]
+async fn r14_pause_invalidates_a_reserved_send() {
+    let dir = TestDir::new("pausa");
+    let store = pending(&dir).await;
+    let (person, case, reservation) = store.claim(NOW).await.unwrap().unwrap();
+    act(&store, BOSS, 13, Request::Enable(false)).await;
+    let discord = Discord::start(respond).await;
+    deliver(
+        &discord.http,
+        (GUILD, "prueba"),
+        &store,
+        (person, case),
+        reservation,
+    )
+    .await;
+    assert!(
+        !discord
+            .changes()
+            .iter()
+            .any(|line| line.contains("/messages"))
+    );
 }

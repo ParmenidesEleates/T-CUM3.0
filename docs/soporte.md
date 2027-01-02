@@ -23,13 +23,13 @@ Tu consulta será visible para vos, para **quienes tengan el permiso Gestionar s
 
 La descarga llama «Equipo» a quien respondió, sin nombrarlo. El bot no guarda ese archivo. Quien lo reciba puede leerlo.
 
-Si cambiás de área, quienes la atienden leen la conversación entera y el caso queda sin responsable.
+Si cambiás de área, quienes la atienden leen la conversación entera y la persona responsable sigue a cargo si puede atender el área nueva.
 
 ### Avisos privados
 
 Los avisos empiezan apagados en cada caso. Si los activás, el bot te manda un mensaje directo cuando el equipo responde o cierra el caso. Solo dice que hay novedades y en qué servidor. **No incluye el número, el tema, el texto ni quién respondió.** No manda otro hasta que abras el caso con `/ticket ver`.
 
-Si Discord rechaza el mensaje, la novedad queda marcada en `/ticket listar` y en `/ticket ver`. El bot nunca avisa en un canal. Si no puede confirmar que llegó, por ejemplo por un corte, lo dice ahí y no lo repite. Un aviso que no pudo salir en una hora se descarta y queda la marca. Borrar el caso, apagar los avisos o salir del servidor cancela el que estaba por salir.
+Si Discord rechaza el mensaje, la novedad queda marcada en `/ticket listar` y en `/ticket ver`. El bot nunca avisa en un canal. Si no puede confirmar que llegó, por ejemplo por un corte, lo dice ahí y no lo repite. Un aviso que no pudo salir en una hora se descarta y queda la marca. Borrar el caso, apagar los avisos o salir del servidor cancela el que estaba por salir. Si el envío ya empezó, el mensaje todavía puede llegar.
 
 ## Si atendés consultas
 
@@ -81,7 +81,7 @@ El bot consulta los roles y los accesos actuales en cada lectura y en cada respu
 
 `/soporte ver` con `movimientos` muestra quién tomó, pasó, priorizó, etiquetó, cerró o reabrió el caso, y cuándo. No guarda textos. Se conservan los últimos 40 y vencen con el caso. Lo ve el mismo equipo que puede leer el caso. Quien lo abrió no.
 
-Las estadísticas cubren los casos vigentes que podés atender. No separan por persona del equipo. Con menos de cinco casos no muestran nada, y si un grupo tiene menos de cinco se oculta ese desglose. El tiempo de respuesta aparece en rangos y la valoración, redondeada.
+Las estadísticas cubren los casos vigentes que podés atender. No separan por persona del equipo. Con menos de cinco casos no muestran nada, y si un grupo tiene menos de cinco se oculta ese desglose. El tiempo de respuesta aparece en rangos. A partir de cinco valoraciones se muestra solo la cantidad.
 
 ## Límites y conservación
 

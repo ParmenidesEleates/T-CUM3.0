@@ -262,6 +262,10 @@ pub struct Track<User> {
     /// Quien abrió el caso pidió avisos.
     pub alerts: bool,
     pub notice: Notice,
+    /// Número de la última reserva en este caso.
+    pub reservation: u32,
+    /// Cambia incluso al volver a asignar a la misma persona en la misma área.
+    pub assignment: u64,
     pub moves: Vec<Move<User>>,
 }
 
@@ -275,6 +279,8 @@ impl<User> Default for Track<User> {
             score: None,
             alerts: false,
             notice: Notice::None,
+            reservation: 0,
+            assignment: 0,
             moves: Vec::new(),
         }
     }
@@ -286,13 +292,19 @@ impl<User: Copy + Eq> Track<User> {
             && self
                 .score
                 .is_none_or(|score| closed && SCORES.contains(&score))
-            && (self.alerts || self.notice == Notice::None)
+            && (self.alerts || !matches!(self.notice, Notice::Pending(_) | Notice::Reserved))
             && !matches!(self.notice, Notice::Pending(at) if at <= 0)
             && self.moves.len() <= MAX_MOVES
             && self.moves.iter().all(|one| one.at > 0)
     }
 
     pub(super) fn record(&mut self, step: Step, by: Author<User>, at: i64) {
+        if matches!(
+            step,
+            Step::Taken | Step::Assigned | Step::Transferred | Step::Moved | Step::Escalated
+        ) {
+            self.assignment = self.assignment.wrapping_add(1);
+        }
         if self.moves.len() >= MAX_MOVES {
             self.moves.remove(0);
         }
@@ -363,8 +375,7 @@ pub struct Stats {
     pub split: Option<(usize, usize)>,
     pub places: Vec<(Place, usize)>,
     pub pace: Option<Pace>,
-    /// Redondeado, para que una valoración nueva no se note.
-    pub score: Option<u8>,
+    pub ratings: Option<usize>,
 }
 
 pub(super) fn few(count: usize) -> bool {

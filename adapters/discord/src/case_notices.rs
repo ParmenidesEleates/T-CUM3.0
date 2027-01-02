@@ -19,7 +19,7 @@ async fn deliver(
     (guild, name): (GuildId, &str),
     store: &CaseStore,
     (person, case): (UserId, InteractionId),
-    at: i64,
+    reservation: u32,
 ) -> Delivery {
     match member_roles::member(http, guild, person).await {
         Ok(Some(_)) => {}
@@ -38,9 +38,6 @@ async fn deliver(
             return Delivery::Failed;
         }
     };
-    if !store.is_reserved(case).await {
-        return Delivery::Gone;
-    }
     let text = format!(
         "📬 Hay novedades en tu caso de soporte de **{}**.\nPara verlas, usá `/ticket listar` en ese servidor. Con `/ticket avisos` podés apagar estos mensajes.",
         escape(name)
@@ -49,8 +46,12 @@ async fn deliver(
         .content(text)
         .allowed_mentions(CreateAllowedMentions::new())
         // Discord descarta un reintento interno, pero no otro aviso del mismo caso. Admite 25 letras.
-        .nonce(Nonce::String(format!("{:x}-{at:x}", case.get())))
+        .nonce(Nonce::String(format!("{:x}-{reservation:x}", case.get())))
         .enforce_nonce(true);
+    if !store.is_reserved(case, reservation).await {
+        return Delivery::Failed;
+    }
+    // Una vez iniciado el envío, una pausa o una baja ya no puede retirarlo de Discord.
     match limited(channel.send_message(http, message)).await {
         // Discord aceptó el mensaje, aunque la respuesta no se entienda.
         Ok(_) | Err(serenity::Error::Json(_)) => Delivery::Sent,
@@ -90,11 +91,11 @@ pub async fn tick(
     };
     while let Some(_permit) = dispatches.begin() {
         let at = clock();
-        let Some((person, case)) = store.claim(at).await? else {
+        let Some((person, case, reservation)) = store.claim(at).await? else {
             break;
         };
-        let delivery = deliver(http, (guild, &name), store, (person, case), at).await;
-        store.settle(case, delivery).await?;
+        let delivery = deliver(http, (guild, &name), store, (person, case), reservation).await;
+        store.settle(case, reservation, delivery).await?;
     }
     Ok(())
 }

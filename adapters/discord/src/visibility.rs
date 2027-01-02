@@ -55,6 +55,38 @@ impl View {
         Self::of(http, guild, own, command.user.id).await
     }
 
+    /// Para publicar en nombre de alguien, consultar sus permisos después del canal y del bot.
+    pub async fn publication(
+        http: &Http,
+        guild: GuildId,
+        command: &CommandInteraction,
+    ) -> Option<Self> {
+        let own = UserId::new(command.application_id.get());
+        let user = command.user.id;
+        let (channels, bot) =
+            tokio::try_join!(channels(http, guild), limited(http.get_member(guild, own))).ok()?;
+        let channels = channels?;
+        let (details, actor) = tokio::try_join!(
+            limited(http.get_guild(guild)),
+            limited(http.get_member(guild, user))
+        )
+        .ok()?;
+        if details.id != guild
+            || !crate::diagnostic_checks::is_complete(&details, &bot, own)
+            || !crate::diagnostic_checks::is_complete(&details, &actor, user)
+        {
+            return None;
+        }
+        Some(Self {
+            scene: Scene {
+                guild: details,
+                bot,
+                actor,
+            },
+            channels,
+        })
+    }
+
     /// El canal, si quien pide lo ve.
     pub fn channel(&self, id: u64) -> Option<&GuildChannel> {
         let channel = self.channels.iter().find(|c| c.id.get() == id)?;

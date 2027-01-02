@@ -456,7 +456,7 @@ async fn with_area(dir: &TestDir) -> CaseStore {
         &store,
         Actor::Member(ANA),
         11,
-        Request::Categorize("pagos".into()),
+        Request::Categorize("pagos".into(), None),
     )
     .await;
     store
@@ -487,7 +487,7 @@ async fn two_claims_at_once_leave_one_person_in_charge() {
     }
     let (winners, losers): (Vec<_>, Vec<_>) = results.into_iter().partition(|(_, e)| e.is_none());
     assert!(winners.len() == 1 && losers[0].1 == Some(Error::Held));
-    let holder = open(&dir).holder(id(10)).await.unwrap().0;
+    let holder = open(&dir).holder(id(10)).await.unwrap().person;
     assert_eq!(holder, UserId::new(winners[0].0));
 }
 

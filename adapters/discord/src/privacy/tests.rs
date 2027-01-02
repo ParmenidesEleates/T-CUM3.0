@@ -113,9 +113,26 @@ impl Stores {
 }
 
 async fn ask(sources: &Sources<'_>, action: &str, options: Value) -> (String, Option<Value>) {
+    ask_with_permissions(sources, action, options, 32).await
+}
+
+async fn ask_with_permissions(
+    sources: &Sources<'_>,
+    action: &str,
+    options: Value,
+    permissions: u64,
+) -> (String, Option<Value>) {
     let options = json!([{"name": action, "type": 1, "options": options}]);
     let command = invoke("privacidad", options, json!({}));
-    let (text, file) = run(&command, GUILD, sources, NOW).await;
+    let discord = crate::fake::Discord::start(move |_: &str, path: &str| match path {
+        "/guilds/42" => (
+            200,
+            crate::fake::guild(&[crate::fake::role("42", 0, permissions)]),
+        ),
+        _ => (200, crate::fake::member("104", "42")),
+    })
+    .await;
+    let (text, file) = run(&discord.http, &command, GUILD, sources, NOW).await;
     assert!(text.encode_utf16().count() < 1500, "{text}");
     let file = file.map(|file| {
         assert_eq!(file.filename, FILE);
@@ -134,7 +151,7 @@ async fn forms_suggestions_and_attended_cases_are_exported_and_erased() {
     let stores = Stores::open(&dir);
     stores.fill().await;
     let fill = stores.attention.change(|book| {
-        book.forms.create("Equipo", "Sumate", 20, 10)?;
+        book.forms.create(1, "Equipo", "Sumate", 20, 10)?;
         let field = Field {
             name: "Motivo".into(),
             max: 50,
@@ -332,4 +349,54 @@ async fn a_closed_store_or_a_full_disk_is_not_reported_as_deleted() {
     let (text, _) = ask(&stores.sources(), "borrar", confirm(true)).await;
     assert!(text.contains("Cumpleaños: No pude guardar"), "{text}");
     assert!(stores.vault.get(ANA).await.is_some());
+}
+
+#[tokio::test]
+async fn r14_no_team_metadata_or_inaccessible_case_ids() {
+    let dir = TestDir::new("acceso");
+    let stores = Stores::open(&dir);
+    stores.fill().await;
+    let helper = Actor::Staff(bot_application::support::Agent {
+        person: ANA,
+        manages: true,
+        general: false,
+        roles: &[],
+    });
+    let take = Request::Take {
+        id: 12.into(),
+        lapsed: None,
+    };
+    assert!(matches!(
+        stores
+            .cases
+            .handle(GUILD, helper, 50.into(), NOW, take)
+            .await,
+        Ok(Ok(_))
+    ));
+    let (_, file) = ask_with_permissions(&stores.sources(), "exportar", json!([]), 0).await;
+    let file = file.unwrap();
+    let former = &file["soporte_atendido"][0];
+    assert!(
+        former.get("caso").is_none() && former.get("a_cargo").is_none(),
+        "{former}"
+    );
+    assert_eq!(former["movimientos"].as_array().unwrap().len(), 1);
+    let own = &file["soporte"][0];
+    assert!(own.get("prioridad").is_none() && own.get("etiqueta").is_none());
+}
+
+#[tokio::test]
+async fn r14_privacy_excludes_expired_suggestions() {
+    let dir = TestDir::new("vencida");
+    let stores = Stores::open(&dir);
+    stores
+        .attention
+        .change(|b| b.faq.suggest(ANA.get(), "Pregunta", None, NOW))
+        .await
+        .unwrap()
+        .unwrap();
+    let later = NOW + bot_application::faq::TERM;
+    let data = collect(ANA, &stores.sources(), later).await;
+    assert_eq!(export(&data, ANA, GUILD, later)["sugerencias"], json!([]));
+    assert!(summary(&data).contains("Sugerencias de preguntas: nada guardado"));
 }

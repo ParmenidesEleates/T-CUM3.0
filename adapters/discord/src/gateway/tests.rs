@@ -32,6 +32,8 @@ fn respond(method: &str, path: &str) -> (u16, Value) {
         ("GET", "/guilds/42/members/900") => (200, fake::member("900", "12")),
         // Una persona cualquiera, sin más roles que el de todos.
         ("GET", "/guilds/42/members/104") => (200, fake::member("104", "42")),
+        ("GET", "/guilds/42/members/105") => (200, fake::member("105", "42")),
+        ("GET", "/guilds/42/members/300") => (200, fake::member("300", "42")),
         ("PUT" | "DELETE", _) => (204, Value::Null),
         ("POST", path) if path.ends_with("/test-only/callback") => (204, Value::Null),
         _ => (200, fake::message()),
@@ -2118,6 +2120,7 @@ async fn expired_messages_are_removed_without_a_session() {
     let discord = Discord::start(moderated).await;
     let (antispam, time) = timed();
     let safety = Safety {
+        departures: Arc::default(),
         drafts: Arc::default(),
         antispam: Arc::new(antispam),
         warnings: Arc::default(),
@@ -3308,14 +3311,14 @@ fn modal(custom_id: &str, answers: &[&str]) -> ModalInteraction {
 }
 
 #[tokio::test]
-async fn a_form_opens_a_window_and_a_departure_removes_the_answer() {
+async fn r14_departure_invalidates_pending_interactions() {
     use bot_application::{forms::Field, support::Actor};
     let dir = TestDir::new("formulario-ventana");
     let mut gateway = supported(&dir);
     let store = attention_in(&dir);
     gateway.attention = Some(store.clone());
     let publish = store.change(|book| {
-        book.forms.create("Equipo", "Sumate", 20, 10)?;
+        book.forms.create(1, "Equipo", "Sumate", 20, 10)?;
         let field = Field {
             name: "Motivo".into(),
             max: 50,
@@ -3397,6 +3400,60 @@ async fn a_form_opens_a_window_and_a_departure_removes_the_answer() {
     });
     assert_eq!(left.await, (0, 0));
     assert!(cases_in(&dir).holder(case).await.is_none());
+
+    gateway
+        .on_modal(&discord.http, &modal(&custom_id, &["Tarde"]))
+        .await;
+    let open = asks(
+        300,
+        600,
+        "ticket",
+        "abrir",
+        json!([typed("mensaje", "Tarde")]),
+    );
+    let suggest = asks(
+        300,
+        601,
+        "faq",
+        "sugerir",
+        json!([typed("pregunta", "Tarde")]),
+    );
+    gateway.on_command(&discord.http, &open).await;
+    gateway.on_command(&discord.http, &suggest).await;
+    let counts = store
+        .read(|b| {
+            (
+                b.forms.named("Equipo").unwrap().replies.len(),
+                b.faq.suggestions().len(),
+            )
+        })
+        .await;
+    assert_eq!(
+        (counts, cases.owned(person, now()).await.len()),
+        ((0, 0), 0)
+    );
+
+    // Al volver, el mismo usuario puede enviar pedidos nuevos.
+    let fresh = (instance_report::millis(Timestamp::now()) as u64 + 1 - 1_420_070_400_000) << 22;
+    let mut later = modal(&custom_id, &["Nueva"]);
+    later.id = fresh.into();
+    gateway.on_modal(&discord.http, &later).await;
+    for (mut request, id) in [(open, fresh + 1), (suggest, fresh + 2)] {
+        request.id = id.into();
+        gateway.on_command(&discord.http, &request).await;
+    }
+    let counts = store
+        .read(|b| {
+            (
+                b.forms.named("Equipo").unwrap().replies.len(),
+                b.faq.suggestions().len(),
+            )
+        })
+        .await;
+    assert_eq!(
+        (counts, cases.owned(person, now()).await.len()),
+        ((1, 1), 1)
+    );
 
     // La prueba privada no abre formularios.
     discord.changes();

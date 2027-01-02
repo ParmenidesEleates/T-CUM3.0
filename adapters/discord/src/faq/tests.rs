@@ -31,6 +31,7 @@ async fn ask(
     let mut command = fake::command("faq", options, json!({}));
     command.user.id = person.into();
     let desk = Desk {
+        departures: &Default::default(),
         http: &discord.http,
         command: &command,
         guild: GUILD,

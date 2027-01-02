@@ -21,7 +21,7 @@ async fn filled(dir: &TestDir) -> AttentionStore {
         required: true,
     };
     let edit = |book: &mut Book| {
-        book.forms.create("Equipo", "Sumate", 20, 10)?;
+        book.forms.create(1, "Equipo", "Sumate", 20, 10)?;
         book.forms.set_field("Equipo", field, NOW)?;
         let form = book.forms.publish("Equipo")?;
         let answers = ["respuesta muy privada".into()];
@@ -67,6 +67,9 @@ async fn a_full_disk_confirms_nothing_but_a_departure_is_applied_at_once() {
     assert!(store.change(|book| book.forms.close("Equipo")).await == Err(FAILED));
     let stage = |book: &Book| book.forms.named("Equipo").unwrap().stage;
     assert_eq!(store.read(stage).await, Stage::Open);
+    let snapshot = store.definition(1).unwrap();
+    assert_eq!(snapshot.stage, Stage::Open);
+    assert!(snapshot.replies.is_empty());
     assert!(store.force(|book| book.depart(7, NOW)).await.is_err());
     let replies = |book: &Book| book.forms.named("Equipo").unwrap().replies.len();
     assert_eq!(store.read(replies).await, 0);
@@ -96,7 +99,15 @@ async fn two_simultaneous_answers_leave_only_one() {
     for text in ["uno", "dos"] {
         let (store, seen) = (store.clone(), (form.id, form.version));
         tasks.push(tokio::spawn(async move {
-            crate::forms::submit(&store, seen, 9, vec![text.into()], NOW).await
+            crate::forms::submit(
+                &store,
+                seen,
+                9,
+                vec![text.into()],
+                NOW,
+                (&Default::default(), 1.into()),
+            )
+            .await
         }));
     }
     let mut saved = Vec::new();
@@ -119,4 +130,14 @@ async fn two_simultaneous_answers_leave_only_one() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn r14_window_does_not_wait_for_writer() {
+    let dir = TestDir::new("ventana");
+    let store = filled(&dir).await;
+    let writer = store.state.lock().await;
+    let form = writer.book.forms.named("Equipo").unwrap();
+    let window = crate::forms::window(&store, (form.id, form.version));
+    assert!(window.is_ok());
 }

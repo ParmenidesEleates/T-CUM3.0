@@ -8,7 +8,7 @@ Tocá **Responder** en el mensaje del formulario y completá la ventana. Tambié
 
 1. `/formulario enviar` muestra los que están abiertos.
 2. Con el nombre en `formulario`, te muestra los campos, **qué rol lee las respuestas** y cuándo se borran.
-3. Repetí el comando con la `revision` que aparece ahí y tus respuestas en `respuesta1`, `respuesta2` y siguientes.
+3. Repetí el comando con el código completo de `revision` que aparece ahí, incluidos los dos puntos, y tus respuestas en `respuesta1`, `respuesta2` y siguientes.
 
 Cada persona tiene una sola respuesta por formulario. Si enviás otra, reemplaza la anterior. Para borrarla, usá `/formulario enviar` con `quitar:True`. Si el formulario cambió o se cerró mientras escribías, el bot rechaza el envío y no guarda nada. Volvé a abrirlo para ver la versión actual.
 

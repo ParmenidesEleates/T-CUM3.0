@@ -11,9 +11,11 @@ fn field(name: &str, required: bool) -> Field {
     }
 }
 
-fn open() -> (Forms, (u32, u32)) {
+fn open() -> (Forms, (u64, u32)) {
     let mut forms = Forms::default();
-    forms.create("Equipo de eventos", "Sumate", 20, 10).unwrap();
+    forms
+        .create(1, "Equipo de eventos", "Sumate", 20, 10)
+        .unwrap();
     forms
         .set_field("equipo de EVENTOS", field("¿Por qué?", true), NOW)
         .unwrap();
@@ -65,7 +67,7 @@ fn one_answer_per_person_can_be_replaced_or_withdrawn() {
         Err(Error::NotFound)
     );
     // El número de uno borrado no vuelve.
-    forms.create("Otro", "Sumate", 20, 10).unwrap();
+    forms.create(2, "Otro", "Sumate", 20, 10).unwrap();
     assert_ne!(forms.named("otro").unwrap().id, seen.0);
 }
 
@@ -149,8 +151,8 @@ fn secrets_cannot_be_asked() {
 #[test]
 fn limits_and_impossible_data_are_rejected() {
     let (forms, seen) = open();
-    let (last, all) = forms.entries();
-    assert!(Forms::restore(last, all.to_vec()).is_ok());
+    let all = forms.entries();
+    assert!(Forms::restore(all.to_vec()).is_ok());
     let broken: [fn(&mut Form); 8] = [
         |form| form.role = 0,
         |form| form.version = 0,
@@ -170,18 +172,20 @@ fn limits_and_impossible_data_are_rejected() {
     for edit in broken {
         let mut all = all.to_vec();
         edit(&mut all[0]);
-        assert!(Forms::restore(last, all).is_err());
+        assert!(Forms::restore(all).is_err());
     }
-    assert!(Forms::restore(0, all.to_vec()).is_err());
+    assert!(Forms::restore([all, all].concat()).is_err());
 
     let mut forms = Forms::default();
-    assert_eq!(forms.create("a", "b", 1, 0), Err(Error::InvalidTerm));
-    assert_eq!(forms.create("", "b", 1, 1), Err(Error::InvalidName));
+    assert_eq!(forms.create(1, "a", "b", 1, 0), Err(Error::InvalidTerm));
+    assert_eq!(forms.create(1, "", "b", 1, 1), Err(Error::InvalidName));
     for index in 0..MAX_FORMS {
-        forms.create(&format!("F{index}"), "b", 1, 1).unwrap();
+        forms
+            .create(index as u64 + 1, &format!("F{index}"), "b", 1, 1)
+            .unwrap();
     }
-    assert_eq!(forms.create("f0", "b", 1, 1), Err(Error::Taken));
-    assert_eq!(forms.create("otro", "b", 1, 1), Err(Error::Full));
+    assert_eq!(forms.create(1, "f0", "b", 1, 1), Err(Error::Taken));
+    assert_eq!(forms.create(1, "otro", "b", 1, 1), Err(Error::Full));
     assert_eq!(forms.publish("f0").err(), Some(Error::NoFields));
     for index in 0..MAX_FIELDS {
         forms

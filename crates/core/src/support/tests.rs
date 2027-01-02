@@ -294,7 +294,7 @@ fn an_area_is_read_only_with_one_of_its_roles() {
     });
     assert_eq!(error(&mut desk, general, read()), None);
     assert_eq!(
-        error(&mut desk, Member(1), Categorize("pagos".into())),
+        error(&mut desk, Member(1), Categorize("pagos".into(), None)),
         None
     );
     assert_eq!(error(&mut desk, agent(5, &[10]), read()), None);
@@ -332,7 +332,7 @@ fn one_person_holds_a_case_and_only_the_administration_takes_it_away() {
     let mut desk = with_areas();
     open(&mut desk, 1, 11);
     assert_eq!(
-        error(&mut desk, Member(1), Categorize("Pagos".into())),
+        error(&mut desk, Member(1), Categorize("Pagos".into(), None)),
         None
     );
     let (one, two) = (agent(5, &[10]), agent(6, &[10]));
@@ -385,7 +385,10 @@ fn one_person_holds_a_case_and_only_the_administration_takes_it_away() {
     // Si quien lo tenía ya no atiende el área, otra persona lo puede tomar.
     let lapsed = Take {
         id: 11,
-        lapsed: Some(5),
+        lapsed: Some(CheckedHolder {
+            assignment: desk.holder(11).unwrap(),
+            current: None,
+        }),
     };
     assert_eq!(error(&mut desk, two, lapsed), None);
     assert_eq!(error(&mut desk, two, urgent()), None);
@@ -439,8 +442,8 @@ fn there_is_one_notice_until_the_person_looks() {
     assert!(!desk.has_notices());
     reply_at(&mut desk, 14, 52);
     reply_at(&mut desk, 15, 53);
-    assert!(desk.claim(54) == Some((1, 11)) && desk.claim(54).is_none());
-    assert!(desk.settle(11, Delivery::Failed) && !desk.settle(11, Delivery::Sent));
+    assert!(desk.claim(54) == Some((1, 11, 1)) && desk.claim(54).is_none());
+    assert!(desk.settle(11, 1, Delivery::Failed) && !desk.settle(11, 1, Delivery::Sent));
     reply_at(&mut desk, 16, 55);
     assert!(desk.claim(56).is_none());
     // La marca se ve y se retira al mirar. Después puede haber otro aviso.
@@ -457,7 +460,7 @@ fn there_is_one_notice_until_the_person_looks() {
     assert!(desk.claim(62).is_some());
     // Un corte después de reservarlo. No se repite.
     assert!(desk.resume() && !desk.resume());
-    assert!(desk.claim(63).is_none() && !desk.settle(11, Delivery::Sent));
+    assert!(desk.claim(63).is_none() && !desk.settle(11, 1, Delivery::Sent));
     assert!(desk.cases()[0].track.notice == Notice::Unsure);
     assert!(desk.execute(Member(1), 21, 64, read()).is_ok());
     reply_at(&mut desk, 22, 65);
@@ -490,7 +493,7 @@ fn leaving_expiring_and_pausing_stop_pending_notices() {
     open(&mut desk, 1, 11);
     for (actor, request) in [
         (Member(1), Alerts(true)),
-        (Member(1), Categorize("Pagos".into())),
+        (Member(1), Categorize("Pagos".into(), None)),
         (agent(5, &[10]), take(11)),
         (agent(5, &[10]), reply(11)),
     ] {
@@ -543,7 +546,7 @@ fn a_closed_case_can_be_rated_and_reopened_within_its_term() {
 }
 
 #[test]
-fn statistics_hide_small_groups() {
+fn r14_statistics_hide_small_groups_and_scores() {
     let mut desk = with_areas();
     let stats = |desk: &mut Book| match desk.execute(STAFF, 999, 40, Stats) {
         Ok(Response::Stats(stats)) => stats,
@@ -559,7 +562,7 @@ fn statistics_hide_small_groups() {
     for id in 0..5 {
         let owner = Member(100 + id);
         assert!(
-            desk.execute(owner, 999, 20, Categorize("Pagos".into()))
+            desk.execute(owner, 999, 20, Categorize("Pagos".into(), None))
                 .is_ok()
         );
     }
@@ -575,17 +578,17 @@ fn statistics_hide_small_groups() {
     let shown = stats(&mut desk).unwrap();
     assert_eq!((shown.total, shown.split), (11, None));
     assert_eq!(shown.places.len(), 2);
-    assert!(shown.pace.is_none() && shown.score.is_none());
+    assert!(shown.pace.is_none() && shown.ratings.is_none());
     assert!(desk.execute(STAFF, 304, 20, reply(204)).is_ok());
     assert!(desk.execute(STAFF, 999, 20, Close(204)).is_ok());
     let rate = Rate { id: 204, score: 1 };
     assert!(desk.execute(Member(104), 999, 20, rate).is_ok());
     let shown = stats(&mut desk).unwrap();
     assert_eq!(shown.split, Some((6, 5)));
-    assert_eq!((shown.pace, shown.score), (Some(Pace::Hour), Some(4)));
-    // Con cinco se ve el promedio. Mover un caso deja un grupo chico y oculta el desglose.
+    assert_eq!((shown.pace, shown.ratings), (Some(Pace::Hour), Some(5)));
+    // Con cinco se ve la cantidad. Mover un caso deja un grupo chico y oculta el desglose.
     assert!(
-        desk.execute(Member(110), 999, 20, Categorize("tecnica".into()))
+        desk.execute(Member(110), 999, 20, Categorize("tecnica".into(), None))
             .is_ok()
     );
     assert!(stats(&mut desk).unwrap().places.is_empty());
@@ -677,4 +680,97 @@ fn templates_and_areas_have_limits() {
         edit(&mut service);
         assert!(Book::restore(true, service, Vec::new()).is_err());
     }
+}
+
+#[test]
+fn r14_templates_need_current_access() {
+    let mut desk = with_areas();
+    assert_eq!(
+        error(
+            &mut desk,
+            STAFF,
+            SaveTemplate {
+                name: "Hola".into(),
+                text: "Texto".into()
+            }
+        ),
+        None
+    );
+    for request in [Templates, Template("Hola".into())] {
+        assert_eq!(
+            error(&mut desk, agent(4, &[]), request),
+            Some(Error::Forbidden)
+        );
+    }
+}
+
+#[test]
+fn r14_take_cannot_reuse_a_check_in_another_area() {
+    let mut desk = with_areas();
+    open(&mut desk, 1, 11);
+    assert_eq!(
+        error(&mut desk, Member(1), Categorize("Pagos".into(), None)),
+        None
+    );
+    assert_eq!(error(&mut desk, agent(5, &[10]), take(11)), None);
+    let stale = Take {
+        id: 11,
+        lapsed: Some(CheckedHolder {
+            assignment: desk.holder(11).unwrap(),
+            current: None,
+        }),
+    };
+    assert_eq!(
+        error(
+            &mut desk,
+            STAFF,
+            Transfer {
+                id: 11,
+                to: Some(colleague(5, &[20])),
+                area: Some("Técnica".into())
+            }
+        ),
+        None
+    );
+    assert_eq!(error(&mut desk, agent(6, &[20]), stale), Some(Error::Held));
+}
+
+#[test]
+fn r14_alert_toggle_does_not_reset_delivery() {
+    for delivery in [Delivery::Sent, Delivery::Unsure] {
+        let mut desk = active();
+        open(&mut desk, 1, 11);
+        assert!(desk.execute(Member(1), 12, 11, Alerts(true)).is_ok());
+        assert!(desk.execute(STAFF, 13, 12, reply(11)).is_ok());
+        assert!(desk.claim(13).is_some() && desk.settle(11, 1, delivery));
+        for on in [false, true] {
+            assert!(desk.execute(Member(1), 14, 14, Alerts(on)).is_ok());
+        }
+        assert!(desk.execute(STAFF, 15, 15, reply(11)).is_ok());
+        assert!(desk.claim(16).is_none());
+    }
+}
+
+#[test]
+fn r14_category_keeps_a_holder_with_access_to_both_areas() {
+    let mut desk = with_areas();
+    open(&mut desk, 1, 11);
+    assert_eq!(
+        error(&mut desk, Member(1), Categorize("Pagos".into(), None)),
+        None
+    );
+    assert_eq!(error(&mut desk, agent(5, &[10, 20]), take(11)), None);
+    let check = CheckedHolder {
+        assignment: desk.holder(11).unwrap(),
+        current: Some(colleague(5, &[10, 20])),
+    };
+    assert_eq!(
+        error(
+            &mut desk,
+            Member(1),
+            Categorize("Técnica".into(), Some(check))
+        ),
+        None
+    );
+    assert_eq!(desk.holder(11).unwrap().person, 5);
 }

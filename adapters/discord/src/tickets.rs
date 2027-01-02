@@ -3,9 +3,10 @@
 use bot_application::{
     community::visible_key,
     support::{
-        Actor, AreaEdit, Author, Case, Colleague, Error, MAX_AREAS, MAX_CASES, MAX_NAME, MAX_NOTES,
-        MAX_ROLES, MAX_TEMPLATES, MAX_TEXT, MIN_GROUP, Move, Note, Notice, PAGE_SIZE, Pace, Place,
-        Priority, Queue, RETENTION_SECONDS, Request, Response, Scope, Stats, Step, Summary, Tag,
+        AreaEdit, Author, Case, CheckedHolder, Colleague, Error, MAX_AREAS, MAX_CASES, MAX_NAME,
+        MAX_NOTES, MAX_ROLES, MAX_TEMPLATES, MAX_TEXT, MIN_GROUP, Move, Note, Notice, PAGE_SIZE,
+        Pace, Place, Priority, Queue, RETENTION_SECONDS, Request, Response, Scope, Stats, Step,
+        Summary, Tag,
     },
 };
 use serenity::all::{
@@ -21,6 +22,8 @@ use crate::{
     visibility::paged,
 };
 
+#[cfg(test)]
+use bot_application::support::Actor;
 #[cfg(test)]
 mod tests;
 
@@ -138,7 +141,7 @@ pub fn options(scope: Scope) -> Vec<CreateCommandOption> {
                 CreateCommandOption::new(
                     Integer,
                     "puntos",
-                    "De 1, mala, a 5, muy buena. El equipo solo ve promedios.",
+                    "De 1, mala, a 5, muy buena. El equipo solo ve la cantidad a partir de cinco valoraciones.",
                 )
                 .min_int_value(1)
                 .max_int_value(5)
@@ -317,7 +320,7 @@ fn parse(command: &CommandInteraction, scope: Scope) -> Option<Order> {
         }),
         (Personal, "avisos") => Ready(Request::Alerts(args.flag("activar")?)),
         (Personal, "categoria") => Ready(match args.text("area") {
-            Some(area) => Request::Categorize(area.into()),
+            Some(area) => Request::Categorize(area.into(), None),
             None => Request::Areas,
         }),
         (Personal, "reabrir") => Ready(Request::Reopen(parse_id(args.text("id")?)?)),
@@ -631,9 +634,9 @@ fn statistics(stats: Option<&Stats>) -> String {
         Some(Pace::More) => "\nPrimera respuesta: la mitad tarda un día o más",
         None => "\nPrimera respuesta: todavía hay pocas",
     });
-    match stats.score {
-        Some(score) => text.push_str(&format!("\nValoración: cerca de {score} de 5")),
-        None => text.push_str("\nValoración: todavía hay pocas"),
+    match stats.ratings {
+        Some(count) => text.push_str(&format!("\nValoraciones: {count}")),
+        None => text.push_str("\nValoraciones: todavía hay pocas"),
     }
     text.push_str("\nNo separo por persona del equipo.");
     text
@@ -702,7 +705,7 @@ fn describe(
         Response::Closed => "Cerraste el caso. No admite más mensajes y se puede seguir leyendo hasta que venza o se borre.".into(),
         Response::Deleted => "Borraste el caso con todos sus mensajes.".into(),
         Response::Alerts(true) => "Listo. Cuando el equipo responda o cierre este caso, te mando un mensaje directo. Solo dice que hay novedades, sin el tema ni el texto. No mando otro hasta que mires el caso.\nSi no aceptás mensajes directos, la marca queda en `/ticket listar`.".into(),
-        Response::Alerts(false) => "Listo. No te mando más avisos de este caso. Si había uno por salir, lo cancelé.".into(),
+        Response::Alerts(false) => "Listo. No te mando más avisos de este caso. Si ya estaba en camino, todavía puede llegar.".into(),
         Response::Areas(names) if names.is_empty() => "Este servidor no tiene áreas. Tu caso lo atiende el equipo de soporte.".into(),
         Response::Areas(names) => {
             let names: Vec<_> = names.iter().map(|name| label(name)).collect();
@@ -719,7 +722,7 @@ fn describe(
             }
         ),
         Response::Reopened => "Reabriste el caso. Conserva la fecha de vencimiento original.".into(),
-        Response::Rated(score) => format!("Guardé tu valoración: {score} de 5. El equipo solo ve promedios con {MIN_GROUP} valoraciones o más."),
+        Response::Rated(score) => format!("Guardé tu valoración: {score} de 5. El equipo solo ve cuántas valoraciones hubo a partir de {MIN_GROUP}."),
         Response::Exported(case) => format!(
             "Acá está tu conversación del caso `{}`. Solo la ves vos. El bot no guarda este archivo: queda en tus manos, y quien lo reciba puede leerlo.",
             case.notes[0].id
@@ -795,6 +798,7 @@ fn explain(error: Error, scope: Scope) -> String {
         Error::InvalidTime | Error::Corrupt => FAILED.into(),
         Error::NoneOpen => "No tenés un caso abierto. Abrí uno con `/ticket abrir`.".into(),
         Error::StillOpen => "Ese caso sigue abierto. Esto se puede hacer cuando está cerrado.".into(),
+        Error::Held if scope == Scope::Personal => "Cambió la asignación del caso. Volvé a elegir el área.".into(),
         Error::Held => "Ese caso está a cargo de otra persona. No hice ningún cambio. Podés leerlo, y quien lo tiene puede transferírtelo. Con **Gestionar servidor** se reasigna con `/soporte asignar`.".into(),
         Error::Same => "Ya estaba así. No hice ningún cambio.".into(),
         Error::Unreachable => "Esa persona no puede atender el área del caso en este momento. No hice ningún cambio. Revisá sus roles en `/soporte colas` o sus accesos.".into(),
@@ -826,10 +830,10 @@ enum People<'a> {
         http: &'a Http,
         guild: GuildId,
         grants: Option<&'a AccessStore>,
-        now: i64,
+        departures: &'a attendance::Departures,
     },
     #[cfg(test)]
-    Known(&'a [Colleague<UserId>]),
+    Known(&'a [Colleague<UserId>], Actor<'a, UserId>, i64),
 }
 
 impl People<'_> {
@@ -840,10 +844,10 @@ impl People<'_> {
                 http,
                 guild,
                 grants,
-                now,
-            } => attendance::colleague(http, *guild, person, *grants, None, *now).await,
+                ..
+            } => attendance::colleague(http, *guild, person, *grants, None).await,
             #[cfg(test)]
-            Self::Known(all) => Ok(all.iter().find(|one| one.person == person).cloned()),
+            Self::Known(all, ..) => Ok(all.iter().find(|one| one.person == person).cloned()),
         }
     }
 
@@ -859,20 +863,29 @@ impl People<'_> {
 
 async fn respond(
     command: &CommandInteraction,
-    actor: Actor<'_, UserId>,
+    scope: Scope,
     store: &CaseStore,
-    now: i64,
     people: &People<'_>,
 ) -> Answer {
-    let (scope, reader) = match actor {
-        Actor::Member(_) => (Scope::Personal, None),
-        Actor::Staff(agent) => (Scope::Staff, Some(agent.person)),
-    };
+    let reader = (scope == Scope::Staff).then_some(command.user.id);
     let (Some(guild), Some(order)) = (command.guild_id, parse(command, scope)) else {
         return INVALID.into();
     };
     let moves = matches!(order, Order::Moves(_));
     let request = match order {
+        Order::Ready(Request::Categorize(name, _)) => {
+            let current = match store.open_holder(command.user.id).await {
+                Some(assignment) => match people.find(assignment.person).await {
+                    Ok(current) => Some(CheckedHolder {
+                        assignment,
+                        current,
+                    }),
+                    Err(()) => return attendance::UNCHECKED.into(),
+                },
+                None => None,
+            };
+            Request::Categorize(name, current)
+        }
         Order::Ready(request) => request,
         Order::Moves(id) => Request::Read { id, page: None },
         Order::Assign(id, person) => match people.expect(person).await {
@@ -902,20 +915,67 @@ async fn respond(
         }
         _ => 1,
     };
+    let reading_template = matches!(request, Request::Templates | Request::Template(_));
     let taking = match request {
         Request::Take { id, .. } => Some(id),
         _ => None,
     };
-    let mut result = store.handle(guild, actor, command.id, now, request).await;
-    // Quien lo tenía pudo perder el acceso. Un caso no puede quedar sin nadie que responda.
+    let departures = match people {
+        People::Discord { departures, .. } => *departures,
+        #[cfg(test)]
+        People::Known(..) => &Default::default(),
+    };
+    let check = || async {
+        let person = command.user.id;
+        match people {
+            People::Discord { http, grants, .. } => {
+                let own = match scope {
+                    Scope::Staff => Some(
+                        attendance::colleague(http, guild, person, *grants, Some(command))
+                            .await
+                            .ok()
+                            .flatten()
+                            .ok_or(attendance::UNCHECKED)?,
+                    ),
+                    Scope::Personal if attendance::present(http, guild, person).await => None,
+                    _ => return Err(attendance::UNCHECKED),
+                };
+                Ok((person, own, Timestamp::now().unix_timestamp()))
+            }
+            #[cfg(test)]
+            People::Known(_, actor, now) => match actor {
+                Actor::Member(owner) => Ok((*owner, None, *now)),
+                Actor::Staff(agent) => Ok((
+                    agent.person,
+                    Some(Colleague {
+                        person: agent.person,
+                        manages: agent.manages,
+                        general: agent.general,
+                        roles: agent.roles.to_vec(),
+                    }),
+                    *now,
+                )),
+            },
+        }
+    };
+    let mut result = store
+        .checked(guild, command.id, request, departures, check)
+        .await;
+    // Solo se consulta al responsable tras comprobar que el pedido puede ver el caso.
     if let (Ok(Err(Error::Held)), Some(id)) = (&result, taking)
-        && let Some((holder, area)) = store.holder(id).await
-        && let Ok(found) = people.find(holder).await
-        && !reaches(store, found.as_ref(), area).await
+        && let Some(assignment) = store.holder(id).await
+        && let Ok(found) = people.find(assignment.person).await
     {
-        let lapsed = Some(holder);
-        let request = Request::Take { id, lapsed };
-        result = store.handle(guild, actor, command.id, now, request).await;
+        let request = Request::Take {
+            id,
+            lapsed: Some(CheckedHolder {
+                assignment,
+                current: found,
+            }),
+        };
+        result = store
+            .checked(guild, command.id, request, departures, check)
+            .await;
     }
     match result {
         Ok(Ok(Response::Read {
@@ -932,18 +992,15 @@ async fn respond(
             };
             Answer { text, file }
         }
+        Ok(Err(Error::Forbidden)) if reading_template => {
+            "Ya no tenés acceso a soporte. Revisá tus roles o pedí acceso al equipo.".into()
+        }
         Ok(Err(error)) => explain(error, scope).into(),
+        Err(attendance::UNCHECKED) => attendance::UNCHECKED.into(),
         Err(reason) => {
             eprintln!("{reason}");
             FAILED.into()
         }
-    }
-}
-
-async fn reaches(store: &CaseStore, person: Option<&Colleague<UserId>>, area: Option<u32>) -> bool {
-    match person {
-        Some(person) => store.service().await.reaches(&person.agent(), area),
-        None => false,
     }
 }
 
@@ -954,34 +1011,19 @@ pub struct Desk<'a> {
     pub guild: GuildId,
     pub store: &'a CaseStore,
     pub grants: Option<&'a AccessStore>,
-    pub now: i64,
+    pub departures: &'a attendance::Departures,
 }
 
 impl Desk<'_> {
     /// Atiende un pedido ya autorizado. La respuesta es para mostrar en privado. La identidad
     /// viene de Discord: ninguna opción puede cambiarla.
     pub async fn run(&self, scope: Scope) -> Answer {
-        let (command, user) = (self.command, self.command.user.id);
         let people = People::Discord {
             http: self.http,
             guild: self.guild,
             grants: self.grants,
-            now: self.now,
+            departures: self.departures,
         };
-        if scope == Scope::Personal {
-            let actor = Actor::Member(user);
-            return respond(command, actor, self.store, self.now, &people).await;
-        }
-        let (http, guild) = (self.http, self.guild);
-        let own =
-            attendance::colleague(http, guild, user, self.grants, Some(command), self.now).await;
-        match own {
-            Ok(Some(own)) => {
-                let actor = Actor::Staff(own.agent());
-                respond(command, actor, self.store, self.now, &people).await
-            }
-            Ok(None) => explain(Error::NotFound, scope).into(),
-            Err(()) => attendance::UNCHECKED.into(),
-        }
+        respond(self.command, scope, self.store, &people).await
     }
 }

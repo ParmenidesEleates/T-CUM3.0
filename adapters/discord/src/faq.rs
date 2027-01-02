@@ -139,6 +139,7 @@ fn suggestions(faq: &Faq, page: usize, now: i64) -> String {
 
 /// Todo lo que necesita una orden.
 pub struct Desk<'a> {
+    pub departures: &'a attendance::Departures,
     pub http: &'a Http,
     pub command: &'a CommandInteraction,
     pub guild: GuildId,
@@ -157,14 +158,24 @@ impl Desk<'_> {
         self.answer().await.unwrap_or_else(|| INVALID.into())
     }
 
-    async fn edit(
+    fn edit(
         &self,
         done: impl FnOnce(u32) -> String,
         edit: impl FnOnce(&mut Faq) -> Result<u32, Error>,
     ) -> String {
-        match self.store.change(|book| edit(&mut book.faq)).await {
+        match self.store.change_now(|book| {
+            if !self
+                .departures
+                .allows(self.command.user.id, self.command.id)
+            {
+                return Err(
+                    "El pedido es anterior a tu salida del servidor. Volvé a enviarlo.".to_owned(),
+                );
+            }
+            edit(&mut book.faq).map_err(explain)
+        }) {
             Ok(Ok(id)) => done(id),
-            Ok(Err(error)) => explain(error),
+            Ok(Err(text)) => text,
             Err(error) => error.into(),
         }
     }
@@ -206,12 +217,11 @@ impl Desk<'_> {
                                 "Publiqué la respuesta con el número {id}. Cualquiera la encuentra con `/faq buscar`."
                             )
                         };
-                        self.edit(done, |faq| faq.create(text, from, now)).await
+                        self.edit(done, |faq| faq.create(text, from, now))
                     }
                     ("editar", Some(id)) => {
                         let done = |id| format!("Cambié la respuesta {id}.");
                         self.edit(done, |faq| faq.edit(id, text, from, now).map(|()| id))
-                            .await
                     }
                     _ => return None,
                 })
@@ -252,13 +262,16 @@ impl Desk<'_> {
                 {
                     return Some(CHANNEL.into());
                 }
+                if !attendance::present(self.http, self.guild, self.command.user.id).await {
+                    return Some(attendance::UNCHECKED.into());
+                }
                 let person = self.command.user.id.get();
                 let done = |_| {
                     "Guardé tu sugerencia. No se publica hasta que el equipo la apruebe. Se borra a los 30 días si nadie la revisa.".to_owned()
                 };
                 let suggest =
                     |faq: &mut Faq| faq.suggest(person, question, answer, now).map(|()| 0);
-                Some(self.edit(done, suggest).await)
+                Some(self.edit(done, suggest))
             }
             "retirar" => {
                 let id = u32::try_from(args.number("numero")?).ok()?;
@@ -270,7 +283,7 @@ impl Desk<'_> {
                         .or_else(|error| faq.reject(id).map_err(|_| error))?;
                     Ok(id)
                 };
-                Some(self.edit(done, remove).await)
+                Some(self.edit(done, remove))
             }
             _ => None,
         }

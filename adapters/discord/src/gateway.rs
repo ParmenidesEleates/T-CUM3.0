@@ -117,6 +117,7 @@ struct Gateway {
 /// Estado temporal de moderación y borradores de ajustes. Se conserva al reconectar y nunca se escribe en el disco.
 #[derive(Clone, Default)]
 struct Safety {
+    departures: Arc<crate::attendance::Departures>,
     antispam: Arc<AntiSpam>,
     warnings: Arc<Warnings>,
     drafts: Arc<Drafts>,
@@ -139,6 +140,8 @@ impl Safety {
     async fn tidy(&self, every: Duration) -> Infallible {
         loop {
             sleep(every).await;
+            self.departures
+                .tidy(instance_report::millis(Timestamp::now()));
             self.antispam.cleanup();
             self.warnings.cleanup().await;
             self.purges.retain(|_| true);
@@ -360,12 +363,12 @@ impl Gateway {
             Operation::Support(scope) => Ok(match self.desk() {
                 Some(store) => {
                     let desk = tickets::Desk {
+                        departures: &self.safety.departures,
                         http,
                         command,
                         guild: self.guild,
                         store,
                         grants: self.grants(),
-                        now: now(),
                     };
                     let answer = Box::pin(desk.run(scope)).await;
                     attachment = answer.file;
@@ -512,6 +515,7 @@ impl Gateway {
             Operation::Forms(_) | Operation::Faq(_) => Ok(match self.attention() {
                 Some(store) if matches!(operation, Operation::Forms(_)) => {
                     let desk = forms::Desk {
+                        departures: &self.safety.departures,
                         http,
                         command,
                         guild: self.guild,
@@ -524,6 +528,7 @@ impl Gateway {
                 }
                 Some(store) => {
                     let desk = faq::Desk {
+                        departures: &self.safety.departures,
                         http,
                         command,
                         guild: self.guild,
@@ -558,7 +563,7 @@ impl Gateway {
                     attention: self.attention(),
                     warnings: &self.safety.warnings,
                 };
-                let (text, file) = privacy::run(command, self.guild, &sources, now()).await;
+                let (text, file) = Box::pin(privacy::run(http, command, self.guild, &sources, now())).await;
                 attachment = file;
                 Ok(text)
             }
@@ -689,7 +694,7 @@ impl Gateway {
 
     /// Botón de un formulario. La ventana tiene que ser la primera respuesta, así que no espera a
     /// Discord: lo que falte comprobar se comprueba al enviarla.
-    async fn on_form(&self, http: &Http, button: &ComponentInteraction, seen: (u32, u32)) {
+    async fn on_form(&self, http: &Http, button: &ComponentInteraction, seen: (u64, u32)) {
         let access = self.access(Capabilities::default(), Granted::NONE);
         let refused = match self.app.execute(Operation::Forms(FormAction::Use), access) {
             Reply::Denied(denial) => Some(translate::refusal(denial, &self.mode)),
@@ -697,7 +702,7 @@ impl Gateway {
         };
         let response = match (refused, self.attention()) {
             (Some(refusal), _) => refusal,
-            (None, Some(store)) => match forms::window(store, seen).await {
+            (None, Some(store)) => match forms::window(store, seen) {
                 Ok(window) => window,
                 Err(text) => translate::told(text, &self.mode),
             },
@@ -723,7 +728,18 @@ impl Gateway {
             return;
         }
         let text = match self.attention() {
-            Some(store) => forms::submit(store, seen, modal.user.id.get(), answers, now()).await,
+            Some(store) if crate::attendance::present(http, self.guild, modal.user.id).await => {
+                forms::submit(
+                    store,
+                    seen,
+                    modal.user.id.get(),
+                    answers,
+                    now(),
+                    (&self.safety.departures, modal.id),
+                )
+                .await
+            }
+            Some(_) => crate::attendance::UNCHECKED.into(),
             None => NO_ATTENTION.into(),
         };
         if let Err(error) = modal.edit_response(http, self.edit(Ok(text))).await {
@@ -938,6 +954,9 @@ impl Gateway {
             return;
         }
         let left = now();
+        self.safety
+            .departures
+            .record(user.id, instance_report::millis(Timestamp::now()));
         self.screening.lock().await.remove(&user.id);
         self.safety.depart(user.id).await;
         if let Some(vault) = &self.vault
