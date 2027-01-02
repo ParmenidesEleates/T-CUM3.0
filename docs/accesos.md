@@ -9,7 +9,7 @@ Permite que un rol o una persona use una función del bot sin recibir **Gestiona
 | Encuestas | `/encuesta` |
 | Sorteos | `/sorteo` |
 | Recordatorios y agenda | `/recordatorio` y `/agenda` |
-| Atención de soporte | Ver, responder y cerrar casos con `/soporte`. No permite activar ni desactivar el servicio |
+| Atención de soporte | Atender con `/soporte` los casos que no tienen área. No permite activar ni desactivar el servicio, cambiar las áreas ni asignar casos |
 
 La moderación, los roles, los módulos y los ajustes no se pueden conceder. Para esas funciones usá los permisos de Discord.
 
@@ -34,7 +34,9 @@ Por ejemplo, para que una persona organice sorteos en un solo canal durante una 
 Después comprobá que Discord le muestre el comando. `/encuesta`, `/sorteo` y otros aparecen solo para quienes gestionan el servidor. Para mostrarlos, abrí **Ajustes del servidor → Integraciones**, elegí el bot y agregá el rol o la persona en ese comando. El bot no puede hacerlo por vos.
 
 > [!WARNING]
-> Con **Atención de soporte**, la persona puede leer todos los casos vigentes, también los anteriores. Concedela solo a quien pueda ver esas consultas.
+> Con **Atención de soporte**, la persona puede leer todos los casos vigentes sin área, también los anteriores. Concedela solo a quien pueda ver esas consultas.
+
+Los casos de un [área](soporte.md#áreas) los atienden los roles que se eligen con `/soporte colas`. Si la comunidad no creó áreas, este acceso alcanza a todos los casos, como antes.
 
 ## Límites
 

@@ -145,7 +145,9 @@ fn catalog_matches_gateway_requests_and_default_permissions() {
         ("equipos", None),
         ("estado", guild),
         ("expulsar", Some("2")),
+        ("faq", None),
         ("fecha", None),
+        ("formulario", None),
         ("fuente", None),
         ("info", None),
         ("integridad", Some("8")),
@@ -233,6 +235,8 @@ fn only_actions_with_data_accept_options() {
         ("invitaciones", true),
         ("ausente", true),
         ("utilidad", true),
+        ("formulario", true),
+        ("faq", true),
     ] {
         let mut input = payload(name);
         input["data"]["options"] = json!([{"name": "extra", "type": 3, "value": "abc"}]);
@@ -375,6 +379,7 @@ const COMPLETE: Features = Features {
     containment: true,
     entry: true,
     community: true,
+    attention: true,
     greetings: true,
     warning: "",
 };
@@ -437,6 +442,8 @@ fn help_lists_what_each_person_can_run() {
         "verificacion",
         "directorio",
         "ausente",
+        "formulario",
+        "faq",
         "utilidad",
     ];
     let manager = [
@@ -521,6 +528,7 @@ fn help_fits_with_the_longest_link_in_every_installation() {
             containment: on(6),
             entry: on(6),
             community: on(6),
+            attention: on(6),
             greetings: on(3),
             warning: if on(4) {
                 crate::gateway::NEEDS_INTENT
@@ -847,6 +855,9 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
         "directorio",
         "invitaciones",
         "ausente",
+        // Responder, retirar lo propio y cerrar no dependen de un módulo.
+        "formulario",
+        "faq",
     ];
     let mut modules = Modules::ALL_ENABLED;
     for module in Module::ALL {
@@ -878,7 +889,9 @@ fn help_hides_paused_modules_and_tells_only_the_administration() {
             "verificacion",
             "directorio",
             "ausente",
-            "ticket"
+            "ticket",
+            "formulario",
+            "faq"
         ]
     );
     assert!(!text.contains("en pausa"), "{text}");

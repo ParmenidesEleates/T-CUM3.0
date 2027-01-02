@@ -4,11 +4,11 @@
 
 **Bot de Discord autohospedado, escrito en Rust.** T-CUM3.0 es la primera integración del proyecto CUMpleañito_bot. Se ejecuta en tu equipo, responde en español y cifra los datos de quienes eligen recibir saludos de cumpleaños. Funciona en un servidor por proceso y también se puede probar desde la consola sin cuenta ni token.
 
-[Descargar la versión para Windows o sus fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.13.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar la versión para Windows o sus fuentes](https://github.com/ParmenidesEleates/T-CUM3.0/releases/tag/v0.14.0) · [Privacidad](PRIVACY.md) · [Términos](TERMS.md) · [Seguridad](SECURITY.md) · [Contribuir](CONTRIBUTING.md)
 
 ## Comandos
 
-La tabla muestra los 55 comandos, con 206 acciones en total. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
+La tabla muestra los 57 comandos, con 232 acciones en total. Si actualizás desde una versión anterior, volvé a abrir `iniciar.cmd` en Windows o el instalador en Linux para registrar los nuevos.
 
 El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) requieren el Gateway en modo servidor y usan memoria temporal. El antispam empieza apagado y requiere confirmación por canal para borrar mensajes.
 
@@ -43,8 +43,10 @@ El [antispam y las advertencias](docs/moderacion.md#antispam-y-advertencias) req
 | `/equipos` | Miembros con acceso a comandos | Reparte una lista en equipos equilibrados y te muestra el resultado en privado |
 | `/recordatorio` | Gestionar servidor | Programa un aviso en el canal actual |
 | `/agenda` | Gestionar servidor | Consulta o cancela avisos pendientes del canal, incluso en pausa |
-| `/ticket` | Miembros con acceso a comandos | Abre, consulta, responde, cierra o borra tus propios casos de [soporte privado](docs/soporte.md) |
-| `/soporte` | Gestionar servidor | Activa o pausa el soporte y atiende las consultas de la comunidad |
+| `/ticket` | Miembros con acceso a comandos | Pedí ayuda en privado, seguí tu caso, elegí avisos y descargá la conversación. [Guía](docs/soporte.md) |
+| `/soporte` | Gestionar servidor y [quienes atienden](docs/soporte.md#quién-ve-cada-caso) | Atiende los casos, los reparte por áreas y muestra cantidades sin nombrar a nadie |
+| `/formulario` | Miembros. Crearlo exige Gestionar servidor | Recibe respuestas privadas que lee solo el rol elegido. [Guía](docs/formularios.md) |
+| `/faq` | Miembros. Publicar exige Gestionar servidor | Busca preguntas frecuentes y recibe sugerencias. [Guía](docs/formularios.md#preguntas-frecuentes) |
 | `/dado`, `/moneda`, `/elegir` | Miembros con acceso a comandos | Tira dados o una moneda, o elige entre varias opciones |
 | `/silenciar`, `/desilenciar` | Aislar temporalmente a miembros | Impide que una persona escriba o hable durante el tiempo elegido, o lo revierte |
 | `/expulsar` | Expulsar miembros | Saca a una persona del servidor |
@@ -108,7 +110,7 @@ flowchart LR
 - El [almacenamiento local](crates/storage/src/lib.rs) comparte las lecturas y escrituras de los almacenes. Solo depende de la biblioteca estándar de Rust. El adaptador determina el formato y separa los datos por comunidad.
 - El [traductor de Discord](adapters/discord/src/translate.rs) interpreta comandos y permisos efectivos. El [cliente](adapters/discord/src/gateway.rs) gestiona la conexión y los eventos. La [consola](adapters/local/src/main.rs) mantiene su propio estado.
 
-La integración con Backspace queda para próximas versiones. La agenda se guarda con los ajustes. Los cumpleaños y los casos de soporte se guardan en archivos cifrados separados. Desde la versión 0.6.0 podés hacer [copias verificables y recuperarlas en una carpeta nueva](docs/almacenamiento.md).
+La integración con Backspace queda para próximas versiones. La agenda se guarda con los ajustes. Los cumpleaños, los casos de soporte y los formularios se guardan en archivos cifrados separados. Desde la versión 0.6.0 podés hacer [copias verificables y recuperarlas en una carpeta nueva](docs/almacenamiento.md).
 
 ## Colaborar
 

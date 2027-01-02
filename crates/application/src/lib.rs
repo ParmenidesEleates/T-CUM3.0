@@ -7,8 +7,8 @@ use bot_core::Diagnostics;
 pub use bot_core::{
     Snapshot, absences, access, activity, admission, antispam, appeals, automod, calculator,
     calendar, catalog, colors, community, containment, diagnostics, directory, drawing, event_time,
-    history, integrity, invites, loans, modules, raid, review, sanctions, schedule, support, units,
-    warnings, zones,
+    faq, fold, forms, history, integrity, invites, loans, modules, raid, review, sanctions,
+    schedule, support, units, warnings, zones,
 };
 use community::CommunityAction;
 use drawing::DrawAction;
@@ -92,6 +92,10 @@ pub enum Operation {
     Absence,
     /// Cuentas, conversiones y otras utilidades privadas.
     Utility,
+    /// Postulaciones y solicitudes. El adaptador comprueba el rol que lee las respuestas.
+    Forms(FormAction),
+    /// Preguntas frecuentes, que cualquiera busca y solo el equipo publica.
+    Faq(FaqAction),
 }
 
 impl Operation {
@@ -158,7 +162,10 @@ impl Operation {
             | Self::Support(_)
             | Self::Directory(_)
             | Self::Invites
-            | Self::Absence => None,
+            | Self::Absence
+            // Cada formulario se cierra por separado, sin impedir retirar lo propio.
+            | Self::Forms(_)
+            | Self::Faq(_) => None,
         }
     }
 
@@ -238,6 +245,22 @@ pub enum DirectoryAction {
     Manage,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FormAction {
+    /// Responder, retirar lo propio o leer las respuestas que recibe un rol.
+    Use,
+    /// Crear, editar, publicar, cerrar o borrar.
+    Manage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FaqAction {
+    /// Buscar o sugerir.
+    Use,
+    /// Publicar, editar, retirar o revisar sugerencias.
+    Manage,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Capabilities {
     pub inspect_runtime: bool,
@@ -277,6 +300,8 @@ impl Capabilities {
             | Operation::Directory(DirectoryAction::Read)
             | Operation::Absence
             | Operation::Utility
+            | Operation::Forms(FormAction::Use)
+            | Operation::Faq(FaqAction::Use)
             | Operation::Verification(VerificationAction::Own | VerificationAction::Accept) => true,
             Operation::Verification(VerificationAction::Staff | VerificationAction::Approve) => {
                 self.timeout_members
@@ -295,6 +320,8 @@ impl Capabilities {
             | Operation::Draw(DrawAction::Raffle)
             | Operation::Support(Scope::Staff)
             | Operation::Directory(DirectoryAction::Manage)
+            | Operation::Forms(FormAction::Manage)
+            | Operation::Faq(FaqAction::Manage)
             | Operation::Invites => self.manage_community,
             Operation::ManageAccess | Operation::Integrity => self.administer,
             Operation::Channels(_) => self.manage_channels,
@@ -444,7 +471,9 @@ impl Application {
             | Operation::Directory(_)
             | Operation::Invites
             | Operation::Absence
-            | Operation::Utility => Reply::Authorized,
+            | Operation::Utility
+            | Operation::Forms(_)
+            | Operation::Faq(_) => Reply::Authorized,
         }
     }
 }
@@ -478,7 +507,11 @@ mod tests {
         administer: true,
     };
 
-    const OPERATIONS: [Operation; 63] = [
+    const OPERATIONS: [Operation; 67] = [
+        Operation::Forms(FormAction::Use),
+        Operation::Forms(FormAction::Manage),
+        Operation::Faq(FaqAction::Use),
+        Operation::Faq(FaqAction::Manage),
         Directory(DirectoryAction::Read),
         Directory(DirectoryAction::Manage),
         Invites,
@@ -777,6 +810,8 @@ mod tests {
             Schedule(ScheduleAction::Agenda),
             Draw(DrawAction::Raffle),
             Support(Scope::Staff),
+            Operation::Forms(FormAction::Manage),
+            Operation::Faq(FaqAction::Manage),
             Directory(DirectoryAction::Manage),
             Invites,
         ] {
@@ -790,6 +825,8 @@ mod tests {
             Community(CommunityAction::Pick),
             Draw(DrawAction::Teams),
             Support(Scope::Personal),
+            Operation::Forms(FormAction::Use),
+            Operation::Faq(FaqAction::Use),
             OwnAccess,
             Info,
             OwnData,

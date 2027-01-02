@@ -145,7 +145,7 @@ class Launcher(unittest.TestCase):
     def test_missing_key_is_not_replaced_when_other_encrypted_data_exists(self):
         self.install_stub()
         # Cada archivo cifrado alcanza por si solo.
-        for name in ("soporte", "accesos", "historial", "revisiones", "sanciones", "contencion", "ingreso", "comunidad"):
+        for name in ("soporte", "accesos", "historial", "revisiones", "sanciones", "contencion", "ingreso", "comunidad", "atencion"):
             data = self.copy / f".local/{name}-42.bin"
             data.write_bytes(b"datos ficticios")
             result = launch(self.copy, "-Automatico")

@@ -19,8 +19,7 @@ const INVALID: &str = "Revisá los datos del comando.";
 pub const UNAVAILABLE: &str = "Los accesos no están disponibles en esta instalación. Hacen falta una carpeta y una clave de datos. La ventana o el registro del bot indica el motivo.";
 /// Discord decide qué comandos muestra. El bot no puede cambiarlo.
 const MENU: &str = "\nDiscord puede seguir ocultando el comando. Habilitalo en **Ajustes del servidor → Integraciones**, en este bot.";
-const READS_CASES: &str =
-    "\n🔒 Va a poder leer y responder todos los casos abiertos, también los anteriores.";
+const READS_CASES: &str = "\n🔒 Va a poder leer y responder los casos sin área, también los anteriores. Los de un área los atienden los roles que elijas con `/soporte colas`.";
 
 /// Clave guardada en disco y elegida en el menú.
 pub fn key(function: Function) -> &'static str {
@@ -306,6 +305,16 @@ pub async fn run(
     }
 }
 
+/// Canal del pedido y, si es un hilo, el que lo contiene.
+pub fn channels(command: &CommandInteraction) -> Vec<u64> {
+    use ChannelType::{NewsThread, PrivateThread, PublicThread};
+    let channel = command.channel.as_ref();
+    let thread = channel.filter(|c| matches!(c.kind, NewsThread | PrivateThread | PublicThread));
+    let mut channels = vec![command.channel_id.get()];
+    channels.extend(thread.and_then(|c| c.parent_id).map(ChannelId::get));
+    channels
+}
+
 /// Funciones concedidas a quien hace el pedido. No reemplaza los permisos para escribir ahí.
 pub fn granted(store: Option<&AccessStore>, command: &CommandInteraction, now: i64) -> Granted {
     let (Some(store), Some(member)) = (store, &command.member) else {
@@ -316,8 +325,7 @@ pub fn granted(store: Option<&AccessStore>, command: &CommandInteraction, now: i
         .channel
         .as_ref()
         .filter(|c| matches!(c.kind, NewsThread | PrivateThread | PublicThread));
-    let mut channels = vec![command.channel_id.get()];
-    channels.extend(thread.and_then(|c| c.parent_id).map(ChannelId::get));
+    let channels = self::channels(command);
     let roles: Vec<_> = member.roles.iter().map(|role| role.get()).collect();
     let requester = Requester {
         person: command.user.id.get(),

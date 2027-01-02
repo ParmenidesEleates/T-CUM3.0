@@ -37,6 +37,8 @@ pub enum Needs {
     Entry,
     /// El almacén del directorio, las invitaciones y las ausencias. La prueba privada no lo abre.
     Community,
+    /// El almacén de los formularios y las preguntas. La prueba privada no lo abre.
+    Attention,
 }
 
 const TITLE: &str = "**Comandos que podés usar**";
@@ -80,6 +82,8 @@ pub struct Features {
     pub entry: bool,
     /// Se pueden guardar el directorio, las invitaciones y las ausencias.
     pub community: bool,
+    /// Se pueden guardar los formularios y las preguntas frecuentes.
+    pub attention: bool,
     /// La administración activó los saludos de cumpleaños.
     pub greetings: bool,
     /// Motivo por el que no actúa cuando entra o sale gente.
@@ -101,6 +105,7 @@ impl Features {
             Needs::Containment => self.acts && self.containment,
             Needs::Entry => self.acts && self.entry,
             Needs::Community => self.acts && self.community,
+            Needs::Attention => self.acts && self.attention,
             Needs::Greetings => self.acts && self.saves && self.birthdays,
         }
     }

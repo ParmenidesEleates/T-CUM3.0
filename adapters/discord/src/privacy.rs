@@ -3,9 +3,11 @@
 use bot_application::{
     absences::Absence,
     access::{Grant, Holder},
+    faq::Suggestion,
+    forms::Form,
     history::{self, Filter},
     loans::Loan,
-    support::{Case, Scope},
+    support::{Author, Case, Move, Scope},
     warnings::Warning,
 };
 use serde_json::{Value, json};
@@ -17,7 +19,8 @@ use serenity::all::{
 use crate::{
     access_admin,
     access_store::AccessStore,
-    cases::CaseStore,
+    attention_store::AttentionStore,
+    cases::{self, CaseStore},
     community_store::CommunityStore,
     entry_store::EntryStore,
     history_store::{self as keys, HistoryStore},
@@ -48,7 +51,7 @@ pub fn options() -> Vec<CreateCommandOption> {
         ),
         action(
             "borrar",
-            "Borrá tu cumpleaños, tu ausencia, tus casos de soporte, tus accesos y tu pedido de entrada.",
+            "Borrá tu cumpleaños, ausencia, casos de soporte, respuestas, sugerencias, accesos y pedido de entrada.",
         )
         .add_sub_option(
             CreateCommandOption::new(
@@ -69,6 +72,7 @@ pub struct Sources<'a> {
     pub history: Option<&'a HistoryStore>,
     pub entry: Option<&'a EntryStore>,
     pub community: Option<&'a CommunityStore>,
+    pub attention: Option<&'a AttentionStore>,
     pub warnings: &'a Warnings,
 }
 
@@ -78,6 +82,10 @@ struct Data {
     birthday: Option<Option<(Birthday, Option<String>, Choices)>>,
     absence: Option<Option<Absence>>,
     cases: Option<Vec<Case<UserId, InteractionId>>>,
+    /// Casos ajenos que tiene a cargo o movió.
+    attended: Vec<(InteractionId, bool, Vec<Move<UserId>>)>,
+    /// Formularios con su respuesta y sugerencias para las preguntas frecuentes.
+    written: Option<(Vec<Form>, Vec<Suggestion>)>,
     grants: Option<Vec<Grant>>,
     /// Acciones de moderación sobre la persona.
     record: Option<Vec<history::Case>>,
@@ -124,6 +132,31 @@ async fn collect(user: UserId, sources: &Sources<'_>, now: i64) -> Data {
         Some(cases) => Some(cases.owned(user, now).await),
         None => None,
     };
+    let attended = match sources.cases {
+        Some(cases) => cases.attended(user, now).await,
+        None => Vec::new(),
+    };
+    let written = match sources.attention {
+        Some(store) => Some(
+            store
+                .read(|book| {
+                    let (_, all) = book.forms.entries();
+                    let forms = all.iter().filter_map(|form| {
+                        // Sin las respuestas de otras personas.
+                        let reply = form.reply_of(user.get())?;
+                        (now < form.expires(reply)).then(|| Form {
+                            replies: vec![reply.clone()],
+                            ..form.clone()
+                        })
+                    });
+                    let own = book.faq.suggestions().iter();
+                    let own = own.filter(|one| one.person == user.get());
+                    (forms.collect(), own.cloned().collect())
+                })
+                .await,
+        ),
+        None => None,
+    };
     let own = Holder::Person(user.get());
     let grants = sources.access.map(|access| {
         let current = access.current();
@@ -162,6 +195,8 @@ async fn collect(user: UserId, sources: &Sources<'_>, now: i64) -> Data {
         entry,
         birthday,
         cases,
+        attended,
+        written,
         grants,
         record,
         warnings: sources.warnings.current(user),
@@ -201,8 +236,20 @@ fn summary(data: &Data) -> String {
         0 => "nada guardado".into(),
         count => count.to_string(),
     });
+    let attended = match data.attended.len() {
+        _ if data.cases.is_none() => CLOSED.into(),
+        0 => "nada guardado".into(),
+        count => count.to_string(),
+    };
+    let (replies, suggestions) = match &data.written {
+        Some((replies, suggestions)) => (
+            count(&Some(replies.iter().collect())),
+            count(&Some(suggestions.iter().collect())),
+        ),
+        None => (CLOSED.to_owned(), CLOSED.to_owned()),
+    };
     format!(
-        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nAusencia: {absence}\nCasos de soporte: {}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nCasos de moderación: {}\nVerificación: {entry}\nRoles temporales: {loans}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nUsá `/privacidad exportar` para descargar estos datos. Con `/privacidad borrar` podés quitar el cumpleaños, la ausencia, el soporte, los accesos personales y tu pedido de verificación.{ELSEWHERE}{POLICY}",
+        "**Lo que el bot guarda sobre vos**\nCumpleaños: {birthday}\nAusencia: {absence}\nCasos de soporte: {}\nCasos que atendiste: {attended}\nRespuestas a formularios: {replies}\nSugerencias de preguntas: {suggestions}\nAccesos delegados: {}\nAdvertencias vigentes: {}\nCasos de moderación: {}\nVerificación: {entry}\nRoles temporales: {loans}\nEl antispam y el ingreso usan datos temporales, solo en memoria.\nUsá `/privacidad exportar` para descargar estos datos. Con `/privacidad borrar` podés quitarlos, salvo las advertencias, los casos de moderación y los roles temporales vigentes.{ELSEWHERE}{POLICY}",
         count(&data.cases),
         count(&data.grants),
         data.warnings.len(),
@@ -231,7 +278,13 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
                     "de": from, "texto": &*note.text
                 })
             });
-            json!({"cerrado": case.closed, "mensajes": notes.collect::<Vec<_>>()})
+            let track = &case.track;
+            json!({
+                "cerrado": case.closed, "mensajes": notes.collect::<Vec<_>>(),
+                "avisos": track.alerts, "valoracion": track.score,
+                "prioridad": cases::priority_key(track.priority),
+                "etiqueta": track.tag.map(cases::tag_key)
+            })
         };
         cases.iter().map(case).collect::<Vec<_>>()
     });
@@ -286,7 +339,34 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
             })
         })
     });
+    // Sin decir de quién es cada caso.
+    let attended = data.attended.iter().map(|(id, holds, moves)| {
+        let moves = moves.iter().filter(|one| one.by == Author::Staff(user));
+        let moves =
+            moves.map(|one| json!({"que": cases::step_key(one.step), "fecha_unix": one.at}));
+        json!({"caso": id.to_string(), "a_cargo": holds, "movimientos": moves.collect::<Vec<_>>()})
+    });
+    let forms = data.written.as_ref().map(|(forms, _)| {
+        let form = |form: &Form| {
+            let reply = &form.replies[0];
+            let answers = form.fields.iter().zip(&reply.answers);
+            let answers = answers.map(|(field, text)| json!({"campo": field.name, "texto": text}));
+            json!({
+                "formulario": form.name, "rol_que_lee": form.role.to_string(),
+                "fecha_unix": reply.at, "vence_unix": form.expires(reply),
+                "respuestas": answers.collect::<Vec<_>>()
+            })
+        };
+        forms.iter().map(form).collect::<Vec<_>>()
+    });
+    let suggestions = data.written.as_ref().map(|(_, all)| {
+        let one = |one: &Suggestion| {
+            json!({"fecha_unix": one.at, "pregunta": one.question, "respuesta": one.answer})
+        };
+        all.iter().map(one).collect::<Vec<_>>()
+    });
     let closed = [
+        ("formularios", data.written.is_none()),
         ("ausencia", data.absence.is_none()),
         ("cumpleanos", data.birthday.is_none()),
         ("soporte", data.cases.is_none()),
@@ -303,6 +383,9 @@ fn export(data: &Data, user: UserId, guild: GuildId, now: i64) -> Value {
         "cumpleanos": birthday.flatten(),
         "ausencia": absence.flatten(),
         "soporte": cases,
+        "soporte_atendido": attended.collect::<Vec<_>>(),
+        "formularios": forms,
+        "sugerencias": suggestions,
         "accesos": grants,
         "advertencias": warnings.collect::<Vec<_>>(),
         "moderacion": record,
@@ -348,10 +431,19 @@ async fn erase(user: UserId, sources: &Sources<'_>, now: i64) -> String {
         }
         None => Err(CLOSED.into()),
     };
+    let written = match sources.attention {
+        // Vale enseguida, aunque el disco falle y haya que reintentarlo.
+        Some(store) => {
+            let erased = store.force(|book| book.depart(user.get(), i64::MAX));
+            erased.await.map_err(str::to_owned)
+        }
+        None => Err(CLOSED.into()),
+    };
     let results = [
         ("Cumpleaños", birthday),
         ("Ausencia", absence),
         ("Casos de soporte", cases),
+        ("Respuestas y sugerencias", written),
         ("Accesos delegados", access),
         ("Verificación y roles terminados", entry),
     ];
