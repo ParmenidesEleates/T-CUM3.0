@@ -34,7 +34,7 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
         .collect();
     documented.sort_unstable();
     assert_eq!(names, documented);
-    assert_eq!(names.len(), 55);
+    assert_eq!(names.len(), 57);
     let actions: usize = catalog
         .iter()
         .map(|entry| {
@@ -43,8 +43,24 @@ fn offline_catalog_matches_the_documented_commands_without_secrets() {
             actions.max(1)
         })
         .sum();
-    assert_eq!(actions, 206);
+    assert_eq!(actions, 232);
     for (command, actions, permission) in [
+        (
+            "ticket",
+            "abrir listar ver responder cerrar borrar avisos categoria reabrir valorar descargar",
+            None,
+        ),
+        (
+            "soporte",
+            "activar desactivar pendientes ver responder cerrar colas tomar asignar transferir prioridad etiqueta plantilla escalar estadisticas",
+            Some("32"),
+        ),
+        (
+            "formulario",
+            "crear campo publicar enviar respuestas cerrar borrar",
+            None,
+        ),
+        ("faq", "crear editar buscar sugerir retirar", None),
         (
             "registro",
             "activar destino tipos excluir consultar retencion pausar",

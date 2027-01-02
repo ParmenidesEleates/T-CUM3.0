@@ -33,6 +33,8 @@ Los módulos empiezan activos al actualizar desde la versión 0.4.0. Cada acció
 
 El [directorio, las invitaciones y las ausencias](comunidad.md) no dependen de un módulo. Así se puede caducar una invitación en cualquier momento.
 
+El [soporte](soporte.md) tiene su propia pausa con `/soporte desactivar`, que también detiene los avisos privados. Los [formularios y las preguntas frecuentes](formularios.md) no dependen de un módulo, para que cada persona pueda retirar lo que escribió. Un formulario deja de recibir respuestas con `/formulario cerrar`.
+
 Los [cumpleaños](cumpleanos.md) se administran por separado con `/cumple-avisos`. Desactivar los saludos conserva las fechas y permite consultar o borrar la propia mientras el almacén cifrado esté disponible.
 
 ## Encuestas y utilidades

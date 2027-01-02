@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::{
-    fake::{self, Discord, TestDir, role},
+    fake::{self, BOSS, Discord, TestDir, role},
     settings::Notice,
     translate::tests::{GUILD, event_options, listed, page_count, page_option, payload},
 };
@@ -26,8 +26,14 @@ fn respond(method: &str, path: &str) -> (u16, Value) {
                 role("42", 0, 0),
                 role("10", 1, 0),
                 role("11", 2, Permissions::BAN_MEMBERS.bits()),
+                role("12", 3, Permissions::MANAGE_GUILD.bits()),
             ]),
         ),
+        ("GET", "/guilds/42/members/900") => (200, fake::member("900", "12")),
+        // Una persona cualquiera, sin más roles que el de todos.
+        ("GET", "/guilds/42/members/104") => (200, fake::member("104", "42")),
+        ("GET", "/guilds/42/members/105") => (200, fake::member("105", "42")),
+        ("GET", "/guilds/42/members/300") => (200, fake::member("300", "42")),
         ("PUT" | "DELETE", _) => (204, Value::Null),
         ("POST", path) if path.ends_with("/test-only/callback") => (204, Value::Null),
         _ => (200, fake::message()),
@@ -65,6 +71,7 @@ fn gateway(auto_role: u64) -> Gateway {
         containment: None,
         entry: None,
         community: None,
+        attention: None,
         sees_members: true,
         screening: Mutex::default(),
         safety: Safety::default(),
@@ -410,6 +417,7 @@ fn only(vault: Arc<Vault>) -> Private {
         containment: None,
         entry: None,
         community: None,
+        attention: None,
         vault: Some(vault),
         cases: None,
     }
@@ -587,6 +595,7 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
     gateway.containment = Some(containment_in(&dir));
     gateway.entry = Some(Arc::new(EntryStore::open(&dir, GUILD, [7; 32]).unwrap()));
     gateway.community = Some(community_in(&dir));
+    gateway.attention = Some(attention_in(&dir));
     let text = whole_help(&gateway, &discord, "0").await;
     assert_eq!(
         listed(&text),
@@ -611,7 +620,9 @@ async fn help_follows_the_vault_and_the_saved_greetings() {
             "moneda",
             "elegir",
             "equipos",
-            "ticket"
+            "ticket",
+            "formulario",
+            "faq"
         ]
     );
     assert!(text.contains("activar antes los saludos"), "{text}");
@@ -867,7 +878,16 @@ async fn deferred(gateway: &Gateway, command: &CommandInteraction) -> (String, V
     let discord = Discord::start(|method: &str, path: &str| match (method, path) {
         ("GET", "/guilds/42") => {
             let admin = Permissions::ADMINISTRATOR.bits();
-            (200, fake::guild(&[role("42", 0, 0), role("30", 3, admin)]))
+            let manager = role("12", 2, Permissions::MANAGE_GUILD.bits());
+            (
+                200,
+                fake::guild(&[
+                    role("42", 0, 0),
+                    manager,
+                    role("15", 1, 0),
+                    role("30", 3, admin),
+                ]),
+            )
         }
         ("GET", "/guilds/42/members/101") => (200, fake::member("101", "30")),
         ("GET", "/channels/200") => (
@@ -1629,7 +1649,7 @@ async fn support_needs_public_mode_and_its_own_storage() {
     assert!(!dir.join("soporte-42.bin").exists());
 }
 
-type Asked = bot_application::support::Request<serenity::all::InteractionId>;
+type Asked = bot_application::support::Request<UserId, serenity::all::InteractionId>;
 
 /// Abre un caso por persona a la hora indicada.
 async fn with_cases(cases: &CaseStore, people: &[u64], at: i64) {
@@ -1638,7 +1658,7 @@ async fn with_cases(cases: &CaseStore, people: &[u64], at: i64) {
         let result = cases.handle(GUILD, actor, event.into(), at, request).await;
         assert!(matches!(result, Ok(Ok(_))));
     };
-    run(Actor::Staff, 1, Asked::Enable(true)).await;
+    run(BOSS, 1, Asked::Enable(true)).await;
     for person in people {
         let owner = Actor::Member(UserId::new(*person));
         run(owner, 1000 + person, Asked::Open("Consulta".into())).await;
@@ -1647,9 +1667,9 @@ async fn with_cases(cases: &CaseStore, people: &[u64], at: i64) {
 
 /// Casos en el disco, vistos a la hora indicada para que la consulta no los venza.
 async fn saved_cases(dir: &TestDir, at: i64) -> usize {
-    use bot_application::support::{Actor, Response};
+    use bot_application::support::Response;
     let cases = cases_in(dir);
-    let listed = cases.handle(GUILD, Actor::Staff, 1.into(), at, Asked::List(1));
+    let listed = cases.handle(GUILD, BOSS, 1.into(), at, Asked::List(1));
     match listed.await {
         Ok(Ok(Response::Listed { items, .. })) => items.len(),
         _ => panic!("Se esperaba una lista"),
@@ -1687,6 +1707,7 @@ async fn expired_cases_are_removed_at_the_start_and_departures_at_the_end() {
         containment: None,
         entry: None,
         community: None,
+        attention: None,
         vault: None,
         cases: Some(cases.clone()),
     };
@@ -2099,6 +2120,7 @@ async fn expired_messages_are_removed_without_a_session() {
     let discord = Discord::start(moderated).await;
     let (antispam, time) = timed();
     let safety = Safety {
+        departures: Arc::default(),
         drafts: Arc::default(),
         antispam: Arc::new(antispam),
         warnings: Arc::default(),
@@ -2321,7 +2343,7 @@ async fn a_granted_function_works_until_it_is_removed() {
     let given = grants.give(1.into(), holder, Function::Support, None, Some(1), now());
     assert!(given.await.unwrap().is_ok());
     let text = request_as(&gateway, "soporte", "0", pending.clone()).await;
-    assert!(!text.contains(refused), "{text}");
+    assert!(text.contains("No hay casos abiertos"), "{text}");
     // Atender no permite abrir el servicio, configurar ni usar otras funciones.
     for (name, options) in [
         ("soporte", action("activar", json!([]))),
@@ -3213,4 +3235,235 @@ mod shared {
         gateway.on_button(&discord.http, &button).await;
         assert!(discord.changes().is_empty());
     }
+}
+
+fn attention_in(dir: &TestDir) -> Arc<AttentionStore> {
+    Arc::new(AttentionStore::open(dir, GUILD, [7; 32]).unwrap())
+}
+
+#[tokio::test]
+async fn a_role_of_an_area_attends_only_its_cases_and_only_while_it_has_them() {
+    let dir = TestDir::new("area");
+    let gateway = supported(&dir);
+    let discord = Discord::start(respond).await;
+    support(
+        &gateway,
+        &asks(HELPER, 191, "soporte", "activar", json!([])),
+    )
+    .await;
+    let area = json!([
+        typed("accion", "agregar"), typed("area", "Pagos"),
+        {"name": "rol", "type": 8, "value": "15"}
+    ]);
+    let mut add = asks(HELPER, 192, "soporte", "colas", area);
+    add.data.resolved.roles = serde_json::from_value(json!({"15": role("15", 1, 0)})).unwrap();
+    let text = support(&gateway, &add).await;
+    assert!(text.starts_with("Listo"), "{text}");
+    for (person, event) in [(OWNER, 200), (STRANGER, 201)] {
+        let open = json!([typed("mensaje", "No puedo pagar")]);
+        support(&gateway, &asks(person, event, "ticket", "abrir", open)).await;
+    }
+    let choose = json!([typed("area", "pagos")]);
+    let text = support(&gateway, &asks(OWNER, 202, "ticket", "categoria", choose)).await;
+    assert!(text.contains("Pagos"), "{text}");
+
+    // Sin Gestionar servidor ni un acceso delegado, pero con el rol del área.
+    let mut pending = asks(301, 100, "soporte", "pendientes", json!([]));
+    pending.member.as_mut().unwrap().permissions = Some(Permissions::empty());
+    pending.member.as_mut().unwrap().roles.clear();
+    let text = immediate(&gateway, &discord, &pending).await;
+    assert!(text.contains("No tenés el permiso"), "{text}");
+    pending.member.as_mut().unwrap().roles = vec![RoleId::new(15)];
+    // El pedido dice que tiene el rol, pero Discord ya no.
+    let text = support(&gateway, &pending).await;
+    assert!(!text.contains("`200`") && !text.contains("`201`"), "{text}");
+    // Tampoco activa el servicio.
+    let mut enable = pending.clone();
+    enable.data.options = asks(301, 204, "soporte", "activar", json!([])).data.options;
+    let text = immediate(&gateway, &discord, &enable).await;
+    assert!(text.contains("No tenés el permiso"), "{text}");
+
+    let current = Discord::start(|method: &str, path: &str| match (method, path) {
+        ("GET", "/guilds/42") => (200, fake::guild(&[role("42", 0, 0), role("15", 1, 0)])),
+        ("GET", "/guilds/42/members/301") => (200, fake::member("301", "15")),
+        _ => respond(method, path),
+    })
+    .await;
+    current.http.set_application_id(101.into());
+    gateway.on_command(&current.http, &pending).await;
+    let answer = current.changes().pop().unwrap();
+    assert!(
+        answer.contains("`200`") && !answer.contains("`201`"),
+        "{answer}"
+    );
+}
+
+fn modal(custom_id: &str, answers: &[&str]) -> ModalInteraction {
+    let mut input = json!(button(custom_id, &[]));
+    let rows = answers.iter().enumerate().map(|(index, text)| {
+        let field = json!({"type": 4, "custom_id": index.to_string(), "value": text});
+        json!({"type": 1, "components": [field]})
+    });
+    input["type"] = json!(5);
+    input["token"] = json!("test-only");
+    input["data"] = json!({"custom_id": custom_id, "components": rows.collect::<Vec<_>>()});
+    serde_json::from_value(input).unwrap()
+}
+
+#[tokio::test]
+async fn r14_departure_invalidates_pending_interactions() {
+    use bot_application::{forms::Field, support::Actor};
+    let dir = TestDir::new("formulario-ventana");
+    let mut gateway = supported(&dir);
+    let store = attention_in(&dir);
+    gateway.attention = Some(store.clone());
+    let publish = store.change(|book| {
+        book.forms.create(1, "Equipo", "Sumate", 20, 10)?;
+        let field = Field {
+            name: "Motivo".into(),
+            max: 50,
+            required: true,
+        };
+        book.forms.set_field("Equipo", field, now())?;
+        book.forms
+            .publish("Equipo")
+            .map(|form| (form.id, form.version))
+    });
+    let (id, version) = publish.await.unwrap().unwrap();
+    let custom_id = format!("fo:{id}:{version}");
+    let discord = Discord::start(respond).await;
+    discord.http.set_application_id(101.into());
+    gateway
+        .on_button(&discord.http, &button(&custom_id, &[]))
+        .await;
+    let window = discord.changes();
+    assert!(
+        window.len() == 1 && window[0].contains(r#""type":9"#),
+        "{window:?}"
+    );
+    assert!(window[0].contains("Motivo"), "{window:?}");
+    gateway
+        .on_modal(&discord.http, &modal(&custom_id, &["Porque sí"]))
+        .await;
+    let sent = discord.changes();
+    assert!(
+        sent[0].contains(r#""flags":64"#) && sent[1].contains("Guardé"),
+        "{sent:?}"
+    );
+    // Una ventana vieja, ajena o con otros campos no guarda nada.
+    for (custom_id, answers) in [
+        ("fo:1:99", &["x"][..]),
+        (&custom_id, &["x", "y"]),
+        (&custom_id, &[" "]),
+    ] {
+        gateway
+            .on_modal(&discord.http, &modal(custom_id, answers))
+            .await;
+        assert!(
+            !discord
+                .changes()
+                .iter()
+                .any(|sent| sent.contains("Guardé") || sent.contains("Reemplacé"))
+        );
+    }
+    let mut foreign = modal(&custom_id, &["x"]);
+    foreign.guild_id = Some(GuildId::new(43));
+    gateway.on_modal(&discord.http, &foreign).await;
+    assert!(discord.changes().is_empty());
+    let suggest = store.change(|book| book.faq.suggest(300, "¿Cómo entro?", None, now()));
+    suggest.await.unwrap().unwrap();
+
+    // Al irse también suelta los casos que atendía.
+    let cases = gateway.cases.clone().unwrap();
+    with_cases(&cases, &[OWNER], now()).await;
+    let person = UserId::new(300);
+    let helper = Actor::Staff(bot_application::support::Agent {
+        person,
+        manages: true,
+        general: false,
+        roles: &[],
+    });
+    let case = (1000 + OWNER).into();
+    let take = Asked::Take {
+        id: case,
+        lapsed: None,
+    };
+    let taken = cases.handle(GUILD, helper, 2.into(), now(), take).await;
+    assert!(matches!(taken, Ok(Ok(_))));
+    gateway
+        .on_leave(&discord.http, GUILD, &joining(false, false).user)
+        .await;
+    let left = attention_in(&dir);
+    let left = left.read(|book| {
+        let replies = book.forms.named("Equipo").unwrap().replies.len();
+        (replies, book.faq.suggestions().len())
+    });
+    assert_eq!(left.await, (0, 0));
+    assert!(cases_in(&dir).holder(case).await.is_none());
+
+    gateway
+        .on_modal(&discord.http, &modal(&custom_id, &["Tarde"]))
+        .await;
+    let open = asks(
+        300,
+        600,
+        "ticket",
+        "abrir",
+        json!([typed("mensaje", "Tarde")]),
+    );
+    let suggest = asks(
+        300,
+        601,
+        "faq",
+        "sugerir",
+        json!([typed("pregunta", "Tarde")]),
+    );
+    gateway.on_command(&discord.http, &open).await;
+    gateway.on_command(&discord.http, &suggest).await;
+    let counts = store
+        .read(|b| {
+            (
+                b.forms.named("Equipo").unwrap().replies.len(),
+                b.faq.suggestions().len(),
+            )
+        })
+        .await;
+    assert_eq!(
+        (counts, cases.owned(person, now()).await.len()),
+        ((0, 0), 0)
+    );
+
+    // Al volver, el mismo usuario puede enviar pedidos nuevos.
+    let fresh = (instance_report::millis(Timestamp::now()) as u64 + 1 - 1_420_070_400_000) << 22;
+    let mut later = modal(&custom_id, &["Nueva"]);
+    later.id = fresh.into();
+    gateway.on_modal(&discord.http, &later).await;
+    for (mut request, id) in [(open, fresh + 1), (suggest, fresh + 2)] {
+        request.id = id.into();
+        gateway.on_command(&discord.http, &request).await;
+    }
+    let counts = store
+        .read(|b| {
+            (
+                b.forms.named("Equipo").unwrap().replies.len(),
+                b.faq.suggestions().len(),
+            )
+        })
+        .await;
+    assert_eq!(
+        (counts, cases.owned(person, now()).await.len()),
+        ((1, 1), 1)
+    );
+
+    // La prueba privada no abre formularios.
+    discord.changes();
+    gateway.mode = Mode::Private(person);
+    gateway
+        .on_button(&discord.http, &button(&custom_id, &[]))
+        .await;
+    let refused = discord.changes();
+    assert!(
+        refused.len() == 1 && !refused[0].contains(r#""type":9"#),
+        "{refused:?}"
+    );
 }

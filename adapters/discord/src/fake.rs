@@ -5,8 +5,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use bot_application::support::{Actor, Agent};
 use serde_json::{Value, json};
-use serenity::all::{CommandInteraction, Http, HttpBuilder, Interaction};
+use serenity::all::{CommandInteraction, Http, HttpBuilder, Interaction, UserId};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -14,6 +15,14 @@ use tokio::{
 };
 
 use crate::translate::tests::payload;
+
+/// Alguien del equipo de soporte que gestiona el servidor.
+pub const BOSS: Actor<'static, UserId> = Actor::Staff(Agent {
+    person: UserId::new(500),
+    manages: true,
+    general: false,
+    roles: &[],
+});
 
 #[path = "../tests/common/mod.rs"]
 mod common;

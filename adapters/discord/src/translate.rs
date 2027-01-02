@@ -2,15 +2,15 @@
 //! Traducción sin red. El mismo catálogo define el registro y la recepción.
 use crate::{
     Mode, absences, access_admin, admin, antiraid, antispam, appeals, automod, birthdays, channels,
-    community, configure, diagnostics, directory, draft, drawing, event_time, info, inventory,
-    invitations, moderation, privacy, purge, record, reminders, role_admin, sanctions, tickets,
-    utilities, verification, warnings,
+    community, configure, diagnostics, directory, draft, drawing, event_time, faq, forms, info,
+    inventory, invitations, moderation, privacy, purge, record, reminders, role_admin, sanctions,
+    tickets, utilities, verification, warnings,
 };
 use bot_application::{
-    Capabilities, Containment, Denial, DirectoryAction, Moderation, Operation, PenaltyAction,
-    Reply, RoleAction, Setting, VerificationAction, community::CommunityAction,
-    drawing::DrawAction, event_time::TimeAction, modules::Module, schedule::ScheduleAction,
-    support::Scope,
+    Capabilities, Containment, Denial, DirectoryAction, FaqAction, FormAction, Moderation,
+    Operation, PenaltyAction, Reply, RoleAction, Setting, VerificationAction,
+    community::CommunityAction, drawing::DrawAction, event_time::TimeAction, modules::Module,
+    schedule::ScheduleAction, support::Scope,
 };
 use serenity::all::{
     CommandInteraction, CommandType, CreateAllowedMentions, CreateCommand,
@@ -373,6 +373,19 @@ const COMMANDS: &[Command] = &[
         operation: Operation::Support(Scope::Staff),
         needs: Needs::Support,
     },
+    Command {
+        name: "formulario",
+        description: "Respondé formularios del servidor o administralos.",
+        // Administrarlos exige otro permiso. `request` lo distingue por la acción.
+        operation: Operation::Forms(FormAction::Use),
+        needs: Needs::Attention,
+    },
+    Command {
+        name: "faq",
+        description: "Buscá en las preguntas frecuentes o sugerí una.",
+        operation: Operation::Faq(FaqAction::Use),
+        needs: Needs::Attention,
+    },
 ];
 
 fn setting_permission(setting: Setting) -> Permissions {
@@ -392,9 +405,11 @@ pub fn required(operation: Operation) -> Option<Permissions> {
         Operation::Directory(DirectoryAction::Read) | Operation::Absence | Operation::Utility => {
             None
         }
-        Operation::Directory(DirectoryAction::Manage) | Operation::Invites => {
-            Some(Permissions::MANAGE_GUILD)
-        }
+        Operation::Forms(FormAction::Use) | Operation::Faq(FaqAction::Use) => None,
+        Operation::Directory(DirectoryAction::Manage)
+        | Operation::Invites
+        | Operation::Forms(FormAction::Manage)
+        | Operation::Faq(FaqAction::Manage) => Some(Permissions::MANAGE_GUILD),
         Operation::Verification(VerificationAction::Own | VerificationAction::Accept) => None,
         Operation::Verification(VerificationAction::Staff | VerificationAction::Approve) => {
             Some(Permissions::MODERATE_MEMBERS)
@@ -491,6 +506,8 @@ pub fn definitions() -> impl Iterator<Item = CreateCommand> {
                 Operation::Invites => invitations::options(),
                 Operation::Absence => absences::options(),
                 Operation::Utility => utilities::options(),
+                Operation::Forms(_) => forms::options(),
+                Operation::Faq(_) => faq::options(),
                 _ => Vec::new(),
             });
         match required(command.operation) {
@@ -549,6 +566,8 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             | Operation::Invites
             | Operation::Absence
             | Operation::Utility
+            | Operation::Forms(_)
+            | Operation::Faq(_)
     ) && !command.data.options.is_empty()
     {
         return None;
@@ -574,6 +593,8 @@ pub fn request(command: &CommandInteraction, guild: GuildId) -> Option<(Operatio
             }
             Operation::AutoMod(_) => Operation::AutoMod(containment(command)),
             Operation::Directory(_) => Operation::Directory(directory::action(command)),
+            Operation::Forms(_) => Operation::Forms(forms::action(command)),
+            Operation::Faq(_) => Operation::Faq(faq::action(command)),
             operation => operation,
         }
     };
@@ -821,6 +842,11 @@ pub fn refusal(denial: Denial, mode: &Mode) -> CreateInteractionResponse {
         Denial::Paused(_) => PAUSED,
     };
     private(with_footer(content.into(), mode))
+}
+
+/// Respuesta inmediata y privada con un texto del bot.
+pub fn told(text: String, mode: &Mode) -> CreateInteractionResponse {
+    private(with_footer(text, mode))
 }
 
 /// Solo la ve quien hizo el pedido y no menciona a nadie.

@@ -3,9 +3,10 @@
 use super::*;
 use crate::{
     Mode,
-    fake::{self, TestDir},
+    fake::{self, BOSS, TestDir},
     translate::{tests::GUILD, with_footer},
 };
+use bot_application::support::{Notice, Place, Priority, Tag};
 use serde_json::{Value, json};
 use serenity::all::{GuildId, UserId};
 
@@ -14,8 +15,27 @@ const NOW: i64 = 1_800_000_000;
 const OWNER: u64 = 104;
 const OTHER: u64 = 300;
 
+/// Responde como lo hacía el bot con quien gestiona el servidor.
+async fn respond(
+    command: &CommandInteraction,
+    scope: Scope,
+    store: &CaseStore,
+    now: i64,
+) -> String {
+    let actor = match scope {
+        Scope::Personal => Actor::Member(command.user.id),
+        Scope::Staff => BOSS,
+    };
+    let nobody = People::Known(&[], actor, now);
+    super::respond(command, scope, store, &nobody).await.text
+}
+
 fn text(name: &str, value: &str) -> Value {
     json!({"name": name, "type": 3, "value": value})
+}
+
+fn user(name: &str, id: u64) -> Value {
+    json!({"name": name, "type": 6, "value": id.to_string()})
 }
 
 fn page(value: i64) -> Value {
@@ -308,15 +328,23 @@ fn the_longest_answers_fit_with_the_longest_footer() {
         closed: false,
         last_from,
         count: MAX_NOTES,
+        place: Place::Area("`".repeat(MAX_NAME).into()),
+        priority: Priority::Normal,
+        tag: Some(Tag::Suggestion),
+        holder: Some(UserId::new(u64::MAX)),
+        notice: Notice::Unsure,
+        alerts: true,
     };
+    let shown =
+        |response: &Response<UserId, InteractionId>, scope| describe(response, 1, scope, None);
     for scope in [Scope::Personal, Scope::Staff] {
         let mut answers = vec![
-            describe(&Response::Enabled(true), 1, scope),
-            describe(&Response::Enabled(false), 1, scope),
-            describe(&Response::Opened(id), 1, scope),
-            describe(&Response::Replied, 1, scope),
-            describe(&Response::Closed, 1, scope),
-            describe(&Response::Deleted, 1, scope),
+            shown(&Response::Enabled(true), scope),
+            shown(&Response::Enabled(false), scope),
+            shown(&Response::Opened(id), scope),
+            shown(&Response::Replied, scope),
+            shown(&Response::Closed, scope),
+            shown(&Response::Deleted, scope),
             FAILED.into(),
         ];
         for from in [Scope::Personal, Scope::Staff] {
@@ -327,6 +355,7 @@ fn the_longest_answers_fit_with_the_longest_footer() {
                 },
                 LIST_PAGES,
                 scope,
+                Some(UserId::new(u64::MAX)),
             ));
             // Los acentos graves son lo que más crece al proteger el texto.
             for text in ["`".repeat(MAX_TEXT), "🎲".repeat(MAX_TEXT / 2)] {
@@ -340,9 +369,12 @@ fn the_longest_answers_fit_with_the_longest_footer() {
                             from,
                             text: text.into(),
                         },
+                        moves: Vec::new(),
+                        looked: false,
                     },
                     1,
                     scope,
+                    None,
                 ));
             }
         }
@@ -360,6 +392,17 @@ fn the_longest_answers_fit_with_the_longest_footer() {
             Error::ThreadFull,
             Error::Duplicate,
             Error::Corrupt,
+            Error::NoneOpen,
+            Error::StillOpen,
+            Error::InvalidScore,
+            Error::Held,
+            Error::Same,
+            Error::Unreachable,
+            Error::NoArea,
+            Error::NoEscalation,
+            Error::NoTemplate,
+            Error::InvalidName,
+            Error::TooMany,
         ] {
             answers.push(explain(error, scope));
         }
@@ -495,6 +538,18 @@ fn malformed_requests_are_rejected() {
     assert!(parse(&staff, Scope::Personal).is_none());
 }
 
+/// Las acciones que aceptan juntas todas sus opciones.
+const ORIGINAL: [&str; 8] = [
+    "abrir",
+    "listar",
+    "pendientes",
+    "ver",
+    "responder",
+    "cerrar",
+    "borrar",
+    "activar",
+];
+
 #[test]
 fn registered_options_follow_the_limits() {
     for scope in [Scope::Personal, Scope::Staff] {
@@ -508,8 +563,12 @@ fn registered_options_follow_the_limits() {
             }
             // Discord exige que las opciones obligatorias vayan primero.
             assert!(options.is_sorted_by_key(|option| option["required"] != true));
+            let name = action["name"].as_str().unwrap();
             let sent: Vec<Value> = options
                 .iter()
+                .filter(|option| option["required"] == true || ORIGINAL.contains(&name))
+                // Los movimientos se ven sin elegir un mensaje.
+                .filter(|option| option["name"] != "movimientos")
                 .map(|option| match option["name"].as_str().unwrap() {
                     "id" => text("id", &u64::MAX.to_string()),
                     "pagina" => page(option["max_value"].as_i64().unwrap()),
@@ -517,11 +576,18 @@ fn registered_options_follow_the_limits() {
                         assert_eq!(option["max_length"], 400);
                         text("mensaje", "Hola")
                     }
-                    _ => confirm(true),
+                    "puntos" => json!({"name": "puntos", "type": 4, "value": option["max_value"]}),
+                    "persona" => user("persona", 600),
+                    key if option["type"] == 3 => {
+                        text(key, option["choices"][0]["value"].as_str().unwrap())
+                    }
+                    key => json!({"name": key, "type": 5, "value": true}),
                 })
                 .collect();
-            let name = action["name"].as_str().unwrap();
-            let command = command(scope, sub(name, json!(sent)));
+            if name == "transferir" {
+                continue;
+            }
+            let command = named(scope, name, json!(sent));
             assert!(parse(&command, scope).is_some(), "{name}");
         }
     }
@@ -532,4 +598,311 @@ fn registered_options_follow_the_limits() {
             .unwrap()
             .contains("equipo de soporte del servidor")
     );
+}
+
+/// Resuelve las personas y los roles que nombra un pedido.
+fn named(scope: Scope, action: &str, options: Value) -> CommandInteraction {
+    let person = |id: &str| json!({"id": id, "username": "sample", "discriminator": "0"});
+    let resolved = json!({
+        "users": {"600": person("600"), "601": person("601")},
+        "roles": {"10": fake::role("10", 1, 0)}
+    });
+    fake::command(command_name(scope), sub(action, options), resolved)
+}
+
+fn colleague(person: u64, roles: &[u64]) -> Colleague<UserId> {
+    Colleague {
+        person: UserId::new(person),
+        manages: false,
+        general: false,
+        roles: roles.to_vec(),
+    }
+}
+
+impl Office {
+    /// Alguien del equipo que no gestiona. `team` es quién atiende ahora, según Discord.
+    async fn helper(
+        &mut self,
+        person: u64,
+        team: &[Colleague<UserId>],
+        action: &str,
+        options: Value,
+    ) -> String {
+        self.event += 1;
+        self.now += 1;
+        let mut command = named(Scope::Staff, action, options);
+        command.id = InteractionId::new(self.event);
+        let own = team.iter().find(|one| one.person.get() == person);
+        let actor = own.map_or(BOSS, |own| Actor::Staff(own.agent()));
+        command.user.id = person.into();
+        let known = People::Known(team, actor, self.now);
+        let answer = super::respond(&command, Scope::Staff, &self.store, &known).await;
+        assert!(
+            answer.text.encode_utf16().count() <= 2000,
+            "{}",
+            answer.text
+        );
+        answer.text
+    }
+}
+
+fn case_id(id: &str) -> Value {
+    text("id", id)
+}
+
+fn flag(name: &str) -> Value {
+    json!({"name": name, "type": 5, "value": true})
+}
+
+#[tokio::test]
+async fn a_team_shares_the_cases_without_taking_them_from_each_other() {
+    let mut office = Office::open("equipo").await;
+    let team = [colleague(600, &[10]), colleague(601, &[10])];
+    let role = json!({"name": "rol", "type": 8, "value": "10"});
+    let add = json!([text("accion", "agregar"), text("area", "Pagos"), role]);
+    assert!(
+        office
+            .helper(500, &team, "colas", add)
+            .await
+            .starts_with("Listo")
+    );
+    let add = json!([text("accion", "agregar"), text("area", "Jefatura")]);
+    office.helper(500, &team, "colas", add).await;
+    let id = office.case(OWNER, "No puedo pagar").await;
+    // Un caso de otra área no existe para quien no la atiende.
+    let options = json!([case_id(&id)]);
+    let missing = office
+        .helper(600, &team, "ver", json!([case_id("999")]))
+        .await;
+    for action in ["ver", "tomar", "cerrar", "escalar"] {
+        let answer = office.helper(600, &team, action, options.clone()).await;
+        assert_eq!(answer, missing, "{action}");
+    }
+    office
+        .member(OWNER, "categoria", json!([text("area", "pagos")]))
+        .await;
+    let answer = office.helper(600, &team, "tomar", options.clone()).await;
+    assert!(answer.starts_with("Quedaste a cargo"), "{answer}");
+    let answer = office.helper(601, &team, "tomar", options.clone()).await;
+    assert!(answer.contains("a cargo de otra persona"), "{answer}");
+    let answer = office.helper(601, &team, "ver", options.clone()).await;
+    assert!(
+        answer.contains("<@600>") && answer.contains("No puedo pagar"),
+        "{answer}"
+    );
+    let assign = json!([case_id(&id), user("persona", 601)]);
+    let answer = office.helper(601, &team, "asignar", assign.clone()).await;
+    assert!(
+        answer.contains("hace falta **Gestionar servidor**"),
+        "{answer}"
+    );
+    let answer = office.helper(500, &team, "asignar", assign).await;
+    assert!(answer.contains("<@601> quedó a cargo"), "{answer}");
+    // No se pasa a alguien que no llega al área.
+    let outside = [team[0].clone(), team[1].clone(), colleague(602, &[])];
+    let give = |person| json!([case_id(&id), user("persona", person)]);
+    let answer = office
+        .helper(601, &outside[..1], "transferir", give(601))
+        .await;
+    assert!(answer.contains("no puede atender"), "{answer}");
+
+    // Quien lo tenía perdió el rol: el caso no queda trabado.
+    let now = [colleague(600, &[10]), colleague(601, &[])];
+    let answer = office.helper(600, &now, "tomar", options.clone()).await;
+    assert!(answer.starts_with("Quedaste a cargo"), "{answer}");
+    let answer = office.helper(601, &now, "ver", options.clone()).await;
+    assert_eq!(answer, missing);
+
+    let level = json!([case_id(&id), text("nivel", "urgente")]);
+    assert!(
+        office
+            .helper(600, &now, "prioridad", level)
+            .await
+            .contains("urgente")
+    );
+    let tag = json!([case_id(&id), text("etiqueta", "problema")]);
+    office.helper(600, &now, "etiqueta", tag).await;
+    // La persona no ve cómo la clasifica el equipo ni quién la atiende.
+    let answer = office.member(OWNER, "ver", options.clone()).await;
+    assert!(
+        !answer.contains("urgente") && !answer.contains("600"),
+        "{answer}"
+    );
+    let answer = office.helper(600, &now, "escalar", options.clone()).await;
+    assert!(answer.contains("no hay un área para escalar"), "{answer}");
+    let target = json!([text("accion", "escalado"), text("area", "jefatura")]);
+    office.helper(500, &now, "colas", target).await;
+    let answer = office.helper(600, &now, "escalar", options.clone()).await;
+    assert!(answer.contains("Jefatura"), "{answer}");
+    assert_eq!(office.helper(600, &now, "ver", options).await, missing);
+    let moves = json!([case_id(&id), flag("movimientos")]);
+    let answer = office.helper(500, &now, "ver", moves).await;
+    assert!(
+        answer.contains("<@600>") && !answer.contains("No puedo pagar"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn templates_and_statistics_reveal_nobody() {
+    let mut office = Office::open("plantillas").await;
+    let mut helper = colleague(600, &[]);
+    helper.general = true;
+    let team = [helper];
+    let save = json!([
+        text("nombre", "Pedir datos"),
+        text("texto", "¿Qué error ves?")
+    ]);
+    let answer = office.helper(600, &team, "plantilla", save.clone()).await;
+    assert!(
+        answer.contains("hace falta **Gestionar servidor**"),
+        "{answer}"
+    );
+    office.helper(500, &team, "plantilla", save).await;
+    let answer = office.helper(600, &team, "plantilla", json!([])).await;
+    assert!(answer.contains("Pedir datos"), "{answer}");
+    let mut ids = Vec::new();
+    for person in 700..704 {
+        ids.push(office.case(person, "Consulta").await);
+    }
+    let answer = office.helper(600, &team, "estadisticas", json!([])).await;
+    assert!(answer.starts_with("Hay menos de 5 casos"), "{answer}");
+    ids.push(office.case(704, "Consulta").await);
+    for id in &ids {
+        let send = json!([text("nombre", "pedir datos"), case_id(id)]);
+        let answer = office.helper(600, &team, "plantilla", send).await;
+        assert!(answer.starts_with("Guardé la respuesta"), "{answer}");
+    }
+    let answer = office.helper(600, &team, "estadisticas", json!([])).await;
+    assert!(
+        answer.contains(": 5") && answer.contains("menos de una hora"),
+        "{answer}"
+    );
+    assert!(
+        !answer.contains("<@") && !answer.contains(&ids[0]),
+        "{answer}"
+    );
+    let drop = json!([text("nombre", "pedir datos"), flag("quitar")]);
+    office.helper(500, &team, "plantilla", drop).await;
+    let answer = office.member(700, "ver", json!([case_id(&ids[0])])).await;
+    assert!(answer.contains("¿Qué error ves?"), "{answer}");
+}
+
+#[tokio::test]
+async fn the_owner_reopens_scores_and_downloads_without_names() {
+    let mut office = Office::open("propios").await;
+    let id = office.case(OWNER, "Primera\nlínea").await;
+    let own = json!([case_id(&id)]);
+    let on = json!([flag("activar")]);
+    assert!(
+        office
+            .member(OWNER, "avisos", on.clone())
+            .await
+            .starts_with("Listo")
+    );
+    office
+        .staff("responder", json!([case_id(&id), text("mensaje", "Hola")]))
+        .await;
+    let score = json!([case_id(&id), {"name": "puntos", "type": 4, "value": 4}]);
+    assert!(
+        office
+            .member(OWNER, "valorar", score.clone())
+            .await
+            .contains("sigue abierto")
+    );
+    office.member(OWNER, "cerrar", own.clone()).await;
+    assert!(
+        office
+            .member(OWNER, "valorar", score)
+            .await
+            .contains("4 de 5")
+    );
+    assert!(
+        office
+            .member(OWNER, "reabrir", own.clone())
+            .await
+            .starts_with("Reabriste")
+    );
+    let command = command(Scope::Personal, sub("descargar", own.clone()));
+    let mine = Actor::Member(UserId::new(OWNER));
+    let nobody = People::Known(&[], mine, office.now);
+    let answer = super::respond(&command, Scope::Personal, &office.store, &nobody).await;
+    let file = String::from_utf8(answer.file.unwrap().data).unwrap();
+    assert!(
+        file.contains("Primera\r\n    línea") && file.contains("Equipo"),
+        "{file}"
+    );
+    assert!(
+        !file.contains("500") && !file.contains(&OWNER.to_string()),
+        "{file}"
+    );
+    // No queda en el disco, y nadie más lo descarga.
+    let saved = std::fs::read_dir(&*office.dir).unwrap();
+    for entry in saved {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(name.starts_with("soporte-42."), "{name}");
+    }
+    let other = Actor::Member(UserId::new(OTHER));
+    let answer = super::respond(
+        &command,
+        Scope::Personal,
+        &office.store,
+        &People::Known(&[], other, office.now),
+    )
+    .await;
+    assert!(answer.file.is_none() && answer.text.starts_with("No encontré"));
+}
+
+#[tokio::test]
+async fn r14_transfer_checks_requester_after_recipient() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let office = Office::open("transferencia").await;
+    let open = Request::Open("caso".into());
+    let store = &office.store;
+    let now = serenity::all::Timestamp::now().unix_timestamp();
+    assert!(matches!(
+        store
+            .handle(GUILD, Actor::Member(OWNER.into()), 10.into(), now, open)
+            .await,
+        Ok(Ok(_))
+    ));
+    let revoked = AtomicBool::new(false);
+    let discord = fake::Discord::start(move |_: &str, path: &str| match path {
+        "/guilds/42" => (
+            200,
+            fake::guild(&[fake::role("42", 0, 0), fake::role("10", 1, 32)]),
+        ),
+        "/guilds/42/members/601" => {
+            revoked.store(true, Ordering::SeqCst);
+            (200, fake::member("601", "10"))
+        }
+        _ => (
+            200,
+            fake::member(
+                "500",
+                if revoked.load(Ordering::SeqCst) {
+                    "42"
+                } else {
+                    "10"
+                },
+            ),
+        ),
+    })
+    .await;
+    let mut command = named(
+        Scope::Staff,
+        "transferir",
+        json!([text("id", "10"), user("persona", 601)]),
+    );
+    command.user.id = 500.into();
+    let desk = Desk {
+        http: &discord.http,
+        command: &command,
+        guild: GUILD,
+        store,
+        grants: None,
+        departures: &Default::default(),
+    };
+    let answer = desk.run(Scope::Staff).await;
+    assert!(store.holder(10.into()).await.is_none(), "{}", answer.text);
 }

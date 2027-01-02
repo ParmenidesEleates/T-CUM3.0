@@ -8,16 +8,18 @@ El bot guarda los datos de cada servidor en su [carpeta local](bienvenida.md#dó
 | --- | --- | --- |
 | `ajustes-ID.json` | Canales, roles, textos, módulos en pausa, agenda, límites del antispam y reglas de AutoMod del bot | **Sin cifrar** |
 | `cumples-ID.bin` | [Cumpleaños](cumpleanos.md) | Cifrado con la clave de datos |
-| `soporte-ID.bin` | [Casos de soporte](soporte.md) | Cifrado con la clave de datos |
+| `soporte-ID.bin` | [Casos de soporte, áreas y respuestas preparadas](soporte.md) | Cifrado con la clave de datos |
 | `historial-ID.bin` | [Historial de moderación](historial.md) | Cifrado con la clave de datos |
 | `revisiones-ID.bin` | Denuncias y apelaciones | Cifrado con la clave de datos |
 | `contencion-ID.bin` | Restricciones, alertas e inventarios | Cifrado. **No se copia**. Antes de migrar, [levantá las restricciones](contencion.md) o trasladá el archivo vigente con el bot detenido. |
 | `ingreso-ID.bin` | [Verificación, paneles y roles temporales](roles.md) | Cifrado. **No se copia**. Antes de migrar, resolvé los roles temporales o trasladá el archivo vigente con el bot detenido. |
 | `comunidad-ID.bin` | [Directorio, invitaciones y ausencias](comunidad.md) | Cifrado. **No se copia**. Tiene códigos de invitación vigentes y ausencias con plazo. Para conservar el directorio, trasladá el archivo vigente con el bot detenido. |
+| `atencion-ID.bin` | [Formularios, respuestas y preguntas frecuentes](formularios.md) | Cifrado. **No se copia**. Una copia vieja traería respuestas ya borradas. Para conservarlo, trasladá el archivo vigente con el bot detenido. |
+| `soporte-ID.lugar` | Número al azar que identifica la carpeta donde se usan los casos | Sin cifrar y sin datos personales. **No se copia** |
 | `sanciones-ID.bin` | Tareas de moderación | Cifrado con la clave de datos. **No se copia** |
 | `accesos-ID.bin` | [Accesos concedidos](accesos.md) | Cifrado con la clave de datos. **No se copia** |
 
-Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de los cinco primeros y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen la contención, la verificación, los paneles de `/roles`, el directorio, las invitaciones, las ausencias, las tareas de moderación, los accesos concedidos, la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
+Las copias se hacen sin conexión y sin token. Incluyen los archivos que existan de los cinco primeros y un `manifiesto.json` con sus tamaños y sumas SHA-256. No incluyen la contención, la verificación, los paneles de `/roles`, el directorio, las invitaciones, las ausencias, los formularios, las preguntas frecuentes, las tareas de moderación, los accesos concedidos, la clave de datos, el token, los archivos temporales ni los datos de otros servidores.
 
 ## Antes de empezar
 
@@ -82,6 +84,9 @@ El comando termina con el código 0 si la operación se completó y con otro có
 5. Iniciá el bot y revisá los ajustes con los comandos de administración. Si algo falla, detenelo y devolvé los archivos anteriores a su lugar.
 6. Las tareas de moderación se excluyen para que restaurar una copia vieja no reactive una sanción cancelada. Antes de migrar, revisá `/moderacion pendientes` y conservá la instalación original detenida. En un equipo nuevo, conciliá los baneos en Discord. Sin la cola activa, los temporales pueden seguir vigentes hasta que los retires manualmente.
 7. Revisá `/acceso listar`. Si recuperaste los datos en otra carpeta, volvé a conceder los accesos que sigan haciendo falta.
+8. Revisá `/soporte colas`. En una carpeta nueva, las áreas vuelven sin roles, los casos sin responsable y los avisos privados apagados. Así, una copia vieja no devuelve accesos que ya quitaste ni repite avisos. Volvé a agregar los roles que correspondan.
+
+Si los casos se recuperan en la misma carpeta, conservan todo lo que tenía la copia. Comparalo con lo que cambió desde entonces.
 
 En un servicio de Linux, los archivos deben conservar el propietario y los permisos de los que reemplazan.
 

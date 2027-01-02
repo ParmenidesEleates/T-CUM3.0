@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::{fake::TestDir, vault::Birthday};
+use crate::{
+    fake::{BOSS, TestDir},
+    vault::Birthday,
+};
 use bot_application::history::{Act, Filter, Kind, Reason, Rules};
 use bot_application::support::{Actor, Request, Response};
 use serenity::all::{InteractionId, RoleId, UserId};
@@ -31,7 +34,7 @@ async fn fill(dir: &Path) {
     vault.set(ANA, DATE).await.unwrap();
     let cases = CaseStore::open(dir, GUILD, KEY).unwrap();
     for (actor, id, request) in [
-        (Actor::Staff, 1, Request::Enable(true)),
+        (BOSS, 1, Request::Enable(true)),
         (Actor::Member(ANA), 10, Request::Open("ficticio".into())),
     ] {
         let id = InteractionId::new(id);
@@ -75,6 +78,8 @@ async fn fill(dir: &Path) {
         "contencion-42.bin",
         "ingreso-42.bin",
         "comunidad-42.bin",
+        "atencion-42.bin",
+        "soporte-42.lugar",
         "discord_token",
     ] {
         fs::write(dir.join(name), "ajeno").unwrap();
@@ -140,7 +145,7 @@ async fn the_five_stores_survive_a_copy_and_a_restore() {
         page: None,
     };
     let read = cases
-        .handle(GUILD, Actor::Staff, InteractionId::new(11), NOW, request)
+        .handle(GUILD, BOSS, InteractionId::new(11), NOW, request)
         .await;
     let Ok(Ok(Response::Read { note, .. })) = read else {
         panic!("Se esperaba el caso");

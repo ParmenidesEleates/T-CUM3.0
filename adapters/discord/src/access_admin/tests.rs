@@ -101,7 +101,7 @@ async fn a_delegation_has_a_term_and_a_channel() {
     let options = json!([what("soporte"), to_person("300"), days(1), place()]);
     let text = answer(&store, "delegar", options).await;
     assert!(
-        text.contains("<#102>") && text.contains("casos abiertos"),
+        text.contains("<#102>") && text.contains("casos sin área"),
         "{text}"
     );
     let person = |channel: u64, now| {
